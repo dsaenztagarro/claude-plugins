@@ -30,6 +30,9 @@ export function launch(record: RunRecord): { launch: Event; ingested: boolean } 
   return last ? { launch: last, ingested: record.of('ingested').some((e) => e.launch === last.id) } : null;
 }
 
+/** Whether a workflow was started with the launch: one only printed has no answers to take, and is printed again. */
+const started = (record: RunRecord, id: string) => record.of('workflow-started').some((e) => e.args?.launch === id);
+
 /** Whether a leg left nothing for another launch of it to do. */
 function complete(record: RunRecord, leg: Leg): boolean {
   if (leg === 'fix') return true;
@@ -105,6 +108,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
   const ended = record.ended();
   if (ended) throw new Refused(`${record.key} is ${ended}`);
   const last = launch(record);
+  if (last && !last.ingested && !started(record, last.launch.id)) return last.launch.args;
   if (last && !last.ingested) throw new Refused(`launch ${last.launch.id} has not been ingested: \`run-record.mts ingest ${record.key}\` first`);
   if (last && !complete(record, last.launch.leg)) {
     record.append('relaunch', { id: last.launch.id });
@@ -170,6 +174,7 @@ export function next(record: RunRecord): string {
   if (at === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${record.key} <id> "<why>"\` or \`note\` for the fixer, then \`run-record.mts args ${record.key}\` and launch.`;
   const last = launch(record);
   const call = `${PLUGIN}:${WORKFLOW}`;
+  if (last && !last.ingested && !started(record, last.launch.id)) return `Launch ${last.launch.id} (${last.launch.leg}) was printed and never started: \`run-record.mts args ${record.key}\` prints its arguments again; start ${call} with them.`;
   if (last && !last.ingested) return `Launch ${last.launch.id} (${last.launch.leg}) is not ingested: \`run-record.mts ingest ${record.key}\`.`;
   if (last && !complete(record, last.launch.leg)) return `The ${last.launch.leg} leg is not finished: \`run-record.mts args ${record.key}\` prints its arguments again; resume ${call} with them and its run id.`;
   if (!record.repos().length) return `No worktree is recorded: add one per repository, then \`run-record.mts cloned ${record.key} <repo>=<base>...\`.`;

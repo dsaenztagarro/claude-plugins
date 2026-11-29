@@ -8,7 +8,7 @@ import { describe, expect, test } from 'vitest';
 import { round } from '../scripts/gate.mts';
 import { main } from '../scripts/run-record.mts';
 import { open } from '../scripts/run/findings.mts';
-import { Refused, checkpoint, checkpointDue, closeProblems, dismiss, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
+import { Refused, args, checkpoint, checkpointDue, closeProblems, dismiss, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
 import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
 import { FINDING, buildLeg, folder, git, launched, planLeg, run, write } from './run-fixture.mts';
 
@@ -66,6 +66,14 @@ describe('the legs', () => {
     const r = run();
     launched(r);
     expect(() => launched(r)).toThrow(/has not been ingested/);
+  });
+
+  test('a launch printed and never started is printed again, not refused', () => {
+    const r = run();
+    const printed = args(r.record, '/plugin/scripts');
+    expect(next(r.record)).toMatch(/was printed and never started/);
+    expect(args(r.record, '/plugin/scripts')).toEqual(printed);
+    expect(r.record.of('launch')).toHaveLength(1);
   });
 
   test('a leg left unfinished is launched again with the arguments it had', () => {
