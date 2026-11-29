@@ -69,6 +69,19 @@ describe('an answer', () => {
     expect(taken.refused).toEqual(['plan: answered by relay:implementer, not relay:planner']);
   });
 
+  test('an answer of the wrong shape is refused once, and the rest of the launch is taken', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    const launch = launched(r);
+    answer(r, launch, labelOf('check', { node: 'review', agent: 'reviewer', repo: 'api' }), 'reviewer', { findings: [FINDING] });
+    answer(r, launch, labelOf('check', { node: 'review', agent: 'rules', repo: 'all' }), 'rules', { findings: {} });
+    answer(r, launch, labelOf('verdict', { pass: 1 }), 'verifier', { verdicts: { 'review:reviewer:api:0': null } });
+    const taken = take(r);
+    expect(taken.took).toEqual(['check:review:reviewer:api']);
+    expect(taken.refused).toEqual(['check:review:rules:all: findings is not a list', 'verdict:1: a verdict is not an object']);
+    expect(findings(r.record).map((f) => f.id)).toEqual(['F1']);
+  });
+
   test('a node is finished only when every agent due in it answered', () => {
     const r = run({ straight: true });
     planLeg(r);

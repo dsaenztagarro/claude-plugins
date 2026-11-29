@@ -54,6 +54,29 @@ function answers(record: RunRecord, launch: Event): { taken: Answer[]; refused: 
   return { taken: [...byLabel.values()].sort((a, b) => a.index - b.index), refused };
 }
 
+const isList = (value: unknown) => value === undefined || Array.isArray(value);
+const isObject = (value: unknown) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** What is wrong with an answer's shape, or null: a malformed answer is refused whole, before any of it is recorded. */
+function malformed(kind: string, out: any): string | null {
+  switch (kind) {
+    case 'plan':
+    case 'replan':
+      return Array.isArray(out.steps) && out.steps.length ? null : 'a plan has steps';
+    case 'check':
+      if (!isList(out.findings)) return 'findings is not a list';
+      if (!isList(out.notes)) return 'notes is not a list';
+      return [...(out.findings ?? []), ...(out.notes ?? [])].every(isObject) ? null : 'a finding is not an object';
+    case 'verdict':
+      if (!isObject(out.verdicts)) return 'verdicts is not an object';
+      return Object.values(out.verdicts).every(isObject) ? null : 'a verdict is not an object';
+    case 'recheck':
+      return Array.isArray(out.answers) && out.answers.every(isObject) ? null : 'answers is not a list of answers';
+    default:
+      return null;
+  }
+}
+
 /** Whether content moved between a fix round's answer and the seal that followed it; nothing sealed moved nothing. */
 function movedAfter(record: RunRecord, index: number): boolean {
   const seal = record.pass().slice(index + 1).find((e) => e.event === 'seal');
@@ -75,13 +98,14 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
   for (const answer of taken) {
     const { kind, parts } = answer.label;
     const out = answer.output;
+    const wrong = malformed(kind, out);
+    if (wrong) {
+      refused.push(`${answer.text}: ${wrong}`);
+      continue;
+    }
     switch (kind) {
       case 'plan':
       case 'replan':
-        if (!Array.isArray(out.steps) || !out.steps.length) {
-          refused.push(`${answer.text}: a plan has steps`);
-          continue;
-        }
         record.append('plan', { plan: { summary: out.summary ?? '', steps: out.steps, ...(out.why ? { why: out.why } : {}) } });
         break;
       case 'implement':
