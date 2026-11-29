@@ -10,7 +10,7 @@ import { describe, expect, test } from 'vitest';
 import { main, preflight, round } from '../scripts/gate.mts';
 import { main as recordMain } from '../scripts/run-record.mts';
 import { STARTER, matches, plan, read, type Contract } from '../scripts/gate/contract.mts';
-import { roundFile, start } from '../scripts/run/record.mts';
+import { baseWorktree, roundFile, start } from '../scripts/run/record.mts';
 import { seal } from '../scripts/run/seal.mts';
 import { folder, git, repository, run, write } from './run-fixture.mts';
 
@@ -96,6 +96,15 @@ describe('a round', () => {
     git(breaks.worktree, 'add', 'broken');
     expect(round(breaks.record)).toMatchObject({ green: false, environment: [], problems: [{ repo: 'api', step: 'check', exit: 1 }] });
     expect(git(breaks.worktree, 'worktree', 'list').split('\n')).toHaveLength(1);
+  });
+
+  test('a base worktree left by a round that was killed does not stop the next one', () => {
+    const r = run();
+    write(r.worktree, { broken: '' });
+    git(r.worktree, 'add', 'broken');
+    git(r.worktree, 'worktree', 'add', '--detach', baseWorktree(r.record.folder, 1, 'api'), r.base);
+    expect(round(r.record)).toMatchObject({ round: 1, problems: [{ step: 'check' }] });
+    expect(git(r.worktree, 'worktree', 'list').split('\n')).toHaveLength(1);
   });
 
   test('a round\'s result names the HEAD it ran on', () => {

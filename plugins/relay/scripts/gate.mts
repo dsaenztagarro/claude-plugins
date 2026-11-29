@@ -58,6 +58,11 @@ function runUntilRed(cwd: string, steps: Planned[], repo: string, logOf: (planne
 /** Whether the base is red by the same step, or before it: the steps run again in a worktree of the base. */
 function redOnBase(record: RunRecord, round: number, repo: Repo, steps: Planned[]): boolean {
   const worktree = baseWorktree(record.folder, round, repo.name);
+  // A round killed while its steps ran on the base leaves this worktree behind, and the retry has the same number.
+  if (fs.existsSync(worktree)) {
+    fs.rmSync(worktree, { recursive: true, force: true });
+    git(repo.worktree, ['worktree', 'prune']);
+  }
   git(repo.worktree, ['worktree', 'add', '--detach', '-f', worktree, repo.base]);
   try {
     return runUntilRed(worktree, steps, repo.name, (planned, i) => stepLog(record.folder, round, `${repo.name}.base.${i}-${planned.step}`)).at(-1)!.exit !== 0;
