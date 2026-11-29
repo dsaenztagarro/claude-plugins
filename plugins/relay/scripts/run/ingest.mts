@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { LOCATION, findings as allFindings } from './findings.mts';
 import { gateResult, launch as latestLaunch, Refused } from './lifecycle.mts';
-import { BLOCKING, MAX_NOTES, SEVERITIES, PLUGIN, WORKFLOW, agentTypeOf, dueIn, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
+import { BLOCKING, MAX_NOTES, NODE_RECHECKER, SEVERITIES, PLUGIN, WORKFLOW, agentTypeOf, dueIn, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
 import type { Event, RunRecord } from './record.mts';
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
@@ -49,6 +49,11 @@ function answers(record: RunRecord, launch: Event): { taken: Answer[]; refused: 
     const label = parseLabel(String(e.output?.label ?? ''));
     if (!label) return void refused.push(`${e.output?.label ?? 'an answer with no label'}: no label of this run`);
     if (e.agentType !== agentTypeOf(label)) return void refused.push(`${e.output.label}: answered by ${e.agentType}, not ${agentTypeOf(label)}`);
+    if (label.kind === 'recheck') {
+      const node = label.parts.node!;
+      const due = isCheckNode(node) ? `${PLUGIN}:${NODE_RECHECKER[node]}` : null;
+      if (e.agentType !== due) return void refused.push(`${e.output.label}: ${node} is rechecked by ${due ?? 'no agent'}, not ${e.agentType}`);
+    }
     byLabel.set(e.output.label, { label, text: e.output.label, output: e.output, index });
   });
   return { taken: [...byLabel.values()].sort((a, b) => a.index - b.index), refused };

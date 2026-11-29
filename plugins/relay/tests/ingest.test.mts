@@ -177,6 +177,16 @@ describe('findings', () => {
     expect(notes(r.record)).toEqual(['- review: a.rb:1: a shorter name would read better']);
   });
 
+  test('a recheck counts only from the agent that rechecks its node', () => {
+    const { r, launch } = fixing();
+    answer(r, launch, labelOf('fix', { node: 'review', round: 1 }), 'fixer', { summary: 'fixed F1' });
+    write(r.worktree, { 'a.rb': 'total = 3\n' });
+    round(r.record);
+    answer(r, launch, labelOf('recheck', { node: 'review', agent: 'fixer', repo: 'api', round: 1 }), 'fixer', { answers: [{ id: 'F1', status: 'fixed' }] });
+    expect(take(r).refused).toEqual(['recheck:review:fixer:api:1: review is rechecked by relay:reviewer, not relay:fixer']);
+    expect(open(r.record).map((f) => f.id)).toEqual(['F1']);
+  });
+
   test('a recheck answers the ids it was handed and adds none', () => {
     const r = run({ straight: true });
     planLeg(r);
