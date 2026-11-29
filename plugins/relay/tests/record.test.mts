@@ -10,7 +10,8 @@ import { main } from '../scripts/run-record.mts';
 import { open } from '../scripts/run/findings.mts';
 import { Refused, args, checkpoint, checkpointDue, closeProblems, dismiss, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
 import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
-import { FINDING, buildLeg, folder, git, launched, planLeg, run, write } from './run-fixture.mts';
+import { labelOf } from '../scripts/run/model.mts';
+import { FINDING, answer, buildLeg, folder, git, launched, planLeg, run, take, write } from './run-fixture.mts';
 
 const heads = (worktree: string) => ({ api: git(worktree, 'rev-parse', 'HEAD') });
 
@@ -149,8 +150,51 @@ describe('the checkpoints', () => {
 });
 
 describe('closing', () => {
-  test('close is refused while a finding is neither fixed nor named under Still open', () => {
+  test('close is refused while the pass has work left', () => {
     const r = run({ straight: true });
+    planLeg(r);
+    const launch = launched(r);
+    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    write(r.worktree, { 'a.rb': 'total = 2\n' });
+    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', {});
+    take(r);
+    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the run is not finished: the build leg is not finished: `run-record.mts args 12` prints its arguments again; resume relay:build-nodes with them and its run id.']);
+  });
+
+  test('a red round the session ran sends the run back to its fix leg while rounds are left', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    buildLeg(r);
+    write(r.worktree, { broken: '' });
+    git(r.worktree, 'add', 'broken');
+    round(r.record);
+    expect(nextLeg(r.record)).toBe('fix');
+    expect(closeProblems(r.record, '', heads(r.worktree))[0]).toMatch(/^the run is not finished: launch the fix leg/);
+  });
+
+  test('a gate still red with its rounds spent closes only with each red step under Still open', () => {
+    const r = run({ straight: true, rounds: 0 });
+    planLeg(r);
+    buildLeg(r);
+    write(r.worktree, { broken: '' });
+    git(r.worktree, 'add', 'broken');
+    round(r.record);
+    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the gate is red and not named under Still open: api check']);
+    expect(closeProblems(r.record, '- gate: api check is red on the change', heads(r.worktree))).toEqual([]);
+  });
+
+  test('a round of an earlier pass does not close a later one', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    buildLeg(r);
+    r.record.append('closed');
+    const again = start(r.record.folder, '12', { kind: 'story' });
+    again.append('cloned', { bases: { api: r.base } });
+    expect(closeProblems(again, '', heads(r.worktree))).toEqual(expect.arrayContaining(['the gate has not run to its end on HEAD: `gate.mts round 12`']));
+  });
+
+  test('close is refused while a finding is neither fixed nor named under Still open', () => {
+    const r = run({ straight: true, rounds: 0 });
     planLeg(r);
     buildLeg(r, [FINDING]);
     expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['still open and not named under Still open: F1']);

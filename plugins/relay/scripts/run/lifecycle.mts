@@ -18,9 +18,12 @@ export class Refused extends Error {}
 /** The latest gate round the record took, or null. */
 export const gate = (record: RunRecord): Event | null => record.last('gate-round') ?? null;
 
-/** Whether the gate is red on the change itself, with a fix round of its own left. */
+/**
+ * Whether the gate is red on the change itself, with a fix round of its own left. Read from the gate's own file of
+ * the pass's latest round, so a round the session ran after the last launch counts without an agent to answer for it.
+ */
 function gateToFix(record: RunRecord): boolean {
-  const last = gate(record);
+  const last = latestRound(record);
   return last !== null && !last.green && last.problems.length > 0 && rounds(record, 'verify') < record.terms.rounds && last.moved !== false;
 }
 
@@ -148,7 +151,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
 
 /** The gate's own result of its latest round, whoever ran it, or null. */
 function latestRound(record: RunRecord): Record<string, any> | null {
-  const ran = record.events.findLast((e) => e.event === 'gate-ran');
+  const ran = record.last('gate-ran');
   return ran ? gateResult(record, ran.round) : null;
 }
 
@@ -164,16 +167,22 @@ export function gateOnHead(record: RunRecord, heads: Record<string, string>): bo
 /** Why the pass cannot close; empty when it can. `text` is the pull request's Still open. */
 export function closeProblems(record: RunRecord, text: string, heads: Record<string, string>): string[] {
   const problems: string[] = [];
-  const last = launch(record);
-  if (last && !last.ingested) problems.push(`launch ${last.launch.id} has not been ingested`);
+  const now = state(record);
+  if (now !== 'finished') problems.push(`the run is not ${now === 'waiting' ? 'past its checkpoint' : 'finished'}: ${lowerFirst(next(record))}`);
   const unnamed = findings(record).filter((f) => f.open || f.dismissed !== undefined).filter((f) => !new RegExp(`\\b${f.id}\\b`).test(text)).map((f) => f.id);
   if (unnamed.length) problems.push(`still open and not named under Still open: ${unnamed.join(' ')}`);
   // The steps run in the worktree, so a file the seal left out was there for them and is not in the HEAD the result names.
   const left: string[] = latestRound(record)?.left ?? [];
   if (left.length) problems.push(`the gate ran with new files that are in no commit: ${left.join(', ')}. Commit or delete each, then \`gate.mts round ${record.key}\``);
   if (!gateOnHead(record, heads)) problems.push(`the gate has not run to its end on HEAD: \`gate.mts round ${record.key}\``);
+  // A gate still red once its rounds are spent publishes, but never unsaid: each red step is named for the reader.
+  const red: { repo: string; step: string }[] = [...(latestRound(record)?.problems ?? []), ...(latestRound(record)?.environment ?? [])];
+  const unsaid = red.filter((s) => !new RegExp(`\\b${s.repo}\\b[^\\n]*\\b${s.step}\\b`).test(text)).map((s) => `${s.repo} ${s.step}`);
+  if (now === 'finished' && unsaid.length) problems.push(`the gate is red and not named under Still open: ${unsaid.join(', ')}`);
   return problems;
 }
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 /** What is due now, for a session that lost its place. */
 export function next(record: RunRecord): string {
