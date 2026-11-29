@@ -1,0 +1,37 @@
+// The answer contract: one JSON Schema per label kind, which the workflow
+// hands each agent and ingest holds each answer to. Two copies of an answer's
+// shape, one per end, drift until an answer the agent was asked for is
+// refused, or one it was not asked for is recorded.
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, test } from 'vitest';
+import { ANSWERS, conforms } from '../scripts/run/answers.mts';
+import { LABEL_PARTS } from '../scripts/run/model.mts';
+
+test('every label of a run has one answer shape in the contract', () => {
+  expect(Object.keys(ANSWERS).sort()).toEqual(Object.keys(LABEL_PARTS).sort());
+});
+
+test('every answer carries the label and the launch it was asked for', () => {
+  for (const schema of Object.values(ANSWERS)) expect(schema).toMatchObject({ type: 'object', required: expect.arrayContaining(['label', 'launch']) });
+});
+
+test('the contract is plain JSON a workflow can hand an agent as its schema', () => {
+  expect(JSON.parse(JSON.stringify(ANSWERS))).toEqual(ANSWERS);
+});
+
+test('an answer that breaks its shape is told where, in words', () => {
+  const check = ANSWERS.check;
+  const envelope = { label: 'check:judge:judge:all', launch: 'a1' };
+  expect(conforms(check, { ...envelope, findings: [] })).toBeNull();
+  expect(conforms(check, { ...envelope, findings: {} })).toBe('findings is not a list');
+  expect(conforms(check, { ...envelope, findings: [{ severity: 'low', where: 'a.rb:1' }] })).toBe('findings[0].what is missing');
+  expect(conforms(check, { launch: 'a1' })).toBe('label is missing');
+  expect(conforms(check, [])).toBe('the answer is not an object');
+});
+
+test('ingest reads an answer\'s shape from the contract alone', () => {
+  const source = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'scripts', 'run', 'ingest.mts'), 'utf-8');
+  expect(source).toMatch(/conforms\(ANSWERS\[kind\], out\)/);
+  expect(source).not.toMatch(/typeof out\b|Array\.isArray\(out/);
+});

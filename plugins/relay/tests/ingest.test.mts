@@ -78,7 +78,7 @@ describe('an answer', () => {
     answer(r, launch, labelOf('verdict', { pass: 1 }), 'verifier', { verdicts: { 'review:reviewer:api:0': null } });
     const taken = take(r);
     expect(taken.took).toEqual(['check:review:reviewer:api']);
-    expect(taken.refused).toEqual(['check:review:rules:all: findings is not a list', 'verdict:1: a verdict is not an object']);
+    expect(taken.refused).toEqual(['check:review:rules:all: findings is not a list', 'verdict:1: verdicts.review:reviewer:api:0 is not an object']);
     expect(findings(r.record).map((f) => f.id)).toEqual(['F1']);
   });
 
@@ -87,9 +87,31 @@ describe('an answer', () => {
     planLeg(r);
     const launch = launched(r);
     answer(r, launch, labelOf('check', { node: 'review', agent: 'reviewer', repo: 'api' }), 'reviewer', { findings: [{ ...FINDING, severity: 'critical' }] });
-    expect(take(r).refused).toEqual(['check:review:reviewer:api: a severity is high, medium or low, not critical']);
+    expect(take(r).refused).toEqual(['check:review:reviewer:api: findings[0].severity is high, medium or low, not critical']);
     expect(notes(r.record)).toEqual([]);
     expect(findings(r.record)).toEqual([]);
+  });
+
+  test('a finding that names no place in the code is refused, never kept', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    const launch = launched(r);
+    answer(r, launch, labelOf('check', { node: 'review', agent: 'reviewer', repo: 'api' }), 'reviewer', { findings: [{ severity: 'high', what: 'the total is wrong' }] });
+    expect(take(r).refused).toEqual(['check:review:reviewer:api: findings[0].where is missing']);
+    expect(findings(r.record)).toEqual([]);
+  });
+
+  test('a plan step names the agent that takes it and the repository it changes', () => {
+    const r = run();
+    const launch = launched(r);
+    answer(r, launch, 'plan', 'planner', { summary: 's', steps: [{ step: 'add the total', repo: 'api' }] });
+    expect(take(r).refused).toEqual(['plan: steps[0].agent is missing']);
+  });
+
+  test('a recheck answers each finding fixed or open, and nothing else', () => {
+    const { r, launch } = fixing();
+    recheck(r, launch, [{ id: 'F1', status: 'maybe' }]);
+    expect(take(r).refused).toEqual(['recheck:review:reviewer:api:1: answers[0].status is fixed or open, not maybe']);
   });
 
   test('a node is finished only when every agent due in it answered', () => {

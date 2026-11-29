@@ -1,0 +1,129 @@
+// The answer contract: the shape of each agent's answer, per label kind, as
+// JSON Schema. The workflow hands an agent its kind's schema, so the answer
+// comes back in that shape, and ingest holds every answer to the same schema
+// before it records any of it. One table serves both ends: an answer shape
+// kept in the workflow and again in ingest would drift, and an answer the
+// agent was allowed to give would be refused, or one it was not, taken.
+import { SEVERITIES, type LabelKind } from './model.mts';
+
+/** The part of JSON Schema the contract uses, and all that `conforms` checks. */
+export type Schema =
+  | { type: 'object'; description?: string; properties?: Record<string, Schema>; required?: readonly string[]; additionalProperties?: Schema }
+  | { type: 'array'; description?: string; items: Schema; minItems?: number }
+  | { type: 'string'; description?: string; enum?: readonly string[] }
+  | { type: 'boolean' | 'integer'; description?: string };
+
+const text = (description: string): Schema => ({ type: 'string', description });
+const summary = text('What was done, in a sentence or two.');
+
+/** Every answer carries the label it answers and the launch it belongs to; ingest takes no other. */
+const answer = (properties: Record<string, Schema> = {}, required: readonly string[] = []): Schema => ({
+  type: 'object',
+  properties: { label: text('The label this answer was asked for, verbatim.'), launch: text('The launch id this answer was asked for, verbatim.'), ...properties },
+  required: ['label', 'launch', ...required],
+});
+
+const reported = (properties: Record<string, Schema>, required: readonly string[]): Schema => ({
+  type: 'object',
+  properties: { where: text('The file and line, as path:line.'), what: text('What is wrong, and what a user meets because of it.'), ...properties },
+  required: ['where', 'what', ...required],
+});
+
+const plan = answer({
+  summary: text('The plan in a sentence or two, for the developer at the plan checkpoint.'),
+  why: text('What changed since the last plan, when this replans.'),
+  steps: {
+    type: 'array',
+    minItems: 1,
+    description: 'The steps in the order they land: per repository and module, the tests first.',
+    items: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string', enum: ['test-author', 'implementer'], description: 'The agent that takes the step.' },
+        repo: text('The repository the step changes.'),
+        module: text('The module within it.'),
+        step: text('What the step does.'),
+      },
+      required: ['agent', 'repo', 'step'],
+    },
+  },
+}, ['summary', 'steps']);
+
+export const ANSWERS: Record<LabelKind, Schema> = {
+  plan,
+  replan: plan,
+  implement: answer({ summary }),
+  gate: answer({ summary }),
+  fix: answer({ summary }),
+  check: answer({
+    findings: {
+      type: 'array',
+      description: 'What the change breaks; a high or medium finding blocks, a low one is a note.',
+      items: reported({ severity: { type: 'string', enum: SEVERITIES } }, ['severity']),
+    },
+    notes: { type: 'array', description: 'What a reader of the pull request should know, blocking nothing.', items: reported({}, []) },
+    notRun: text('Why the check did not apply to this change, when it did not.'),
+  }),
+  verdict: answer({
+    verdicts: {
+      type: 'object',
+      description: 'Per finding, by its id or its place: empty when it holds.',
+      additionalProperties: {
+        type: 'object',
+        properties: {
+          refutedBy: text('The path:line of the code that makes the finding false.'),
+          needsDesign: text('The question only the developer can answer.'),
+        },
+      },
+    },
+  }, ['verdicts']),
+  recheck: answer({
+    answers: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: text('The finding\'s id.'), status: { type: 'string', enum: ['fixed', 'open'] } },
+        required: ['id', 'status'],
+      },
+    },
+  }, ['answers']),
+};
+
+const NAMES = { object: 'an object', array: 'a list', string: 'a text', boolean: 'true or false', integer: 'a whole number' } as const;
+
+const kindOf = (value: unknown): string =>
+  Array.isArray(value) ? 'array' : value === null ? 'null' : Number.isInteger(value) ? 'integer' : typeof value;
+
+const either = (values: readonly string[]) => values.join(', ').replace(/, (?=[^,]*$)/, ' or ');
+
+/** Where a value breaks the schema, in words, or null when it conforms. */
+export function conforms(schema: Schema, value: unknown, at = 'the answer'): string | null {
+  if (kindOf(value) !== schema.type) return `${at} is not ${NAMES[schema.type]}`;
+  const child = (key: string | number) => (typeof key === 'number' ? `${at}[${key}]` : at === 'the answer' ? key : `${at}.${key}`);
+  switch (schema.type) {
+    case 'string':
+      return schema.enum && !schema.enum.includes(value as string) ? `${at} is ${either(schema.enum)}, not ${value}` : null;
+    case 'array': {
+      const list = value as unknown[];
+      if (list.length < (schema.minItems ?? 0)) return `${at} is empty`;
+      for (const [index, item] of list.entries()) {
+        const wrong = conforms(schema.items, item, child(index));
+        if (wrong) return wrong;
+      }
+      return null;
+    }
+    case 'object': {
+      const object = value as Record<string, unknown>;
+      const missing = (schema.required ?? []).find((key) => object[key] === undefined);
+      if (missing) return `${child(missing)} is missing`;
+      for (const [key, item] of Object.entries(object)) {
+        const rule = schema.properties?.[key] ?? schema.additionalProperties;
+        const wrong = rule && item !== undefined ? conforms(rule, item, child(key)) : null;
+        if (wrong) return wrong;
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
