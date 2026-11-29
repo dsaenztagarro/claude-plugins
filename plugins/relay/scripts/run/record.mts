@@ -91,8 +91,8 @@ export class RunRecord {
     return this.pass().filter((e) => e.event === event);
   }
 
-  last(event: string): Event | undefined {
-    return this.pass().findLast((e) => e.event === event);
+  last(event: string, where: (e: Event) => boolean = () => true): Event | undefined {
+    return this.pass().findLast((e) => e.event === event && where(e));
   }
 
   /** How many passes the record holds. */

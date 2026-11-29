@@ -170,6 +170,22 @@ describe('closing', () => {
     round(r.record);
     expect(nextLeg(r.record)).toBe('fix');
     expect(closeProblems(r.record, '', heads(r.worktree))[0]).toMatch(/^the run is not finished: launch the fix leg/);
+    round(r.record);
+    expect(nextLeg(r.record)).toBe('fix');
+  });
+
+  test('a gate fix round that moved nothing ends the gate\'s rounds', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    buildLeg(r);
+    write(r.worktree, { broken: '' });
+    git(r.worktree, 'add', 'broken');
+    round(r.record);
+    const launch = launched(r);
+    answer(r, launch, labelOf('fix', { node: 'verify', round: 1 }), 'fixer', { summary: 'tried' });
+    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', {});
+    take(r);
+    expect(nextLeg(r.record)).toBeNull();
   });
 
   test('a gate still red with its rounds spent closes only with each red step under Still open', () => {

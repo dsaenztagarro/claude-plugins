@@ -24,7 +24,9 @@ export const gate = (record: RunRecord): Event | null => record.last('gate-round
  */
 function gateToFix(record: RunRecord): boolean {
   const last = latestRound(record);
-  return last !== null && !last.green && last.problems.length > 0 && rounds(record, 'verify') < record.terms.rounds && last.moved !== false;
+  // Only a fix round's own movement ends the gate's rounds: a round run again with nothing changed is not one.
+  const stalled = record.last('fix-round', (e) => e.node === 'verify')?.moved === false;
+  return last !== null && !last.green && last.problems.length > 0 && rounds(record, 'verify') < record.terms.rounds && !stalled;
 }
 
 /** The launch the record printed last, and whether its answers have been taken. */
