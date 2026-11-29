@@ -18,7 +18,9 @@ describe('a pass', () => {
   test('a start opens a pass, and a start on a pass that finished nothing carries it on', () => {
     const base = folder();
     const first = start(base, '12', { kind: 'story' });
-    expect(start(base, '12', { kind: 'story' }).passes()).toBe(1);
+    const carried = start(base, '12', { kind: 'bug', rounds: 5, straight: true });
+    expect(carried.passes()).toBe(1);
+    expect(carried.terms).toEqual({ kind: 'bug', rounds: 5, straight: true });
     first.append('node-finished', { node: 'clone' });
     expect(start(base, '12', { kind: 'bug' }).passes()).toBe(2);
   });

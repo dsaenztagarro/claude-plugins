@@ -100,7 +100,7 @@ export class RunRecord {
   }
 
   get terms(): { kind: Kind; rounds: number; straight: boolean } {
-    const start = this.pass()[0]!;
+    const start = this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')!;
     return { kind: start.kind, rounds: start.rounds, straight: start.straight === true };
   }
 
@@ -163,14 +163,15 @@ export function find(cwd: string, key: string): RunRecord | null {
 export function start(cwd: string, key: string, terms: Start): RunRecord {
   const base = root(cwd) ?? toplevel(cwd);
   const folder = path.join(base, RUNS, folderOf(key));
+  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true };
   const existing = fs.existsSync(layout(folder).record) ? readable(folder) : null;
   if (existing && existing.ended() === null && !existing.of('node-finished').length) {
-    existing.append('carried');
+    existing.append('carried', stated);
     return existing;
   }
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(base, path.dirname(RUNS), '.gitignore'), '*\n');
-  const entry = { at: new Date().toISOString(), event: 'start', format: RECORD_FORMAT, key, kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true };
+  const entry = { at: new Date().toISOString(), event: 'start', format: RECORD_FORMAT, key, ...stated };
   fs.appendFileSync(layout(folder).record, `${JSON.stringify(entry)}\n`);
   return new RunRecord(folder);
 }
