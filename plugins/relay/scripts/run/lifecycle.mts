@@ -120,7 +120,8 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
   if (leg === null) throw new Refused(`nothing is left for the workflow: publish, then \`run-record.mts close ${record.key}\``);
   if (!record.repos().length) throw new Refused(`no worktree is recorded: \`run-record.mts cloned ${record.key} <repo>=<base>...\` first`);
   const id = crypto.randomBytes(6).toString('hex');
-  const nodes = leg === 'fix' ? ['fix'] : LEG_NODES[leg].filter((node) => !record.finished(node));
+  // The plan leg always plans: a replan is asked for after the first plan finished its node.
+  const nodes = leg === 'build' ? LEG_NODES[leg].filter((node) => !record.finished(node)) : [...LEG_NODES[leg]];
   const built: Record<string, unknown> = {
     key: record.key,
     launch: id,

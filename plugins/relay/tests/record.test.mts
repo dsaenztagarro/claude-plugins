@@ -113,6 +113,7 @@ describe('the checkpoints', () => {
     const again = launched(r);
     expect(state(r.record)).toBe('open');
     expect(again.leg).toBe('plan');
+    expect(again.nodes).toEqual(['plan']);
     expect(again.notes.plan).toEqual(['split the step in two']);
   });
 
