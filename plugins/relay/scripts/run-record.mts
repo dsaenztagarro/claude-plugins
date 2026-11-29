@@ -108,6 +108,7 @@ export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): nu
         out(notes(record).join('\n') || 'No notes.');
         return 0;
       case 'close': {
+        if (rest[0] && !fs.existsSync(rest[0])) return fail(`${rest[0]} is not a file: pass the pull request's Still open text`);
         const problems = closeProblems(record, rest[0] ? fs.readFileSync(rest[0], 'utf-8') : '', heads(record));
         if (problems.length) return fail(`${record.key} cannot close:\n${problems.map((p) => `- ${p}`).join('\n')}`);
         record.append('closed');

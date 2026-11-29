@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CONTRACT_FILE, STARTER, plan, read, type Planned } from './gate/contract.mts';
 import { GitFailure, git } from './run/git.mts';
-import { baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
+import { FormatRefused, baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
 import { seal, tree } from './run/seal.mts';
 
 export interface StepResult { repo: string; step: string; subsystem?: string; command: string; exit: number; seconds: number; log: string }
@@ -132,17 +132,17 @@ export function main(argv: string[], cwd = process.cwd()): number {
     return failed.length ? 1 : 0;
   }
   if (command === 'round' && rest[0]) {
-    const record = find(cwd, rest[0]);
-    if (!record) {
-      process.stderr.write(`no run ${rest[0]} here\n`);
-      return 2;
-    }
     try {
+      const record = find(cwd, rest[0]);
+      if (!record) {
+        process.stderr.write(`no run ${rest[0]} here\n`);
+        return 2;
+      }
       const { round: number, green, problems, environment, moved, left } = round(record);
       out(JSON.stringify({ round: number, green, moved, left, problems: problems.map(brief), environment: environment.map(brief) }));
       return 0;
     } catch (error) {
-      if (!(error instanceof GitFailure)) throw error;
+      if (!(error instanceof GitFailure) && !(error instanceof FormatRefused)) throw error;
       process.stderr.write(`the round cannot run: ${error.message}\n`);
       return 1;
     }

@@ -7,7 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { preflight, round } from '../scripts/gate.mts';
+import { main, preflight, round } from '../scripts/gate.mts';
+import { main as recordMain } from '../scripts/run-record.mts';
 import { STARTER, matches, plan, read, type Contract } from '../scripts/gate/contract.mts';
 import { roundFile, start } from '../scripts/run/record.mts';
 import { seal } from '../scripts/run/seal.mts';
@@ -58,6 +59,15 @@ describe('the contract', () => {
     expect(matches('docs/*.md', 'docs/guide/intro.md')).toBe(false);
     expect(matches('**/*.test.ts', 'src/a.test.ts')).toBe(true);
     expect(matches('src/a.b', 'src/axb')).toBe(false);
+  });
+});
+
+describe('the command line', () => {
+  test('a run this version cannot read is refused in words, by the gate and by close', () => {
+    const r = run();
+    expect(recordMain(['close', '12', '/no/such/file'], r.record.folder)).toBe(1);
+    fs.writeFileSync(r.record.paths.record, `${JSON.stringify({ at: 'then', event: 'start', format: 0, key: '12' })}\n`);
+    expect(main(['round', '12'], r.record.folder)).toBe(1);
   });
 });
 
