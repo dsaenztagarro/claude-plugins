@@ -18,3 +18,4 @@ Thumbs.db
 .vscode/
 
 plugins/sdlc/**/node_modules/
+plugins/relay/**/node_modules/

@@ -1,0 +1,130 @@
+#!/usr/bin/env node
+
+// The command line of a run's record. The session calls it to start a pass,
+// to print a launch's arguments, to take a launch's answers, to stop at a
+// checkpoint and to close; nothing else writes the record.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { notes, stillOpen } from './run/findings.mts';
+import { GitFailure, head } from './run/git.mts';
+import { ingest } from './run/ingest.mts';
+import { Refused, args, checkpoint, closeProblems, dismiss, next, note, state } from './run/lifecycle.mts';
+import { KINDS, ROUNDS_CAP, WORKFLOW, type Kind } from './run/model.mts';
+import { FormatRefused, find, start, type RunRecord } from './run/record.mts';
+import { seal } from './run/seal.mts';
+
+const USAGE = `usage: run-record.mts <command> <key> ...
+  start <key> --kind story|bug [--rounds N] [--straight]
+  cloned <key> <repo>=<base commit>...
+  args <key> | ingest <key> | seal <key>
+  checkpoint <key> plan|findings | note <key> <text> | dismiss <key> <id> <why>
+  next <key> | state <key> | still-open <key> | notes <key>
+  close <key> [<still-open-file>] | abandon <key> <why>
+`;
+
+const scripts = path.dirname(fileURLToPath(import.meta.url));
+const SHIPPED = path.resolve(scripts, '..', 'workflows', `${WORKFLOW}.js`);
+
+function option(rest: string[], name: string): string | undefined {
+  const at = rest.indexOf(name);
+  return at < 0 ? undefined : rest[at + 1];
+}
+
+const heads = (record: RunRecord) => Object.fromEntries(record.repos().map((repo) => [repo.name, head(repo.worktree)]));
+
+export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): number {
+  const [command, key, ...rest] = argv;
+  const out = (text: string) => process.stdout.write(`${text}\n`);
+  const fail = (text: string, code = 1) => {
+    process.stderr.write(`${text}\n`);
+    return code;
+  };
+  if (!command || !key) return fail(USAGE.trimEnd(), 2);
+  try {
+    if (command === 'start') {
+      const kind = option(rest, '--kind');
+      const rounds = option(rest, '--rounds');
+      if (!kind || !(KINDS as readonly string[]).includes(kind)) return fail(`--kind is ${KINDS.join(' or ')}`, 2);
+      if (rounds !== undefined && !(Number.isInteger(Number(rounds)) && Number(rounds) >= 0 && Number(rounds) <= ROUNDS_CAP)) {
+        return fail(`--rounds is a whole number from 0 to ${ROUNDS_CAP}`, 2);
+      }
+      const record = start(cwd, key, { kind: kind as Kind, straight: rest.includes('--straight'), ...(rounds === undefined ? {} : { rounds: Number(rounds) }) });
+      out(`Run ${record.key} recorded in ${record.folder}`);
+      return 0;
+    }
+    const record = find(cwd, key);
+    if (!record) return fail(`no run ${key} here: start it first, from the folder the session runs in`, 2);
+    switch (command) {
+      case 'cloned': {
+        const bases = Object.fromEntries(rest.map((pair) => pair.split('=')));
+        if (!rest.length || Object.entries(bases).some(([name, base]) => !name || !base)) break;
+        record.append('cloned', { bases });
+        record.append('node-finished', { node: 'clone' });
+        out(`${Object.keys(bases).join(', ')} recorded.`);
+        return 0;
+      }
+      case 'args':
+        out(JSON.stringify(args(record, scripts)));
+        return 0;
+      case 'ingest': {
+        const { took, refused, unfinished } = ingest(record, shipped);
+        out(`took ${took.length}: ${took.join(' ') || 'none'}`);
+        if (refused.length) out(`could not take:\n${refused.map((r) => `- ${r}`).join('\n')}`);
+        if (unfinished.length) out(`not finished: ${unfinished.join(' ')}`);
+        out(next(record));
+        return 0;
+      }
+      case 'seal':
+        out(JSON.stringify(seal(record)));
+        return 0;
+      case 'checkpoint':
+        if (rest[0] !== 'plan' && rest[0] !== 'findings') break;
+        checkpoint(record, rest[0]);
+        out(next(record));
+        return 0;
+      case 'note':
+        if (!rest.length) break;
+        note(record, rest.join(' '));
+        out('Noted.');
+        return 0;
+      case 'dismiss': {
+        const [id, ...why] = rest;
+        if (!id || !why.length) break;
+        dismiss(record, id.toUpperCase(), why.join(' '));
+        out(`${id.toUpperCase()} dismissed; it stays under Still open.`);
+        return 0;
+      }
+      case 'next':
+        out(next(record));
+        return 0;
+      case 'state':
+        out(state(record));
+        return 0;
+      case 'still-open':
+        out(stillOpen(record));
+        return 0;
+      case 'notes':
+        out(notes(record).join('\n') || 'No notes.');
+        return 0;
+      case 'close': {
+        const problems = closeProblems(record, rest[0] ? fs.readFileSync(rest[0], 'utf-8') : '', heads(record));
+        if (problems.length) return fail(`${record.key} cannot close:\n${problems.map((p) => `- ${p}`).join('\n')}`);
+        record.append('closed');
+        out(`Run ${record.key} closed.`);
+        return 0;
+      }
+      case 'abandon':
+        if (!rest.join(' ').trim()) return fail('abandon needs the reason, or the blocker', 2);
+        record.append('abandoned', { why: rest.join(' ') });
+        out(`Run ${record.key} abandoned.`);
+        return 0;
+    }
+  } catch (error) {
+    if (error instanceof Refused || error instanceof FormatRefused || error instanceof GitFailure) return fail(error.message);
+    throw error;
+  }
+  return fail(USAGE.trimEnd(), 2);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));

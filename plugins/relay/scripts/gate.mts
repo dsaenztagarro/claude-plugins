@@ -1,0 +1,153 @@
+#!/usr/bin/env node
+
+// The gate: it runs what each repository's contract declares, at the blast
+// radius of the change, and writes the result of every round against the
+// commit it ran on. A step that is red is run again on the base: red there
+// too, it is the environment's problem, and no fixer is sent after it.
+//
+// The contract is read at the base, so a change cannot edit its own gate.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { CONTRACT_FILE, STARTER, plan, read, type Planned } from './gate/contract.mts';
+import { GitFailure, git } from './run/git.mts';
+import { baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
+import { seal } from './run/seal.mts';
+
+export interface StepResult { repo: string; step: string; subsystem?: string; command: string; exit: number; seconds: number; log: string }
+export interface Round {
+  round: number;
+  heads: Record<string, string>;
+  /** No step is red, on the change or on its base. */
+  green: boolean;
+  /** Red on the change and green on the base: the change's to fix. */
+  problems: StepResult[];
+  /** Red on the base too: nothing a fixer of this change can mend. */
+  environment: StepResult[];
+  steps: StepResult[];
+  /** Whether any worktree's content differs from the round before. */
+  moved: boolean;
+  left: string[];
+}
+
+const TIMEOUT_MINUTES = Number(process.env.RELAY_STEP_TIMEOUT_MINUTES) || 30;
+
+function run(cwd: string, planned: Planned, repo: string, log: string): StepResult {
+  const started = Date.now();
+  const done = spawnSync(planned.command, { cwd, shell: true, encoding: 'utf-8', timeout: TIMEOUT_MINUTES * 60_000, maxBuffer: 64 * 1024 * 1024 });
+  const why = done.error ? `\n${done.error.message}` : '';
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  fs.writeFileSync(log, `$ ${planned.command}\n${done.stdout ?? ''}${done.stderr ?? ''}${why}\n`);
+  return {
+    repo, step: planned.step, ...(planned.subsystem ? { subsystem: planned.subsystem } : {}), command: planned.command,
+    exit: done.status ?? 1, seconds: Math.round((Date.now() - started) / 1000), log,
+  };
+}
+
+/** The steps up to the first red one, in order: a step after a red one would report the same failure twice. */
+function runUntilRed(cwd: string, steps: Planned[], repo: string, logOf: (planned: Planned, i: number) => string): StepResult[] {
+  const results: StepResult[] = [];
+  for (const [i, planned] of steps.entries()) {
+    results.push(run(cwd, planned, repo, logOf(planned, i)));
+    if (results.at(-1)!.exit !== 0) break;
+  }
+  return results;
+}
+
+/** Whether the base is red by the same step, or before it: the steps run again in a worktree of the base. */
+function redOnBase(record: RunRecord, round: number, repo: Repo, steps: Planned[]): boolean {
+  const worktree = baseWorktree(record.folder, round, repo.name);
+  git(repo.worktree, ['worktree', 'add', '--detach', '-f', worktree, repo.base]);
+  try {
+    return runUntilRed(worktree, steps, repo.name, (planned, i) => stepLog(record.folder, round, `${repo.name}.base.${i}-${planned.step}`)).at(-1)!.exit !== 0;
+  } finally {
+    git(repo.worktree, ['worktree', 'remove', '--force', worktree]);
+  }
+}
+
+function contractAt(repo: Repo): ReturnType<typeof read> {
+  try {
+    return read(git(repo.worktree, ['show', `${repo.base}:${CONTRACT_FILE}`]));
+  } catch (error) {
+    if (!(error instanceof GitFailure)) throw error;
+    return { contract: null, problems: [`${repo.name} has no ${CONTRACT_FILE} at its base`] };
+  }
+}
+
+/** One gate round over every repository of the run: seal, run, classify, and write the result. */
+export function round(record: RunRecord): Round {
+  const sealed = seal(record);
+  // Numbered over the whole record: a later pass must not overwrite the result file of an earlier one.
+  const number = record.events.filter((e) => e.event === 'gate-ran').length + 1;
+  const result: Round = { round: number, heads: sealed.heads, green: true, problems: [], environment: [], steps: [], moved: sealed.moved.length > 0, left: sealed.left };
+  for (const repo of record.repos()) {
+    const { contract, problems } = contractAt(repo);
+    if (!contract) {
+      result.environment.push({ repo: repo.name, step: 'contract', command: CONTRACT_FILE, exit: 1, seconds: 0, log: problems.join('; ') });
+      continue;
+    }
+    const changed = git(repo.worktree, ['diff', '--name-only', repo.base, 'HEAD']).split('\n').filter(Boolean);
+    const steps = plan(contract, changed);
+    const ran = runUntilRed(repo.worktree, steps, repo.name, (planned, i) => stepLog(record.folder, number, `${repo.name}.${i}-${planned.step}`));
+    result.steps.push(...ran);
+    const red = ran.at(-1);
+    if (!red || red.exit === 0) continue;
+    (redOnBase(record, number, repo, steps.slice(0, ran.length)) ? result.environment : result.problems).push(red);
+  }
+  result.green = !result.problems.length && !result.environment.length;
+  fs.mkdirSync(record.paths.gate, { recursive: true });
+  fs.writeFileSync(roundFile(record.folder, number), `${JSON.stringify(result, null, 2)}\n`);
+  record.append('gate-ran', { round: number, green: result.green });
+  return result;
+}
+
+/** Every problem of each checkout's contract, as it stands in the checkout. */
+export function preflight(checkouts: string[]): { checkout: string; problems: string[]; starter: boolean }[] {
+  return checkouts.map((checkout) => {
+    const file = path.join(checkout, CONTRACT_FILE);
+    if (!fs.existsSync(file)) return { checkout, problems: [`no ${CONTRACT_FILE}: the gate has nothing to run`], starter: true };
+    return { checkout, problems: read(fs.readFileSync(file, 'utf-8')).problems, starter: false };
+  });
+}
+
+const USAGE = 'usage: gate.mts preflight <checkout>... | round <key> | starter\n';
+
+export function main(argv: string[], cwd = process.cwd()): number {
+  const [command, ...rest] = argv;
+  const out = (text: string) => process.stdout.write(`${text}\n`);
+  if (command === 'starter') {
+    process.stdout.write(STARTER);
+    return 0;
+  }
+  if (command === 'preflight' && rest.length) {
+    const results = preflight(rest.map((checkout) => path.resolve(cwd, checkout)));
+    const failed = results.filter((r) => r.problems.length);
+    for (const r of failed) out(`${r.checkout}:\n${r.problems.map((p) => `- ${p}`).join('\n')}`);
+    if (failed.some((r) => r.starter)) out(`\nA ${CONTRACT_FILE} to start from, for the repository's root:\n${STARTER}`);
+    if (!failed.length) out('Every contract can be run.');
+    return failed.length ? 1 : 0;
+  }
+  if (command === 'round' && rest[0]) {
+    const record = find(cwd, rest[0]);
+    if (!record) {
+      process.stderr.write(`no run ${rest[0]} here\n`);
+      return 2;
+    }
+    try {
+      const { round: number, green, problems, environment, moved } = round(record);
+      out(JSON.stringify({ round: number, green, moved, problems: problems.map(brief), environment: environment.map(brief) }));
+      return 0;
+    } catch (error) {
+      if (!(error instanceof GitFailure)) throw error;
+      process.stderr.write(`the round cannot run: ${error.message}\n`);
+      return 1;
+    }
+  }
+  process.stderr.write(USAGE);
+  return 2;
+}
+
+const brief = (s: StepResult) => ({ repo: s.repo, step: s.step, ...(s.subsystem ? { subsystem: s.subsystem } : {}), exit: s.exit, log: s.log });
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));

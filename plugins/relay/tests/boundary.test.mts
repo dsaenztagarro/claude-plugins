@@ -1,0 +1,53 @@
+// The plugin's boundaries, held on its source rather than on a behaviour.
+// It installs on a stranger's machine, so nothing it ships names a home
+// folder, a forge other than GitHub, a tracker's site or an owner. Its
+// tracker and forge adapters are the sdlc plugin's, which a plugin cannot
+// import, so the copies are held equal. And one module owns the names of a
+// run folder's files, so a renamed file is renamed once.
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, test } from 'vitest';
+
+const plugin = path.resolve(import.meta.dirname, '..');
+const sdlc = path.resolve(plugin, '..', 'sdlc');
+
+function files(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.name === 'node_modules' || entry.name === 'dev') return [];
+    return entry.isDirectory() ? files(full) : [full];
+  });
+}
+
+const FORBIDDEN: [RegExp, string][] = [
+  [/\/(?:Users|home)\/(?!dev\/)[\w.-]+/, 'a home folder'],
+  [/bitbucket|gitlab/i, 'a forge other than GitHub'],
+  [/[\w-]+\.atlassian\.net/, 'a tracker site'],
+  [/dsaenztagarro(?!\/claude-plugins\b)(?<!@dsaenztagarro)/, 'an owner'],
+];
+
+test('nothing shipped names a home folder, another forge, a tracker site or an owner', () => {
+  const shipped = files(plugin).filter((file) => !/\/tests\/[^/]+\.mts$/.test(file));
+  const found = shipped.flatMap((file) => {
+    const text = fs.readFileSync(file, 'utf-8');
+    return FORBIDDEN.filter(([pattern]) => pattern.test(text)).map(([, what]) => `${path.relative(plugin, file)}: ${what}`);
+  });
+  expect(found).toEqual([]);
+});
+
+test('the tracker and forge adapters are byte-identical to sdlc\'s', () => {
+  for (const name of ['ports.mts', 'github.mts', 'jira.mts']) {
+    expect(fs.readFileSync(path.join(plugin, 'scripts', name), 'utf-8'), name).toBe(fs.readFileSync(path.join(sdlc, 'scripts', name), 'utf-8'));
+  }
+});
+
+test('only one module spells the names of a run folder\'s files', () => {
+  const owner = path.join(plugin, 'scripts', 'run', 'record.mts');
+  const names = [...fs.readFileSync(owner, 'utf-8').matchAll(/path\.join\(\w+(?:\(folder\)\.\w+)?, [`'](.+?)[`']\)/g)].map((m) => m[1]!.replace(/\$\{.*?\}/g, '').replace(/^\.+|\.+$/g, ''));
+  expect(names).toEqual(expect.arrayContaining(['record.jsonl', 'brief.md', 'plan.md', 'handoff.md']));
+  const spelled = files(path.join(plugin, 'scripts')).filter((file) => file !== owner).flatMap((file) => {
+    const text = fs.readFileSync(file, 'utf-8');
+    return names.filter((name) => name.includes('.') && new RegExp(`['\`/]${name.replace(/\./g, '\\.')}`).test(text)).map((name) => `${path.relative(plugin, file)}: ${name}`);
+  });
+  expect(spelled).toEqual([]);
+});

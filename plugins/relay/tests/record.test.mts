@@ -1,0 +1,159 @@
+// The run record and the life of a pass: what a start opens, which leg a
+// workflow runs next, where a run stops for a person, and what closing needs.
+// Contract: the record alone decides the order of a run, so a session that
+// compacted or died picks it up from `next`, and a run cannot be closed over
+// a finding nobody named or a commit the gate never saw.
+import fs from 'node:fs';
+import { describe, expect, test } from 'vitest';
+import { round } from '../scripts/gate.mts';
+import { main } from '../scripts/run-record.mts';
+import { open } from '../scripts/run/findings.mts';
+import { Refused, checkpoint, checkpointDue, closeProblems, dismiss, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
+import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
+import { FINDING, buildLeg, folder, git, launched, planLeg, run, write } from './run-fixture.mts';
+
+const heads = (worktree: string) => ({ api: git(worktree, 'rev-parse', 'HEAD') });
+
+describe('a pass', () => {
+  test('a start opens a pass, and a start on a pass that finished nothing carries it on', () => {
+    const base = folder();
+    const first = start(base, '12', { kind: 'story' });
+    expect(start(base, '12', { kind: 'story' }).passes()).toBe(1);
+    first.append('node-finished', { node: 'clone' });
+    expect(start(base, '12', { kind: 'bug' }).passes()).toBe(2);
+  });
+
+  test('a record written in another format is refused, never read', () => {
+    const base = folder();
+    const record = start(base, '12', { kind: 'story' });
+    fs.writeFileSync(record.paths.record, `${JSON.stringify({ at: 'then', event: 'start', format: 0, key: '12' })}\n`);
+    expect(() => new RunRecord(record.folder)).toThrow(FormatRefused);
+    expect(start(base, '12', { kind: 'story' }).passes()).toBe(2);
+  });
+
+  test('a line that does not parse is skipped and the rest is read', () => {
+    const record = start(folder(), '12', { kind: 'story' });
+    fs.appendFileSync(record.paths.record, '{"at":"now","event":"clo\n');
+    record.append('cloned', { bases: { api: 'abc' } });
+    expect(new RunRecord(record.folder).repos().map((r) => r.name)).toEqual(['api']);
+  });
+});
+
+describe('the legs', () => {
+  test('the legs are the plan, then everything up to the checks, then the fix rounds', () => {
+    const r = run({ straight: true });
+    expect(nextLeg(r.record)).toBe('plan');
+    planLeg(r);
+    expect(nextLeg(r.record)).toBe('build');
+    expect(launched(r).nodes).toEqual(['implement', 'verify', 'review', 'judge', 'prove']);
+  });
+
+  test('the fix leg follows only a finding the verifier upheld', () => {
+    const upheld = run({ straight: true });
+    planLeg(upheld);
+    buildLeg(upheld, [FINDING]);
+    expect(nextLeg(upheld.record)).toBe('fix');
+    expect(launched(upheld).findings.map((f: any) => f.id)).toEqual(['F1']);
+
+    const refuted = run({ straight: true });
+    planLeg(refuted);
+    buildLeg(refuted, [FINDING], { F1: { refutedBy: 'a.rb:1 already totals' } });
+    expect(nextLeg(refuted.record)).toBeNull();
+    expect(state(refuted.record)).toBe('finished');
+  });
+
+  test('a launch is refused while the one before it is not ingested', () => {
+    const r = run();
+    launched(r);
+    expect(() => launched(r)).toThrow(/has not been ingested/);
+  });
+
+  test('a leg left unfinished is launched again with the arguments it had', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    const first = launched(r);
+    expect(first.leg).toBe('build');
+    expect(nextLeg(r.record)).toBe('build');
+    r.record.append('ingested', { launch: first.launch, took: [], refused: [] });
+    expect(launched(r)).toEqual(first);
+  });
+});
+
+describe('the checkpoints', () => {
+  test('a straight run has no checkpoint between legs', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    expect(checkpointDue(r.record)).toBeNull();
+    buildLeg(r, [FINDING]);
+    expect(checkpointDue(r.record)).toBeNull();
+  });
+
+  test('a launch is refused while a checkpoint is due', () => {
+    const r = run();
+    planLeg(r);
+    expect(checkpointDue(r.record)).toBe('plan');
+    expect(() => launched(r)).toThrow(/plan checkpoint is due/);
+  });
+
+  test('a pass waits at a checkpoint until its next launch', () => {
+    const r = run();
+    planLeg(r);
+    checkpoint(r.record, 'plan');
+    expect(state(r.record)).toBe('waiting');
+    note(r.record, 'split the step in two');
+    expect(state(r.record)).toBe('waiting');
+    const again = launched(r);
+    expect(state(r.record)).toBe('open');
+    expect(again.leg).toBe('plan');
+    expect(again.notes.plan).toEqual(['split the step in two']);
+  });
+
+  test('a note is refused away from a checkpoint', () => {
+    const r = run();
+    expect(() => note(r.record, 'faster')).toThrow(Refused);
+  });
+
+  test('a finding is dismissed only at the findings checkpoint', () => {
+    const r = run();
+    planLeg(r);
+    checkpoint(r.record, 'plan');
+    buildLeg(r, [FINDING]);
+    expect(() => dismiss(r.record, 'F1', 'out of scope')).toThrow(/findings checkpoint only/);
+    checkpoint(r.record, 'findings');
+    expect(() => dismiss(r.record, 'F9', 'no such finding')).toThrow(/not an open finding/);
+    dismiss(r.record, 'F1', 'out of scope');
+    expect(open(r.record)).toEqual([]);
+    expect(nextLeg(r.record)).toBeNull();
+  });
+});
+
+describe('closing', () => {
+  test('close is refused while a finding is neither fixed nor named under Still open', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    buildLeg(r, [FINDING]);
+    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['still open and not named under Still open: F1']);
+    expect(closeProblems(r.record, '- F1 [high] review: a.rb:1', heads(r.worktree))).toEqual([]);
+  });
+
+  test('close is refused while the gate has not run to its end on HEAD', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    buildLeg(r);
+    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual([]);
+    write(r.worktree, { 'a.rb': 'total = 3\n' });
+    git(r.worktree, 'commit', '-qam', 'after the gate');
+    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the gate has not run to its end on HEAD: `gate.mts round 12`']);
+    round(r.record);
+    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual([]);
+  });
+
+  test('abandon needs a reason', () => {
+    const r = run();
+    const cwd = r.record.folder;
+    expect(main(['abandon', '12'], cwd)).toBe(2);
+    expect(state(find(cwd, '12')!)).toBe('open');
+    expect(main(['abandon', '12', 'the', 'token', 'is', 'missing'], cwd)).toBe(0);
+    expect(state(find(cwd, '12')!)).toBe('abandoned');
+  });
+});
