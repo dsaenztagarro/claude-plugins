@@ -112,10 +112,17 @@ export function closeProblems(record: RunRecord, text: string, heads: Record<str
   if (!gateOnHead(record, heads)) problems.push(`the gate has not run to its end on HEAD: \`gate.mts round ${record.key}\``);
   // A gate still red once its rounds are spent publishes, but never unsaid: each red step is named for the reader.
   const red = [...(v.latest?.problems ?? []), ...(v.latest?.environment ?? [])];
-  const unsaid = red.filter((s) => !new RegExp(`\\b${s.repo}\\b[^\\n]*\\b${s.step}\\b`).test(text)).map((s) => `${s.repo} ${s.step}`);
+  const unsaid = red.filter((s) => !namesStep(text, s)).map((s) => `${s.repo} ${s.step}`);
   if (v.state === 'finished' && unsaid.length) problems.push(`the gate is red and not named under Still open: ${unsaid.join(', ')}`);
   return problems;
 }
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** A name as a whole word: one may start with a dot or a dash, and a sentence may end right after it. */
+const word = (name: string) => `(?<![\\w.-])${escaped(name)}(?![\\w-])`;
+
+/** Whether a line of Still open names the step red in the repository. */
+export const namesStep = (text: string, red: { repo: string; step: string }) => new RegExp(`${word(red.repo)}[^\\n]*${word(red.step)}`).test(text);
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 

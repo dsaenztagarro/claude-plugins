@@ -8,7 +8,7 @@ import { describe, expect, test } from 'vitest';
 import { round } from '../scripts/gate.mts';
 import { main } from '../scripts/run-record.mts';
 import { open } from '../scripts/run/findings.mts';
-import { Refused, args, checkpoint, checkpointDue, closeProblems, dismiss, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
+import { Refused, args, checkpoint, checkpointDue, closeProblems, dismiss, namesStep, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
 import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
 import { CHECK_NODES, dueIn, labelOf } from '../scripts/run/model.mts';
 import { FINDING, answer, buildLeg, folder, git, launched, planLeg, run, take, write } from './run-fixture.mts';
@@ -243,6 +243,12 @@ describe('closing', () => {
     const again = start(r.record.folder, '12', { kind: 'story' });
     again.append('cloned', { bases: { api: r.base } });
     expect(closeProblems(again, '', heads(r.worktree))).toEqual(expect.arrayContaining(['the gate has not run to its end on HEAD: `gate.mts round 12`']));
+  });
+
+  test('a red step is named under Still open whatever its repository\'s name starts with', () => {
+    expect(namesStep('- .github test: red on the change', { repo: '.github', step: 'test' })).toBe(true);
+    expect(namesStep('The gate is red on the api check.', { repo: 'api', step: 'check' })).toBe(true);
+    expect(namesStep('- apis check: red', { repo: 'api', step: 'check' })).toBe(false);
   });
 
   test('close is refused while a finding is neither fixed nor named under Still open', () => {
