@@ -117,7 +117,7 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
           refused.push(`${answer.text}: the gate wrote no result for round ${parts.round}`);
           continue;
         }
-        record.append('gate-round', { round: result.round, green: result.green, problems: result.problems, environment: result.environment, heads: result.heads, moved: result.moved });
+        record.append('gate-round', { round: result.round, green: result.green, problems: result.problems, environment: result.environment, heads: result.heads, moved: result.moved, left: result.left });
         break;
       }
       case 'check': {

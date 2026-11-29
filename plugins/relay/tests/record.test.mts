@@ -156,6 +156,18 @@ describe('closing', () => {
     expect(closeProblems(r.record, '', heads(r.worktree))).toEqual([]);
   });
 
+  test('close is refused while a new file the gate ran with is in no commit', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    buildLeg(r);
+    write(r.worktree, { 'helper.rb': 'HELP = 1\n' });
+    expect(round(r.record).left).toEqual(['api/helper.rb']);
+    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the gate ran with new files that are in no commit: api/helper.rb. Commit or delete each, then `gate.mts round 12`']);
+    fs.rmSync(`${r.worktree}/helper.rb`);
+    round(r.record);
+    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual([]);
+  });
+
   test('abandon needs a reason', () => {
     const r = run();
     const cwd = r.record.folder;

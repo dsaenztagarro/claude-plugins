@@ -144,13 +144,18 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
   return built;
 }
 
+/** The gate's own result of its latest round, whoever ran it, or null. */
+function latestRound(record: RunRecord): Record<string, any> | null {
+  const ran = record.events.findLast((e) => e.event === 'gate-ran');
+  return ran ? gateResult(record, ran.round) : null;
+}
+
 /**
  * Whether the gate ran to its end on the commit each worktree is at now. Read from the gate's own file of its
  * latest round, so a round the session ran after the last launch counts without an agent to answer for it.
  */
 export function gateOnHead(record: RunRecord, heads: Record<string, string>): boolean {
-  const ran = record.events.findLast((e) => e.event === 'gate-ran');
-  const last = ran ? gateResult(record, ran.round) : null;
+  const last = latestRound(record);
   return last !== null && JSON.stringify(Object.entries(last.heads ?? {}).sort()) === JSON.stringify(Object.entries(heads).sort());
 }
 
@@ -161,6 +166,9 @@ export function closeProblems(record: RunRecord, text: string, heads: Record<str
   if (last && !last.ingested) problems.push(`launch ${last.launch.id} has not been ingested`);
   const unnamed = findings(record).filter((f) => f.open || f.dismissed !== undefined).filter((f) => !new RegExp(`\\b${f.id}\\b`).test(text)).map((f) => f.id);
   if (unnamed.length) problems.push(`still open and not named under Still open: ${unnamed.join(' ')}`);
+  // The steps run in the worktree, so a file the seal left out was there for them and is not in the HEAD the result names.
+  const left: string[] = latestRound(record)?.left ?? [];
+  if (left.length) problems.push(`the gate ran with new files that are in no commit: ${left.join(', ')}. Commit or delete each, then \`gate.mts round ${record.key}\``);
   if (!gateOnHead(record, heads)) problems.push(`the gate has not run to its end on HEAD: \`gate.mts round ${record.key}\``);
   return problems;
 }

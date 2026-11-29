@@ -138,8 +138,8 @@ export function main(argv: string[], cwd = process.cwd()): number {
       return 2;
     }
     try {
-      const { round: number, green, problems, environment, moved } = round(record);
-      out(JSON.stringify({ round: number, green, moved, problems: problems.map(brief), environment: environment.map(brief) }));
+      const { round: number, green, problems, environment, moved, left } = round(record);
+      out(JSON.stringify({ round: number, green, moved, left, problems: problems.map(brief), environment: environment.map(brief) }));
       return 0;
     } catch (error) {
       if (!(error instanceof GitFailure)) throw error;
