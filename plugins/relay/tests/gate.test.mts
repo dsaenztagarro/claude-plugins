@@ -36,9 +36,16 @@ describe('the contract', () => {
       'api has no test command, and no test step covers it',
       'subsystems[1] repeats the name api',
       'api has no test command, and no test step covers it',
+      'a change outside every subsystem has no test to run: declare steps.test',
     ]);
     expect(second).toMatchObject({ starter: true, problems: ['no relay.json: the gate has nothing to run'] });
     expect(read(STARTER).problems).toEqual([]);
+  });
+
+  test('a contract with subsystems declares the suite a change outside them runs', () => {
+    const each = { version: 1, subsystems: [{ name: 'api', paths: ['src/api/**'], test: 'echo api' }] };
+    expect(read(JSON.stringify(each)).problems).toEqual(['a change outside every subsystem has no test to run: declare steps.test']);
+    expect(read(JSON.stringify({ ...each, steps: { test: 'echo whole' } })).problems).toEqual([]);
   });
 
   test('a contract that is not JSON, or declares nothing, is a problem', () => {

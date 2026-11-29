@@ -54,6 +54,7 @@ export function read(text: string): { contract: Contract | null; problems: strin
       if (s.test === undefined && typeof steps?.test !== 'string') problems.push(`${s.name} has no test command, and no test step covers it`);
     });
   }
+  if (Array.isArray(subsystems) && subsystems.length && typeof steps?.test !== 'string') problems.push('a change outside every subsystem has no test to run: declare steps.test');
   if (!problems.length && !Object.keys(steps).length && !subsystems.length) problems.push('nothing is declared: no step and no subsystem');
   return problems.length ? { contract: null, problems } : { contract: { version: raw.version, steps, subsystems }, problems };
 }
