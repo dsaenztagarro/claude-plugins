@@ -25,6 +25,14 @@ describe('a pass', () => {
     expect(start(base, '12', { kind: 'bug' }).passes()).toBe(2);
   });
 
+  test('a run keeps the key it was started with, though its folder cannot hold a slash', () => {
+    const base = folder();
+    const record = start(base, 'acme/api#12', { kind: 'story' });
+    expect(record.key).toBe('acme/api#12');
+    expect(find(base, 'acme/api#12')!.key).toBe('acme/api#12');
+    expect(record.folder.endsWith('acme-api#12')).toBe(true);
+  });
+
   test('a record written in another format is refused, never read', () => {
     const base = folder();
     const record = start(base, '12', { kind: 'story' });

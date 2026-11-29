@@ -66,8 +66,9 @@ export class RunRecord {
     }
   }
 
+  /** The item as the run was started with it; the folder's name is only where it lives. */
   get key(): string {
-    return path.basename(this.folder);
+    return this.events.findLast((e) => e.event === 'start')?.key ?? path.basename(this.folder);
   }
 
   get paths(): Layout {
