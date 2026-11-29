@@ -1,0 +1,182 @@
+// The record of one run: `record.jsonl` in `.relay/runs/<item>/` below the
+// folder the session started in, beside the run's worktrees. Lines are only
+// ever appended. A `start` opens a pass, and everything after it belongs to
+// that pass; a start on a pass that finished nothing carries it on instead.
+//
+// This module alone spells the names of a run folder's files.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { DEFAULT_FIX_ROUNDS, RUNS, type Kind } from './model.mts';
+
+export const RECORD_FORMAT = 1;
+
+export type Event = { at: string; event: string } & Record<string, any>;
+
+export interface Repo { name: string; worktree: string; base: string }
+
+export interface Layout {
+  record: string;
+  /** The ticket as it stood when the run read it, its design included. */
+  brief: string;
+  plan: string;
+  handoff: string;
+  /** One worktree per repository. */
+  ws: string;
+  /** The gate's own files: a result per round, and each step's output. */
+  gate: string;
+}
+
+export const layout = (folder: string): Layout => ({
+  record: path.join(folder, 'record.jsonl'),
+  brief: path.join(folder, 'brief.md'),
+  plan: path.join(folder, 'plan.md'),
+  handoff: path.join(folder, 'handoff.md'),
+  ws: path.join(folder, 'ws'),
+  gate: path.join(folder, 'gate'),
+});
+
+export const roundFile = (folder: string, round: number) => path.join(layout(folder).gate, `round.${round}.json`);
+export const stepLog = (folder: string, round: number, name: string) => path.join(layout(folder).gate, `round.${round}.${name}.log`);
+export const baseWorktree = (folder: string, round: number, repo: string) => path.join(layout(folder).gate, `base.${round}.${repo}`);
+
+/** A record this plugin's version cannot read; its pass is refused, never guessed at. */
+export class FormatRefused extends Error {}
+
+export interface Start { kind: Kind; rounds?: number; straight?: boolean }
+
+export class RunRecord {
+  readonly folder: string;
+  readonly events: Event[];
+
+  constructor(folder: string) {
+    this.folder = folder;
+    // A line cut short by a crash is skipped: one bad line must not fail every hook that reads the record.
+    this.events = fs.readFileSync(layout(folder).record, 'utf-8').split('\n').filter(Boolean).flatMap((line) => {
+      try {
+        return [JSON.parse(line) as Event];
+      } catch {
+        return [];
+      }
+    });
+    const format = this.events.findLast((e) => e.event === 'start')?.format;
+    if (format !== RECORD_FORMAT) {
+      throw new FormatRefused(`${this.key}'s record is in format ${format ?? 'unknown'}, and this plugin reads ${RECORD_FORMAT}: `
+        + 'finish the run with the plugin version that started it, or abandon it and start again');
+    }
+  }
+
+  /** The item as the run was started with it; the folder's name is only where it lives. */
+  get key(): string {
+    return this.events.findLast((e) => e.event === 'start')?.key ?? path.basename(this.folder);
+  }
+
+  get paths(): Layout {
+    return layout(this.folder);
+  }
+
+  append(event: string, fields: Record<string, unknown> = {}): Event {
+    const entry: Event = { at: new Date().toISOString(), event, ...fields };
+    fs.appendFileSync(this.paths.record, `${JSON.stringify(entry)}\n`);
+    this.events.push(entry);
+    return entry;
+  }
+
+  /** The events of the latest pass, its `start` first. */
+  pass(): Event[] {
+    return this.events.slice(this.events.findLastIndex((e) => e.event === 'start'));
+  }
+
+  of(event: string): Event[] {
+    return this.pass().filter((e) => e.event === event);
+  }
+
+  last(event: string, where: (e: Event) => boolean = () => true): Event | undefined {
+    return this.pass().findLast((e) => e.event === event && where(e));
+  }
+
+  /** How many passes the record holds. */
+  passes(): number {
+    return this.events.filter((e) => e.event === 'start').length;
+  }
+
+  get terms(): { kind: Kind; rounds: number; straight: boolean } {
+    const start = this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')!;
+    return { kind: start.kind, rounds: start.rounds, straight: start.straight === true };
+  }
+
+  /** The run's repositories, each with its worktree and the commit the change is measured from. */
+  repos(): Repo[] {
+    const bases: Record<string, string> = this.last('cloned')?.bases ?? {};
+    return Object.entries(bases).map(([name, base]) => ({ name, base, worktree: path.join(this.paths.ws, name) }));
+  }
+
+  /**
+   * How many gate rounds the whole record holds, every pass included. Rounds are numbered over the record so that a
+   * later pass never overwrites the result file of an earlier one.
+   */
+  roundsEver(): number {
+    return this.events.filter((e) => e.event === 'gate-ran').length;
+  }
+
+  ended(): 'closed' | 'abandoned' | null {
+    const last = this.pass().findLast((e) => e.event === 'closed' || e.event === 'abandoned');
+    return last ? last.event as 'closed' | 'abandoned' : null;
+  }
+}
+
+/** The nearest folder at or above cwd that holds runs, or null. */
+export function root(cwd: string): string | null {
+  for (let folder = path.resolve(cwd); ; folder = path.dirname(folder)) {
+    if (fs.statSync(path.join(folder, RUNS), { throwIfNoEntry: false })?.isDirectory()) return folder;
+    if (folder === path.dirname(folder)) return null;
+  }
+}
+
+function toplevel(cwd: string): string {
+  try {
+    return execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return path.resolve(cwd);
+  }
+}
+
+/** The record, or null when another format wrote its latest pass: a new start then opens a pass this version reads. */
+function readable(folder: string): RunRecord | null {
+  try {
+    return new RunRecord(folder);
+  } catch (error) {
+    if (error instanceof FormatRefused) return null;
+    throw error;
+  }
+}
+
+/** A key names one folder, even when it is an `owner/repo#N` reference. */
+const folderOf = (key: string) => key.replace(/[\\/]/g, '-');
+
+export function find(cwd: string, key: string): RunRecord | null {
+  const base = root(cwd);
+  if (base === null) return null;
+  const folder = path.join(base, RUNS, folderOf(key));
+  return fs.existsSync(layout(folder).record) ? new RunRecord(folder) : null;
+}
+
+/**
+ * Open a pass. A run whose latest pass is still open and has no worktree recorded is carried on, so a start repeated
+ * after a failed preflight or a plugin update does not strand its worktrees under a pass nobody can reach.
+ */
+export function start(cwd: string, key: string, terms: Start): RunRecord {
+  const base = root(cwd) ?? toplevel(cwd);
+  const folder = path.join(base, RUNS, folderOf(key));
+  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true };
+  const existing = fs.existsSync(layout(folder).record) ? readable(folder) : null;
+  if (existing && existing.ended() === null && existing.last('cloned') === undefined) {
+    existing.append('carried', stated);
+    return existing;
+  }
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(base, path.dirname(RUNS), '.gitignore'), '*\n');
+  const entry = { at: new Date().toISOString(), event: 'start', format: RECORD_FORMAT, key, ...stated };
+  fs.appendFileSync(layout(folder).record, `${JSON.stringify(entry)}\n`);
+  return new RunRecord(folder);
+}
