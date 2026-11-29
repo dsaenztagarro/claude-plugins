@@ -10,6 +10,7 @@ import { describe, expect, test } from 'vitest';
 import { preflight, round } from '../scripts/gate.mts';
 import { STARTER, matches, plan, read, type Contract } from '../scripts/gate/contract.mts';
 import { roundFile, start } from '../scripts/run/record.mts';
+import { seal } from '../scripts/run/seal.mts';
 import { folder, git, repository, run, write } from './run-fixture.mts';
 
 const SPLIT: Contract = {
@@ -88,6 +89,14 @@ describe('a round', () => {
     expect(JSON.parse(fs.readFileSync(roundFile(r.record.folder, 1), 'utf-8'))).toEqual(first);
     expect(round(r.record)).toMatchObject({ round: 2, moved: false });
     expect(round(start(path.dirname(path.dirname(path.dirname(r.record.folder))), '12', { kind: 'story' }))).toMatchObject({ round: 3 });
+  });
+
+  test('a seal between rounds does not hide what a round moved', () => {
+    const r = run();
+    write(r.worktree, { 'a.rb': 'total = 2\n' });
+    seal(r.record);
+    expect(round(r.record).moved).toBe(true);
+    expect(round(r.record).moved).toBe(false);
   });
 
   test('a step after a red one does not run', () => {

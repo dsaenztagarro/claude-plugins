@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { CONTRACT_FILE, STARTER, plan, read, type Planned } from './gate/contract.mts';
 import { GitFailure, git } from './run/git.mts';
 import { baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
-import { seal } from './run/seal.mts';
+import { seal, tree } from './run/seal.mts';
 
 export interface StepResult { repo: string; step: string; subsystem?: string; command: string; exit: number; seconds: number; log: string }
 export interface Round {
@@ -80,7 +80,10 @@ export function round(record: RunRecord): Round {
   const sealed = seal(record);
   // Numbered over the whole record: a later pass must not overwrite the result file of an earlier one.
   const number = record.events.filter((e) => e.event === 'gate-ran').length + 1;
-  const result: Round = { round: number, heads: sealed.heads, green: true, problems: [], environment: [], steps: [], moved: sealed.moved.length > 0, left: sealed.left };
+  // Measured from the round before, or the base: a seal run between two rounds must not make the second look still.
+  const before: Record<string, string> | undefined = record.last('gate-ran')?.trees;
+  const moved = record.repos().some((repo) => (before?.[repo.name] ?? tree(repo.worktree, repo.base)) !== sealed.trees[repo.name]);
+  const result: Round = { round: number, heads: sealed.heads, green: true, problems: [], environment: [], steps: [], moved, left: sealed.left };
   for (const repo of record.repos()) {
     const { contract, problems } = contractAt(repo);
     if (!contract) {
@@ -98,7 +101,7 @@ export function round(record: RunRecord): Round {
   result.green = !result.problems.length && !result.environment.length;
   fs.mkdirSync(record.paths.gate, { recursive: true });
   fs.writeFileSync(roundFile(record.folder, number), `${JSON.stringify(result, null, 2)}\n`);
-  record.append('gate-ran', { round: number, green: result.green });
+  record.append('gate-ran', { round: number, green: result.green, trees: sealed.trees });
   return result;
 }
 

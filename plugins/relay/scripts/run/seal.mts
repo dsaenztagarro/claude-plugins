@@ -10,7 +10,7 @@ import type { Event, RunRecord } from './record.mts';
 
 export interface Seal { trees: Record<string, string>; heads: Record<string, string>; moved: string[]; swept: string[]; left: string[] }
 
-const tree = (worktree: string, commit: string) => git(worktree, ['rev-parse', `${commit}^{tree}`]);
+export const tree = (worktree: string, commit: string) => git(worktree, ['rev-parse', `${commit}^{tree}`]);
 
 /** Everything the pass's agents and its plan have said, where a file an agent made on purpose is named. */
 const said = (record: RunRecord) => JSON.stringify(record.pass().filter((e) => e.event === 'answer' || e.event === 'plan'));
