@@ -10,7 +10,7 @@ import { main } from '../scripts/run-record.mts';
 import { open } from '../scripts/run/findings.mts';
 import { Refused, args, checkpoint, checkpointDue, closeProblems, dismiss, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
 import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
-import { labelOf } from '../scripts/run/model.mts';
+import { CHECK_NODES, dueIn, labelOf } from '../scripts/run/model.mts';
 import { FINDING, answer, buildLeg, folder, git, launched, planLeg, run, take, write } from './run-fixture.mts';
 
 const heads = (worktree: string) => ({ api: git(worktree, 'rev-parse', 'HEAD') });
@@ -159,6 +159,27 @@ describe('closing', () => {
     answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', {});
     take(r);
     expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the run is not finished: the build leg is not finished: `run-record.mts args 12` prints its arguments again; resume relay:build-nodes with them and its run id.']);
+  });
+
+  test('a gate round or a check from before the plan\'s last step does not count for the change', () => {
+    const r = run({ straight: true });
+    let launch = launched(r);
+    const step = (n: number) => ({ repo: 'api', agent: 'implementer', step: `step ${n}` });
+    answer(r, launch, 'plan', 'planner', { summary: 'two steps', steps: [step(0), step(1)] });
+    take(r);
+    launch = launched(r);
+    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer');
+    write(r.worktree, { 'a.rb': 'total = 2\n' });
+    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate');
+    for (const node of CHECK_NODES) for (const due of dueIn(node, ['api'])) answer(r, launch, labelOf('check', { node, ...due }), due.agent, { findings: [] });
+    take(r);
+    const again = launched(r);
+    answer(r, again, labelOf('implement', { step: 1, agent: 'implementer', repo: 'api' }), 'implementer');
+    write(r.worktree, { 'a.rb': 'total = 3\n' });
+    expect(take(r).unfinished).toEqual(['verify', ...CHECK_NODES]);
+    expect(state(r.record)).toBe('open');
+    expect(nextLeg(r.record)).toBe('build');
+    expect(closeProblems(r.record, '', heads(r.worktree))[0]).toMatch(/^the run is not finished/);
   });
 
   test('a red round the session ran sends the run back to its fix leg while rounds are left', () => {

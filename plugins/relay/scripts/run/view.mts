@@ -122,12 +122,17 @@ export function view(record: RunRecord): View {
   const planned = last('plan');
   const plan = planned?.plan ?? null;
   const done = new Set(of('step-done').map((e) => e.step));
-  const checked = of('checked');
+  /** Where the answer an event was ingested from arrived: a gate round or a check is about the code as it was then. */
+  const answeredAt = (label: string, ingested: Event) =>
+    pass.findLastIndex((a, index) => index < at(ingested) && a.event === 'answer' && a.output?.label === label);
+  // A gate round or a check counts for the change only after the last step of it arrived.
+  const changed = Math.max(-1, ...of('step-done').map((e) => answeredAt(labelOf('implement', { step: e.step, agent: e.agent, repo: e.repo }), e)));
+  const checked = of('checked').filter((e) => answeredAt(labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }), e) > changed);
   const finished = (node: string): boolean => {
     if (node === 'clone') return last('cloned') !== undefined;
     if (node === 'plan') return plan !== null;
     if (node === 'implement') return plan !== null && plan.steps.length > 0 && plan.steps.every((_: unknown, i: number) => done.has(i));
-    if (node === 'verify') return finished('implement') && rounds.length > 0;
+    if (node === 'verify') return finished('implement') && rounds.some((r) => r.at > changed);
     if (isCheckNode(node)) return dueIn(node, repos.map((r) => r.name)).every((due) => checked.some((e) => e.node === node && e.agent === due.agent && e.repo === due.repo));
     return false;
   };
