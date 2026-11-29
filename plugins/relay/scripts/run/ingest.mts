@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { LOCATION, findings as allFindings } from './findings.mts';
 import { gateResult, launch as latestLaunch, Refused } from './lifecycle.mts';
-import { BLOCKING, MAX_NOTES, PLUGIN, WORKFLOW, agentTypeOf, dueIn, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
+import { BLOCKING, MAX_NOTES, SEVERITIES, PLUGIN, WORKFLOW, agentTypeOf, dueIn, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
 import type { Event, RunRecord } from './record.mts';
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
@@ -66,7 +66,11 @@ function malformed(kind: string, out: any): string | null {
     case 'check':
       if (!isList(out.findings)) return 'findings is not a list';
       if (!isList(out.notes)) return 'notes is not a list';
-      return [...(out.findings ?? []), ...(out.notes ?? [])].every(isObject) ? null : 'a finding is not an object';
+      if (![...(out.findings ?? []), ...(out.notes ?? [])].every(isObject)) return 'a finding is not an object';
+      {
+        const off = (out.findings ?? []).find((f: any) => !(SEVERITIES as readonly unknown[]).includes(f.severity));
+        return off ? `a severity is ${SEVERITIES.join(', ').replace(/, (?=[^,]*$)/, ' or ')}, not ${off.severity}` : null;
+      }
     case 'verdict':
       if (!isObject(out.verdicts)) return 'verdicts is not an object';
       return Object.values(out.verdicts).every(isObject) ? null : 'a verdict is not an object';

@@ -82,6 +82,16 @@ describe('an answer', () => {
     expect(findings(r.record).map((f) => f.id)).toEqual(['F1']);
   });
 
+  test('a finding whose severity is not on the scale is refused, never kept as a note', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    const launch = launched(r);
+    answer(r, launch, labelOf('check', { node: 'review', agent: 'reviewer', repo: 'api' }), 'reviewer', { findings: [{ ...FINDING, severity: 'critical' }] });
+    expect(take(r).refused).toEqual(['check:review:reviewer:api: a severity is high, medium or low, not critical']);
+    expect(notes(r.record)).toEqual([]);
+    expect(findings(r.record)).toEqual([]);
+  });
+
   test('a node is finished only when every agent due in it answered', () => {
     const r = run({ straight: true });
     planLeg(r);

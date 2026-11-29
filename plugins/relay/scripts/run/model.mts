@@ -46,6 +46,7 @@ export const NODE_RECHECKER: Record<CheckNode, string> = { review: 'reviewer', j
 /** The agents dispatched once per repository; every other one reads the change whole. */
 export const PER_REPOSITORY: readonly string[] = ['reviewer'];
 export const ALL_REPOSITORIES = 'all';
+export const SEVERITIES = ['high', 'medium', 'low'] as const;
 /** The severities a fixer takes; a low finding is a note. */
 export const BLOCKING = ['high', 'medium'] as const;
 
