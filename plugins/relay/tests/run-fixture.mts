@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { round } from '../scripts/gate.mts';
 import { ingest, type Ingested } from '../scripts/run/ingest.mts';
 import { args } from '../scripts/run/lifecycle.mts';
-import { CHECK_NODES, PLUGIN, WORKFLOW, dueIn, labelOf } from '../scripts/run/model.mts';
+import { CHECK_NODES, PLUGIN, WORKFLOW, dueIn, labelOf, placeOf } from '../scripts/run/model.mts';
 import { start, type RunRecord, type Start } from '../scripts/run/record.mts';
 
 export const folder = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'relay-run-')));
@@ -88,7 +88,7 @@ export function buildLeg(r: Run, reported: Reported[] = [], verdicts?: Record<st
       answer(r, launch, labelOf('check', { node, ...due }), due.agent, { findings: due.agent === 'reviewer' ? reported : [], notes: [] });
     }
   }
-  const ids = Object.fromEntries(reported.map((_, i) => [`F${i + 1}`, {}]));
+  const ids = Object.fromEntries(reported.map((_, index) => [placeOf({ node: 'review', agent: 'reviewer', repo: 'api', index }), {}]));
   if (reported.length) answer(r, launch, labelOf('verdict', { pass: 1 }), 'verifier', { verdicts: verdicts ?? ids });
   return take(r);
 }

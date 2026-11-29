@@ -83,6 +83,10 @@ export function agentTypeOf(label: Label): string {
   return `${PLUGIN}:${label.parts.agent ?? KIND_AGENT[label.kind]}`;
 }
 
+/** A finding's place in the check that reported it: how a verdict names it before ingest has given it an id. */
+export const placeOf = (parts: { node: string; agent: string; repo: string; index: number }) =>
+  [parts.node, parts.agent, parts.repo, parts.index].join(':');
+
 /** The agents due in a checking node, each with the repository it is dispatched for. */
 export function dueIn(node: CheckNode, repos: string[]): { agent: string; repo: string }[] {
   return NODE_AGENTS[node].flatMap((agent) =>

@@ -133,6 +133,17 @@ describe('what ingest recomputes', () => {
 });
 
 describe('findings', () => {
+  test('a verdict names a finding by its place in its check, since it has no id until ingest', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    const launch = launched(r);
+    answer(r, launch, labelOf('check', { node: 'review', agent: 'rules', repo: 'all' }), 'rules', { findings: [FINDING] });
+    answer(r, launch, labelOf('check', { node: 'review', agent: 'reviewer', repo: 'api' }), 'reviewer', { findings: [{ ...FINDING, severity: 'low' }, { ...FINDING, what: 'the name is wrong' }] });
+    answer(r, launch, labelOf('verdict', { pass: 1 }), 'verifier', { verdicts: { 'review:reviewer:api:1': { refutedBy: 'lib/total.rb:4 names it' }, 'review:rules:all:0': {} } });
+    take(r);
+    expect(findings(r.record).map((f) => [f.id, f.agent, f.verdict])).toEqual([['F1', 'rules', 'holds'], ['F2', 'reviewer', 'refuted']]);
+  });
+
   test('a refutation counts only with the file and line that refute it', () => {
     const r = run({ straight: true });
     planLeg(r);

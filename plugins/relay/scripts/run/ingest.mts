@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { LOCATION, findings as allFindings } from './findings.mts';
 import { gateResult, launch as latestLaunch, Refused } from './lifecycle.mts';
-import { BLOCKING, MAX_NOTES, PLUGIN, WORKFLOW, agentTypeOf, dueIn, isCheckNode, parseLabel, type Label } from './model.mts';
+import { BLOCKING, MAX_NOTES, PLUGIN, WORKFLOW, agentTypeOf, dueIn, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
 import type { Event, RunRecord } from './record.mts';
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
@@ -122,18 +122,22 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
       }
       case 'check': {
         const node = parts.node!;
-        const fresh = [...(out.findings ?? [])];
-        const low = [...fresh.filter((f) => !(BLOCKING as readonly string[]).includes(f.severity)), ...(out.notes ?? [])];
-        for (const f of fresh.filter((f) => (BLOCKING as readonly string[]).includes(f.severity))) {
-          record.append('finding', { id: `F${++count}`, node, agent: parts.agent, repo: parts.repo, severity: f.severity, where: f.where, what: f.what });
-        }
+        const fresh: any[] = [...(out.findings ?? [])];
+        const blocking = (f: any) => (BLOCKING as readonly string[]).includes(f.severity);
+        const low = [...fresh.filter((f) => !blocking(f)), ...(out.notes ?? [])];
+        fresh.forEach((f, index) => {
+          if (!blocking(f)) return;
+          const place = placeOf({ node, agent: parts.agent!, repo: parts.repo!, index });
+          record.append('finding', { id: `F${++count}`, place, node, agent: parts.agent, repo: parts.repo, severity: f.severity, where: f.where, what: f.what });
+        });
         for (const n of low.slice(0, MAX_NOTES)) record.append('note-finding', { node, agent: parts.agent, where: n.where, what: n.what });
         record.append('checked', { node, agent: parts.agent, repo: parts.repo, ...(out.notRun ? { notRun: out.notRun } : {}) });
         break;
       }
       case 'verdict':
-        for (const [id, v] of Object.entries<any>(out.verdicts ?? {})) {
-          if (!allFindings(record).some((f) => f.id === id && f.open)) continue;
+        for (const [named, v] of Object.entries<any>(out.verdicts ?? {})) {
+          const id: string | undefined = record.of('finding').find((e) => e.id === named || e.place === named)?.id;
+          if (!id || !allFindings(record).some((f) => f.id === id && f.open)) continue;
           if (v.refutedBy && LOCATION.test(String(v.refutedBy))) record.append('verdict', { id, verdict: 'refuted', evidence: v.refutedBy });
           else if (v.needsDesign) record.append('verdict', { id, verdict: 'needs-design', question: v.needsDesign });
           else record.append('verdict', { id, verdict: 'holds' });
