@@ -68,7 +68,8 @@ export function waitingAt(record: RunRecord): Checkpoint | null {
 export function state(record: RunRecord): State {
   const ended = record.ended();
   if (ended) return ended;
-  if (waitingAt(record)) return 'waiting';
+  // A checkpoint with nothing left to launch is over: every finding it showed was dismissed.
+  if (waitingAt(record) && nextLeg(record) !== null) return 'waiting';
   const last = launch(record);
   if (last && (!last.ingested || !complete(record, last.launch.leg))) return 'open';
   return record.last('plan') && nextLeg(record) === null ? 'finished' : 'open';
@@ -178,7 +179,7 @@ export function closeProblems(record: RunRecord, text: string, heads: Record<str
 export function next(record: RunRecord): string {
   const ended = record.ended();
   if (ended) return `${record.key} is ${ended}.`;
-  const at = waitingAt(record);
+  const at = nextLeg(record) === null ? null : waitingAt(record);
   if (at === 'plan') return `Waiting at the plan checkpoint. Approved: \`run-record.mts args ${record.key}\` and launch. Otherwise \`run-record.mts note ${record.key} "<what to change>"\`, then launch the plan again.`;
   if (at === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${record.key} <id> "<why>"\` or \`note\` for the fixer, then \`run-record.mts args ${record.key}\` and launch.`;
   const last = launch(record);

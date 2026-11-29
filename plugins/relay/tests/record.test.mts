@@ -133,6 +133,8 @@ describe('the checkpoints', () => {
     dismiss(r.record, 'F1', 'out of scope');
     expect(open(r.record)).toEqual([]);
     expect(nextLeg(r.record)).toBeNull();
+    expect(state(r.record)).toBe('finished');
+    expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
   });
 });
 
