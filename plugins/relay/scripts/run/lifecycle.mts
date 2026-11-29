@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fixable, findings, nodesToFix, open, rounds, stillOpen, type Finding } from './findings.mts';
-import { CHECKPOINT_AFTER, CHECK_NODES, LEG_NODES, PLUGIN, WORKFLOW, type Checkpoint, type Leg } from './model.mts';
+import { CHECKPOINT_AFTER, CHECK_NODES, LEG_NODES, PLUGIN, WORKFLOW, labelOf, type Checkpoint, type Leg } from './model.mts';
 import { roundFile, type Event, type RunRecord } from './record.mts';
 
 export type State = 'open' | 'waiting' | 'finished' | 'closed' | 'abandoned';
@@ -24,9 +24,21 @@ export const gate = (record: RunRecord): Event | null => record.last('gate-round
  */
 function gateToFix(record: RunRecord): boolean {
   const last = latestRound(record);
-  // Only a fix round's own movement ends the gate's rounds: a round run again with nothing changed is not one.
-  const stalled = record.last('fix-round', (e) => e.node === 'verify')?.moved === false;
+  const stalled = gateFixStalled(record);
   return last !== null && !last.green && last.problems.length > 0 && rounds(record, 'verify') < record.terms.rounds && !stalled;
+}
+
+/**
+ * Whether the gate's last fix round moved nothing, read from the first gate round after the fixer answered. Only that
+ * round says: one run again with nothing changed is not a fix round, and a fix no round followed is not known yet.
+ */
+function gateFixStalled(record: RunRecord): boolean {
+  const fix = record.last('fix-round', (e) => e.node === 'verify');
+  if (!fix) return false;
+  const pass = record.pass();
+  const answered = pass.findLastIndex((e) => e.event === 'answer' && e.output?.label === labelOf('fix', { node: 'verify', round: fix.round }));
+  const after = answered < 0 ? undefined : pass.slice(answered + 1).find((e) => e.event === 'gate-ran');
+  return after !== undefined && gateResult(record, after.round)?.moved === false;
 }
 
 /** The launch the record printed last, and whether its answers have been taken. */

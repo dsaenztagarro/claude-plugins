@@ -188,6 +188,21 @@ describe('closing', () => {
     expect(nextLeg(r.record)).toBeNull();
   });
 
+  test('a gate fix round no gate round followed is not one that moved nothing', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    buildLeg(r);
+    write(r.worktree, { broken: '' });
+    git(r.worktree, 'add', 'broken');
+    round(r.record);
+    const launch = launched(r);
+    fs.rmSync(`${r.worktree}/broken`);
+    answer(r, launch, labelOf('fix', { node: 'verify', round: 1 }), 'fixer', { summary: 'removed it' });
+    take(r);
+    expect(nextLeg(r.record)).toBe('fix');
+    expect(state(r.record)).toBe('open');
+  });
+
   test('a gate still red with its rounds spent closes only with each red step under Still open', () => {
     const r = run({ straight: true, rounds: 0 });
     planLeg(r);
