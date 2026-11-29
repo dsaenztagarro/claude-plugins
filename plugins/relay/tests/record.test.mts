@@ -22,7 +22,7 @@ describe('a pass', () => {
     const carried = start(base, '12', { kind: 'bug', rounds: 5, straight: true });
     expect(carried.passes()).toBe(1);
     expect(carried.terms).toEqual({ kind: 'bug', rounds: 5, straight: true });
-    first.append('node-finished', { node: 'clone' });
+    first.append('cloned', { bases: { api: 'abc' } });
     expect(start(base, '12', { kind: 'bug' }).passes()).toBe(2);
   });
 

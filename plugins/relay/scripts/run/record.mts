@@ -111,8 +111,12 @@ export class RunRecord {
     return Object.entries(bases).map(([name, base]) => ({ name, base, worktree: path.join(this.paths.ws, name) }));
   }
 
-  finished(node: string): boolean {
-    return this.of('node-finished').some((e) => e.node === node);
+  /**
+   * How many gate rounds the whole record holds, every pass included. Rounds are numbered over the record so that a
+   * later pass never overwrites the result file of an earlier one.
+   */
+  roundsEver(): number {
+    return this.events.filter((e) => e.event === 'gate-ran').length;
   }
 
   ended(): 'closed' | 'abandoned' | null {
@@ -158,7 +162,7 @@ export function find(cwd: string, key: string): RunRecord | null {
 }
 
 /**
- * Open a pass. A run whose latest pass is still open and finished no node is carried on, so a start repeated
+ * Open a pass. A run whose latest pass is still open and has no worktree recorded is carried on, so a start repeated
  * after a failed preflight or a plugin update does not strand its worktrees under a pass nobody can reach.
  */
 export function start(cwd: string, key: string, terms: Start): RunRecord {
@@ -166,7 +170,7 @@ export function start(cwd: string, key: string, terms: Start): RunRecord {
   const folder = path.join(base, RUNS, folderOf(key));
   const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true };
   const existing = fs.existsSync(layout(folder).record) ? readable(folder) : null;
-  if (existing && existing.ended() === null && !existing.of('node-finished').length) {
+  if (existing && existing.ended() === null && existing.last('cloned') === undefined) {
     existing.append('carried', stated);
     return existing;
   }

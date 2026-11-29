@@ -1,0 +1,175 @@
+// The one reading of a pass. The record holds facts: what was printed and
+// started, what each agent answered, each seal and each gate round. Every
+// judgement about the run is derived here, when it is read, and every reader
+// asks this view rather than folding the events itself.
+//
+// Two readers that each fold the events will one day disagree about where the
+// run is, and a judgement written down when it was made goes stale as soon as
+// a later fact changes it. Both are kept out by having one place that reads.
+import fs from 'node:fs';
+import { CHECKPOINT_AFTER, LEG_NODES, dueIn, isCheckNode, labelOf, type Checkpoint, type Kind, type Leg } from './model.mts';
+import { roundFile, type Event, type Repo, type RunRecord } from './record.mts';
+
+export type State = 'open' | 'waiting' | 'finished' | 'closed' | 'abandoned';
+
+export interface Finding {
+  id: string; place: string; node: string; agent: string; repo: string; severity: string; where: string; what: string;
+  open: boolean;
+  /** The verifier's answer, when it gave one. */
+  verdict?: 'holds' | 'refuted' | 'needs-design';
+  question?: string;
+  dismissed?: string;
+}
+
+/** A gate round as the gate wrote it, and where in the pass it ran. */
+export interface GateRound {
+  round: number; at: number; green: boolean;
+  problems: { repo: string; step: string }[]; environment: { repo: string; step: string }[];
+  heads: Record<string, string>; moved: boolean; left: string[];
+}
+
+/**
+ * A fix round, and whether the content moved in it: read from the first gate round after the fixer answered, the
+ * round that sealed its work. Null while no round has followed: not known yet, which is not the same as nothing.
+ */
+export interface FixRound { node: string; round: number; moved: boolean | null }
+
+export interface Launch { event: Event; ingested: boolean; started: Event | null }
+
+export interface View {
+  key: string;
+  terms: { kind: Kind; rounds: number; straight: boolean };
+  repos: Repo[];
+  ended: 'closed' | 'abandoned' | null;
+  plan: { summary: string; steps: unknown[]; why?: string } | null;
+  launch: Launch | null;
+  /** The latest gate round of the pass, whoever ran it, or null. */
+  latest: GateRound | null;
+  fixRounds: FixRound[];
+  findings: Finding[];
+  /** The low findings, kept for the pull request's Notes. */
+  noteFindings: { node: string; where: string; what: string }[];
+  /** What the developer said at each checkpoint. */
+  developerNotes: Record<Checkpoint, string[]>;
+  finished(node: string): boolean;
+  complete(leg: Leg): boolean;
+  rounds(node: string): number;
+  open(node?: string): Finding[];
+  /** The open findings a fixer may take: the verifier upheld each, and none is a question for the developer. */
+  fixable(node?: string): Finding[];
+  nextLeg: Leg | null;
+  waitingAt: Checkpoint | null;
+  checkpointDue: Checkpoint | null;
+  state: State;
+}
+
+/** The gate's own result for a round, or null when it wrote none. */
+export function gateResult(record: RunRecord, round: number): Record<string, any> | null {
+  try {
+    return JSON.parse(fs.readFileSync(roundFile(record.folder, round), 'utf-8'));
+  } catch {
+    return null;
+  }
+}
+
+export function view(record: RunRecord): View {
+  const pass = record.pass();
+  const of = (event: string) => pass.filter((e) => e.event === event);
+  const last = (event: string, where: (e: Event) => boolean = () => true) => pass.findLast((e) => e.event === event && where(e));
+  const at = (e: Event | undefined) => (e ? pass.indexOf(e) : -1);
+  const terms = record.terms;
+  const repos = record.repos();
+
+  const ran = pass.flatMap((e, index) => (e.event === 'gate-ran' ? [{ e, index }] : []));
+  const rounds: GateRound[] = ran.flatMap(({ e, index }) => {
+    const result = gateResult(record, e.round);
+    return result ? [{ ...result, at: index } as GateRound] : [];
+  });
+  const lastRan = ran.at(-1);
+  const latest = lastRan ? rounds.find((r) => r.at === lastRan.index) ?? null : null;
+
+  const fixRounds: FixRound[] = of('fix-round').map((e) => {
+    const answered = pass.findLastIndex((a) => a.event === 'answer' && a.output?.label === labelOf('fix', { node: e.node, round: e.round }));
+    const after = answered < 0 ? undefined : rounds.find((r) => r.at > answered);
+    return { node: e.node, round: e.round, moved: after ? after.moved : null };
+  });
+  const fixMoved = (node: string, round: number) => fixRounds.find((f) => f.node === node && f.round === round)?.moved === true;
+
+  const verdicts = new Map(of('verdict').map((e) => [e.id as string, e]));
+  const rechecks = of('recheck');
+  const fixed = new Set(rechecks.filter((e) => e.status === 'fixed' && fixMoved(e.node, e.round)).map((e) => e.id as string));
+  const dismissed = new Map(of('dismissed').map((e) => [e.id as string, e.why as string]));
+  const findings: Finding[] = of('finding').map((e) => {
+    const verdict = verdicts.get(e.id);
+    const open = !fixed.has(e.id) && !dismissed.has(e.id) && verdict?.verdict !== 'refuted';
+    return {
+      id: e.id, place: e.place, node: e.node, agent: e.agent, repo: e.repo, severity: e.severity, where: e.where, what: e.what, open,
+      ...(verdict ? { verdict: verdict.verdict } : {}),
+      ...(open && verdict?.verdict === 'needs-design' ? { question: verdict.question as string } : {}),
+      ...(dismissed.has(e.id) ? { dismissed: dismissed.get(e.id) } : {}),
+    };
+  });
+  const openOf = (node?: string) => findings.filter((f) => f.open && (node === undefined || f.node === node));
+  const fixable = (node?: string) => openOf(node).filter((f) => f.verdict === 'holds');
+  const roundsOf = (node: string) => fixRounds.filter((f) => f.node === node).length;
+
+  /** Whether the node's last fix round fixed any of its findings; true before its first. */
+  const progressed = (node: string) => {
+    const lastFix = fixRounds.findLast((f) => f.node === node);
+    return !lastFix || rechecks.some((e) => e.node === node && e.round === lastFix.round && fixed.has(e.id));
+  };
+
+  const planned = last('plan');
+  const plan = planned?.plan ?? null;
+  const done = new Set(of('step-done').map((e) => e.step));
+  const checked = of('checked');
+  const finished = (node: string): boolean => {
+    if (node === 'clone') return last('cloned') !== undefined;
+    if (node === 'plan') return plan !== null;
+    if (node === 'implement') return plan !== null && plan.steps.length > 0 && plan.steps.every((_: unknown, i: number) => done.has(i));
+    if (node === 'verify') return finished('implement') && rounds.length > 0;
+    if (isCheckNode(node)) return dueIn(node, repos.map((r) => r.name)).every((due) => checked.some((e) => e.node === node && e.agent === due.agent && e.repo === due.repo));
+    return false;
+  };
+  const complete = (leg: Leg) => leg === 'fix' || LEG_NODES[leg].every(finished);
+
+  // Only a fix round's own movement ends the gate's rounds: one run again with nothing changed is not a fix round.
+  const stalled = fixRounds.findLast((f) => f.node === 'verify')?.moved === false;
+  const gateToFix = latest !== null && !latest.green && latest.problems.length > 0 && roundsOf('verify') < terms.rounds && !stalled;
+  const nodesToFix = [...new Set(fixable().map((f) => f.node))].filter((node) => roundsOf(node) < terms.rounds && progressed(node));
+  const replan = at(last('developer-note', (e) => e.checkpoint === 'plan')) > at(planned);
+  const nextLeg: Leg | null = !planned || replan ? 'plan' : !complete('build') ? 'build' : gateToFix || nodesToFix.length ? 'fix' : null;
+
+  const printed = last('launch');
+  const launch: Launch | null = printed
+    ? { event: printed, ingested: of('ingested').some((e) => e.launch === printed.id), started: last('workflow-started', (e) => e.args?.launch === printed.id) ?? null }
+    : null;
+
+  // A launch is what leaves a checkpoint.
+  const leftBy = pass.findLast((e) => e.event === 'checkpoint' || e.event === 'launch' || e.event === 'relaunch');
+  const waitingAt: Checkpoint | null = leftBy?.event === 'checkpoint' ? leftBy.checkpoint : null;
+
+  let checkpointDue: Checkpoint | null = null;
+  if (!terms.straight && launch?.ingested && complete(launch.event.leg) && nextLeg !== null) {
+    const due = CHECKPOINT_AFTER[launch.event.leg as Leg];
+    const taken = pass.slice(at(launch.event)).some((e) => e.event === 'checkpoint' && e.checkpoint === due);
+    checkpointDue = due && !taken ? due : null;
+  }
+
+  const ended = record.ended();
+  let state: State;
+  if (ended) state = ended;
+  // A checkpoint with nothing left to launch is over: every finding it showed was dismissed.
+  else if (waitingAt && nextLeg !== null) state = 'waiting';
+  else if (launch && (!launch.ingested || !complete(launch.event.leg))) state = 'open';
+  else state = planned && nextLeg === null ? 'finished' : 'open';
+
+  const developerNotes = { plan: [] as string[], findings: [] as string[] };
+  for (const e of of('developer-note')) developerNotes[e.checkpoint as Checkpoint].push(e.text);
+
+  return {
+    key: record.key, terms, repos, ended, plan, launch, latest, fixRounds, findings,
+    noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
+    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, nextLeg, waitingAt, checkpointDue, state,
+  };
+}

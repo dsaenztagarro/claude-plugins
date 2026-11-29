@@ -83,8 +83,7 @@ function contractAt(repo: Repo): ReturnType<typeof read> {
 /** One gate round over every repository of the run: seal, run, classify, and write the result. */
 export function round(record: RunRecord): Round {
   const sealed = seal(record);
-  // Numbered over the whole record: a later pass must not overwrite the result file of an earlier one.
-  const number = record.events.filter((e) => e.event === 'gate-ran').length + 1;
+  const number = record.roundsEver() + 1;
   // Measured from the round before, or the base: a seal run between two rounds must not make the second look still.
   const before: Record<string, string> | undefined = record.last('gate-ran')?.trees;
   const moved = record.repos().some((repo) => (before?.[repo.name] ?? tree(repo.worktree, repo.base)) !== sealed.trees[repo.name]);

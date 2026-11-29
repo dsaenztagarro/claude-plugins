@@ -60,7 +60,6 @@ export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): nu
         const bases = Object.fromEntries(rest.map((pair) => pair.split('=')));
         if (!rest.length || Object.entries(bases).some(([name, base]) => !name || !base)) break;
         record.append('cloned', { bases });
-        record.append('node-finished', { node: 'clone' });
         out(`${Object.keys(bases).join(', ')} recorded.`);
         return 0;
       }

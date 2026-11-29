@@ -41,6 +41,18 @@ test('the tracker and forge adapters are byte-identical to sdlc\'s', () => {
   }
 });
 
+// The writers read facts in order to write facts: the gate the trees of the round before, the seal the seal
+// before, ingest the answers it has not taken. Every other module reads the pass through its view.
+const FOLDS = ['run/record.mts', 'run/view.mts', 'gate.mts', 'run/seal.mts', 'run/ingest.mts'];
+
+test('a reader of a run reads its view, never the record\'s events', () => {
+  const scripts = path.join(plugin, 'scripts');
+  const folding = files(scripts).filter((file) => file.endsWith('.mts') && !FOLDS.includes(path.relative(scripts, file)))
+    .filter((file) => /\.(?:of|last|pass)\(|\.events\b/.test(fs.readFileSync(file, 'utf-8')))
+    .map((file) => path.relative(scripts, file));
+  expect(folding).toEqual([]);
+});
+
 test('only one module spells the names of a run folder\'s files', () => {
   const owner = path.join(plugin, 'scripts', 'run', 'record.mts');
   const names = [...fs.readFileSync(owner, 'utf-8').matchAll(/path\.join\(\w+(?:\(folder\)\.\w+)?, [`'](.+?)[`']\)/g)].map((m) => m[1]!.replace(/\$\{.*?\}/g, '').replace(/^\.+|\.+$/g, ''));

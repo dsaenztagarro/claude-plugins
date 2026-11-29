@@ -3,15 +3,16 @@
 // launch and read the answers back.
 //
 // Ingest trusts an agent for what only it can say: a plan, a finding, a
-// verdict. It takes from elsewhere what an agent could misreport: whether a
-// fix round moved anything comes from the seal's content hashes, and a gate
-// round's result from the file the gate wrote.
+// verdict, a recheck's answer. It records those as facts and judges nothing:
+// whether a fix moved anything, and so whether a recheck's `fixed` stands, is
+// the pass's view to read from the gate round that followed the fix.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { LOCATION, findings as allFindings } from './findings.mts';
-import { gateResult, launch as latestLaunch, Refused } from './lifecycle.mts';
-import { BLOCKING, MAX_NOTES, NODE_RECHECKER, SEVERITIES, PLUGIN, WORKFLOW, agentTypeOf, dueIn, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
+import { LOCATION } from './findings.mts';
+import { Refused } from './lifecycle.mts';
+import { BLOCKING, MAX_NOTES, NODE_RECHECKER, SEVERITIES, PLUGIN, WORKFLOW, agentTypeOf, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
 import type { Event, RunRecord } from './record.mts';
+import { gateResult, view } from './view.mts';
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
   v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
@@ -25,14 +26,14 @@ export const scriptHash = (text: string) => crypto.createHash('sha256').update(t
  * would decide the run's order outside the record.
  */
 export function vouch(record: RunRecord, shipped: string): string | null {
-  const last = latestLaunch(record);
+  const last = view(record).launch;
   if (!last) return 'no launch is recorded: `run-record.mts args` prints one';
-  const started = record.pass().findLast((e) => e.event === 'workflow-started' && e.args?.launch === last.launch.id);
-  if (!started) return `no workflow was started with launch ${last.launch.id}`;
+  const started = last.started;
+  if (!started) return `no workflow was started with launch ${last.event.id}`;
   const named = started.name === `${PLUGIN}:${WORKFLOW}`;
   const same = typeof started.sha256 === 'string' && fs.existsSync(shipped) && started.sha256 === scriptHash(fs.readFileSync(shipped, 'utf-8'));
-  if (!named && !same) return `launch ${last.launch.id} ran a script that is not the ${PLUGIN}:${WORKFLOW} this plugin ships`;
-  if (canonical(started.args) !== canonical(last.launch.args)) return `launch ${last.launch.id} was started with arguments other than the ones the record printed`;
+  if (!named && !same) return `launch ${last.event.id} ran a script that is not the ${PLUGIN}:${WORKFLOW} this plugin ships`;
+  if (canonical(started.args) !== canonical(last.event.args)) return `launch ${last.event.id} was started with arguments other than the ones the record printed`;
   return null;
 }
 
@@ -86,23 +87,16 @@ function malformed(kind: string, out: any): string | null {
   }
 }
 
-/** Whether content moved between a fix round's answer and the seal that followed it; nothing sealed moved nothing. */
-function movedAfter(record: RunRecord, index: number): boolean {
-  const seal = record.pass().slice(index + 1).find((e) => e.event === 'seal');
-  return seal !== undefined && seal.moved.length > 0;
-}
-
 export interface Ingested { took: string[]; refused: string[]; unfinished: string[] }
 
 export function ingest(record: RunRecord, shipped: string): Ingested {
   const refusal = vouch(record, shipped);
   if (refusal) throw new Refused(refusal);
-  const launch = latestLaunch(record)!.launch;
+  const launch = view(record).launch!.event;
   const { taken, refused } = answers(record, launch);
   const took: string[] = [];
-  const repos = record.repos().map((r) => r.name);
   const handed = new Map<string, string>((launch.args.findings as { id: string; node: string }[]).map((f) => [f.id, f.node]));
-  let count = record.of('finding').length;
+  let count = view(record).findings.length;
 
   for (const answer of taken) {
     const { kind, parts } = answer.label;
@@ -126,7 +120,6 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
           refused.push(`${answer.text}: the gate wrote no result for round ${parts.round}`);
           continue;
         }
-        record.append('gate-round', { round: result.round, green: result.green, problems: result.problems, environment: result.environment, heads: result.heads, moved: result.moved, left: result.left });
         break;
       }
       case 'check': {
@@ -145,23 +138,21 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
       }
       case 'verdict':
         for (const [named, v] of Object.entries<any>(out.verdicts ?? {})) {
-          const id: string | undefined = record.of('finding').find((e) => e.id === named || e.place === named)?.id;
-          if (!id || !allFindings(record).some((f) => f.id === id && f.open)) continue;
+          const found = view(record).findings.find((f) => f.id === named || f.place === named);
+          if (!found?.open) continue;
+          const id = found.id;
           if (v.refutedBy && LOCATION.test(String(v.refutedBy))) record.append('verdict', { id, verdict: 'refuted', evidence: v.refutedBy });
           else if (v.needsDesign) record.append('verdict', { id, verdict: 'needs-design', question: v.needsDesign });
           else record.append('verdict', { id, verdict: 'holds' });
         }
         break;
       case 'fix':
-        record.append('fix-round', { node: parts.node, round: Number(parts.round), moved: movedAfter(record, answer.index) });
+        record.append('fix-round', { node: parts.node, round: Number(parts.round) });
         break;
       case 'recheck': {
-        const fixIndex = taken.find((a) => a.label.kind === 'fix' && a.label.parts.node === parts.node && a.label.parts.round === parts.round)?.index
-          ?? record.pass().findLastIndex((e) => e.event === 'answer' && e.output?.label === `fix:${parts.node}:${parts.round}`);
-        const moved = fixIndex >= 0 && movedAfter(record, fixIndex);
         for (const a of out.answers ?? []) {
           if (handed.get(a.id) !== parts.node) continue;
-          record.append('recheck', { id: a.id, node: parts.node, round: Number(parts.round), status: a.status === 'fixed' && moved ? 'fixed' : 'open' });
+          record.append('recheck', { id: a.id, node: parts.node, round: Number(parts.round), status: a.status === 'fixed' ? 'fixed' : 'open' });
         }
         break;
       }
@@ -169,20 +160,8 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
     took.push(answer.text);
   }
 
-  const steps: unknown[] = record.last('plan')?.plan.steps ?? [];
-  const done = new Set(record.of('step-done').map((e) => e.step));
-  const finish = (node: string, when: boolean) => {
-    if (when && !record.finished(node)) record.append('node-finished', { node });
-  };
-  finish('plan', record.last('plan') !== undefined);
-  finish('implement', steps.length > 0 && steps.every((_, i) => done.has(i)));
-  finish('verify', record.finished('implement') && record.of('gate-round').length > 0);
-  const nodes: string[] = launch.args.nodes;
-  for (const node of nodes.filter(isCheckNode)) {
-    const answered = record.of('checked').filter((e) => e.node === node);
-    finish(node, dueIn(node, repos).every((due) => answered.some((e) => e.agent === due.agent && e.repo === due.repo)));
-  }
-  const unfinished = nodes.filter((node) => node !== 'fix' && !record.finished(node));
+  const after = view(record);
+  const unfinished = (launch.args.nodes as string[]).filter((node) => node !== 'fix' && !after.finished(node));
   record.append('ingested', { launch: launch.id, took, refused });
   return { took, refused, unfinished };
 }

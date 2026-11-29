@@ -43,7 +43,6 @@ export function run(terms: Partial<Start> = {}, files: Record<string, string> = 
   const worktree = repository(path.join(record.paths.ws, 'api'), files);
   const base = git(worktree, 'rev-parse', 'HEAD');
   record.append('cloned', { bases: { api: base } });
-  record.append('node-finished', { node: 'clone' });
   const shipped = path.join(record.folder, '..', `${WORKFLOW}.js`);
   fs.writeFileSync(shipped, 'export const meta = {}\n');
   return { record, worktree, base, shipped };
