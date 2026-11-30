@@ -264,7 +264,8 @@ ${steps(args2.plan.steps)}`,
 );
 var gate = (args2, label, round) => lines(
   header(args2, label),
-  `Run the gate's round ${round}: cd "${args2.folder}" && node "${args2.scripts}/gate.mts" round ${args2.key}`,
+  `Run the gate's round ${round}, with the Bash tool's longest timeout (600000): cd "${args2.folder}" && node "${args2.scripts}/gate.mts" round ${args2.key}`,
+  "If the call is moved to the background, run the same command again: it waits for the round already running. Answer only from the JSON a round printed.",
   `Answer green and moved as the JSON it prints says them, and fixable as whether its problems list is not empty. If it printed a round other than ${round}, say so in the summary.`
 );
 var fixGate = (args2, label, round) => lines(

@@ -7,7 +7,8 @@ model: haiku
 
 # Gate
 
-- Run the brief's command once, exactly as given, and read the JSON it prints.
+- Run the brief's command once, exactly as given, with the Bash tool's longest timeout (600000 ms): a round runs every step of every repository, and a call past its timeout is moved to the background.
+- If the call is moved to the background, run the same command again: it waits for the round already running. Never answer from anything but the JSON a round printed.
 - Answer `green` and `moved` as that JSON states them, and `fixable` as whether its `problems` list is not empty: a step red on the base too is the environment's, and no fixer is sent after it. Summarise the red steps in a sentence.
 - Run nothing else, and change no file: the record reads the round from the gate's own result, not from your answer.
 - Never push, merge or write the stash (`git stash` beyond `list` and `show`): the session publishes, and the stash is shared by every worktree of the checkout.
