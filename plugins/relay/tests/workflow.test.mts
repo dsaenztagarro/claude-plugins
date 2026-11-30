@@ -163,6 +163,18 @@ describe('across launches', () => {
     expect(labels(fix.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:review:1', 'fix:verify:1']);
   });
 
+  test('a fix round cut short before its recheck leaves its node the rounds it has left', async () => {
+    const r = started({ straight: true });
+    await leg(r, world(r));
+    await leg(r, world(r, { check: reviewed }));
+    const cut = await leg(r, world(r, { recheck: () => null }));
+    expect(cut.result.stopped).toBe('the rechecks did not all finish');
+    expect(view(r.record).nextLeg).toBe('fix');
+    const resumed = await leg(r, world(r));
+    expect(labels(resumed.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:review:2']);
+    expect(state(r.record)).toBe('finished');
+  });
+
   test('a node whose last fix round fixed none is not handed to a later fix leg', async () => {
     const r = started({ straight: true, rounds: 3 });
     await leg(r, world(r));

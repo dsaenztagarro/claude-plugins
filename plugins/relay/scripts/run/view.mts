@@ -122,7 +122,10 @@ export function view(record: RunRecord): View {
   /** Whether the node's last fix round fixed any of its findings; true before its first. */
   const progressed = (node: string) => {
     const lastFix = fixRounds.findLast((f) => f.node === node);
-    return !lastFix || rechecks.some((e) => e.node === node && e.round === lastFix.round && fixed.has(e.id));
+    if (!lastFix) return true;
+    const answered = rechecks.filter((e) => e.node === node && e.round === lastFix.round);
+    // A round its recheck never answered, cut short by an agent that stopped, has not shown it fixed none.
+    return !answered.length || answered.some((e) => fixed.has(e.id));
   };
 
   const planned = last('plan');
