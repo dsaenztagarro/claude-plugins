@@ -91,7 +91,11 @@ function guarded(event: any, cwd: string): Decision {
   return null;
 }
 
-function bash(command: string, event: any, cwd: string): Decision {
+/** The command with its quoted words emptied: a title or a note that says `git push` is not a push. */
+const unquoted = (command: string) => command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''");
+
+function bash(text: string, event: any, cwd: string): Decision {
+  const command = unquoted(text);
   if (ours(event.agent_type)) {
     if (PUSH.test(command)) return deny('Only the session that conducts the run pushes: leave the commit in the worktree.');
     if (MERGE.test(command)) return deny('Nothing in a relay run merges a pull request: a person does.');

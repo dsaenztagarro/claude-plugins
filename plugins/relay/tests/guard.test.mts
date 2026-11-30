@@ -102,6 +102,21 @@ describe('outward steps', () => {
     expect(bash(r, 'git push', { cwd: folder() })).toBeNull();
   });
 
+  test('words a command quotes, a title or a note, are no push or pull request', () => {
+    const r = run();
+    const said = [
+      `run-record.mts publish 12 --title "fix(guard): refuse a raw git push" api=body.md`,
+      `run-record.mts note 12 'do not git push from the implementer, nor gh pr create'`,
+      'git commit -m "explain gh api repos/o/api/pulls -f head=x"',
+    ];
+    for (const command of said) {
+      expect(bash(r, command), command).toBeNull();
+      expect(bash(r, command, AGENT), command).toBeNull();
+    }
+    expect(bash(r, 'git -C "a folder" push')).not.toBeNull();
+    expect(bash(r, `git commit -m 'wip' && git push`)).not.toBeNull();
+  });
+
   test('a closed or abandoned run guards no push or pull request', () => {
     const push = (r: Run) => bash(r, 'git push origin relay/12');
     const pullRequest = (r: Run) => bash(r, 'gh pr create --fill');
