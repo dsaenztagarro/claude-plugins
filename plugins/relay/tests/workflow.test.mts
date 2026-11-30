@@ -140,6 +140,21 @@ describe('the checks', () => {
     expect(named).toEqual(['review:reviewer:api:0', 'review:reviewer:api:2']);
   });
 
+  test('a verdict reaches the finding its own launch reported, even at a place an earlier finding had', async () => {
+    const r = started({ straight: true });
+    const proved = (what: string): Answerer => (label) => ({ findings: label.parts.agent === 'prover' ? [{ severity: 'high', where: 'a.rb:1', what }] : [] });
+    const refuteAll: Answerer = (_, prompt) => ({ verdicts: Object.fromEntries([...prompt.matchAll(/^- (\S+) \(/gm)].map((m) => [m[1], { refutedBy: 'a.rb:1' }])) });
+    const stillOpen: Answerer = (_, prompt) => ({ answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: 'open' })) });
+    await leg(r, world(r));
+    await leg(r, world(r, { check: proved('the total is wrong') }));
+    await leg(r, world(r, { recheck: stillOpen, check: proved('the name is wrong'), verdict: refuteAll }));
+
+    expect(view(r.record).findings.map((f) => [f.id, f.place, f.verdict, f.open])).toEqual([
+      ['F1', 'prove:prover:all:0', 'holds', true],
+      ['F2', 'prove:prover:all:0', 'refuted', false],
+    ]);
+  });
+
   test('only what the verifier upheld reaches the fixer', async () => {
     const r = started({ straight: true });
     const two = [FINDING, { ...FINDING, where: 'a.rb:2', what: 'the name is wrong' }];

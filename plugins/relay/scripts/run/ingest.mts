@@ -121,7 +121,8 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
       }
       case 'verdict':
         for (const [named, v] of Object.entries<any>(out.verdicts)) {
-          const found = view(record).findings.find((f) => f.id === named || f.place === named);
+          // A place is reused by the same check in a later launch: the verdict is for the latest finding there.
+          const found = view(record).findings.findLast((f) => f.id === named || f.place === named);
           if (!found?.open) continue;
           const id = found.id;
           if (v.refutedBy && LOCATION.test(String(v.refutedBy))) record.append('verdict', { id, verdict: 'refuted', evidence: v.refutedBy });
