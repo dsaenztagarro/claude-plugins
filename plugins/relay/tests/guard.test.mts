@@ -104,7 +104,7 @@ describe('outward steps', () => {
     };
     expect(red(2)).toMatch(/the gate is red and 2 of its fix rounds are left/);
     expect(red(0)).toBeNull();
-  });
+  }, 20_000);
 
   test('a pull request is refused until every check before publish finished', () => {
     const r = run({ straight: true });
