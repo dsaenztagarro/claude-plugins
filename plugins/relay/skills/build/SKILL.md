@@ -11,6 +11,7 @@ The run's record decides what comes next; the session asks it, and never decides
 
 - `item.mts`, `run-record.mts` and `gate.mts` are `node ${CLAUDE_PLUGIN_ROOT}/scripts/<name>`; they need Node 22.18 or later.
 - Every `run-record.mts` and `gate.mts` command runs from the folder the session started in: the record lives in `.relay/runs/<key>/` below it, and the hooks find it by walking up from where each tool call runs.
+- The key is the ticket's `ref`, and every command names it in single quotes — `'#12'`, `'acme/api#12'` — as the scripts print it: a bare `#` starts a shell comment, and the command loses its key.
 - `--straight` runs the legs without stopping at the checkpoints; `--rounds N` sets the fix rounds per node, 2 by default.
 
 ## The legs

@@ -8,7 +8,7 @@
 // two, at a checkpoint only a new launch leaves.
 import crypto from 'node:crypto';
 import { stillOpen } from './findings.mts';
-import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, type Checkpoint, type Leg } from './model.mts';
+import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWord, type Checkpoint, type Leg } from './model.mts';
 import type { RunRecord } from './record.mts';
 import { owedNodes, view, type Finding, type GateRound, type State } from './view.mts';
 
@@ -59,11 +59,11 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
   if (v.ended) throw new Refused(`${record.key} is ${v.ended}`);
   const last = v.launch;
   if (last && !last.ingested && !last.started) return last.event.args;
-  if (last && !last.ingested) throw new Refused(`launch ${last.event.id} has not been ingested: \`run-record.mts ingest ${record.key}\` first`);
-  if (v.checkpointDue) throw new Refused(`the ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${record.key} ${v.checkpointDue}\`, and stop for the developer`);
+  if (last && !last.ingested) throw new Refused(`launch ${last.event.id} has not been ingested: \`run-record.mts ingest ${shellWord(record.key)}\` first`);
+  if (v.checkpointDue) throw new Refused(`the ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} ${v.checkpointDue}\`, and stop for the developer`);
   const leg = v.nextLeg;
-  if (leg === null) throw new Refused(`nothing is left for the workflow: publish, then \`run-record.mts close ${record.key}\``);
-  if (!v.repos.length) throw new Refused(`no worktree is recorded: \`run-record.mts cloned ${record.key} <repo>=<base>...\` first`);
+  if (leg === null) throw new Refused(`nothing is left for the workflow: publish, then \`run-record.mts close ${shellWord(record.key)}\``);
+  if (!v.repos.length) throw new Refused(`no worktree is recorded: \`run-record.mts cloned ${shellWord(record.key)} <repo>=<base>...\` first`);
   const id = crypto.randomBytes(6).toString('hex');
   // The plan leg always plans: a replan is asked for after the first plan finished its node.
   const owed = leg === 'build' ? v.owed : { steps: [], gate: false, checks: [], verify: [] };
@@ -107,7 +107,7 @@ export function gateOnHead(record: RunRecord, heads: Record<string, string>): bo
  */
 export function pushRefusal(record: RunRecord, heads: Record<string, string>): string | null {
   const v = view(record);
-  if (!v.latest || !gateOnHead(record, heads)) return `the gate has not run on HEAD: \`gate.mts round ${record.key}\` first`;
+  if (!v.latest || !gateOnHead(record, heads)) return `the gate has not run on HEAD: \`gate.mts round ${shellWord(record.key)}\` first`;
   if (v.latest.green || !v.gateToFix) return null;
   return `the gate is red and ${v.terms.rounds - v.rounds('verify')} of its fix rounds are left: ${lowerFirst(next(record))}`;
 }
@@ -128,8 +128,8 @@ export function closeProblems(record: RunRecord, text: string, heads: Record<str
   if (unnamed.length) problems.push(`still open and not named under Still open: ${unnamed.join(' ')}`);
   // The steps run in the worktree, so a file the seal left out was there for them and is not in the HEAD the result names.
   const left = v.latest?.left ?? [];
-  if (left.length) problems.push(`the gate ran with new files that are in no commit: ${left.join(', ')}. Commit or delete each, then \`gate.mts round ${record.key}\``);
-  if (!gateOnHead(record, heads)) problems.push(`the gate has not run to its end on HEAD: \`gate.mts round ${record.key}\``);
+  if (left.length) problems.push(`the gate ran with new files that are in no commit: ${left.join(', ')}. Commit or delete each, then \`gate.mts round ${shellWord(record.key)}\``);
+  if (!gateOnHead(record, heads)) problems.push(`the gate has not run to its end on HEAD: \`gate.mts round ${shellWord(record.key)}\``);
   // A gate still red once its rounds are spent publishes, but never unsaid: each red step is named for the reader.
   const red = [...(v.latest?.problems ?? []), ...(v.latest?.environment ?? [])];
   const unsaid = red.filter((s) => !namesStep(text, s)).map((s) => `${s.repo} ${s.step}`);
@@ -152,18 +152,18 @@ export function next(record: RunRecord): string {
   if (v.ended) return `${record.key} is ${v.ended}.`;
   const at = v.nextLeg === null ? null : v.waitingAt;
   const refused = v.planRefusal && `The plan was refused: ${v.planRefusal.join('; ')}.`;
-  if (at === 'plan' && refused) return `Waiting at the plan checkpoint. ${refused} With the developer's answer, \`run-record.mts note ${record.key} "<what the planner should do>"\`; then \`run-record.mts args ${record.key}\` and launch the plan again, as a new launch, never a resume of the refused one.`;
-  if (at === 'plan') return `Waiting at the plan checkpoint. Approved: \`run-record.mts args ${record.key}\` and launch. Otherwise \`run-record.mts note ${record.key} "<what to change>"\`, then launch the plan again.`;
-  if (at === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${record.key} <id> "<why>"\` or \`note\` for the fixer, then \`run-record.mts args ${record.key}\` and launch.`;
+  if (at === 'plan' && refused) return `Waiting at the plan checkpoint. ${refused} With the developer's answer, \`run-record.mts note ${shellWord(record.key)} "<what the planner should do>"\`; then \`run-record.mts args ${shellWord(record.key)}\` and launch the plan again, as a new launch, never a resume of the refused one.`;
+  if (at === 'plan') return `Waiting at the plan checkpoint. Approved: \`run-record.mts args ${shellWord(record.key)}\` and launch. Otherwise \`run-record.mts note ${shellWord(record.key)} "<what to change>"\`, then launch the plan again.`;
+  if (at === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${shellWord(record.key)} <id> "<why>"\` or \`note\` for the fixer, then \`run-record.mts args ${shellWord(record.key)}\` and launch.`;
   const last = v.launch;
   const call = `${PLUGIN}:${WORKFLOW}`;
-  if (last && !last.ingested && !last.started) return `Launch ${last.event.id} (${last.event.leg}) was printed and never started: \`run-record.mts args ${record.key}\` prints its arguments again; start ${call} with them.`;
-  if (last && !last.ingested) return `Launch ${last.event.id} (${last.event.leg}) is not ingested: \`run-record.mts ingest ${record.key}\`.`;
-  if (v.checkpointDue && refused) return `${refused} The plan checkpoint is due: \`run-record.mts checkpoint ${record.key} plan\`, then stop for the developer.`;
-  if (last && !v.complete(last.event.leg)) return `The ${last.event.leg} leg stopped before it finished: launch it again, starting ${call} with the arguments \`run-record.mts args ${record.key}\` prints.`;
-  if (!v.repos.length) return `No worktree is recorded: add one per repository, then \`run-record.mts cloned ${record.key} <repo>=<base>...\`.`;
-  if (v.checkpointDue) return `The ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${record.key} ${v.checkpointDue}\`, then stop for the developer.`;
+  if (last && !last.ingested && !last.started) return `Launch ${last.event.id} (${last.event.leg}) was printed and never started: \`run-record.mts args ${shellWord(record.key)}\` prints its arguments again; start ${call} with them.`;
+  if (last && !last.ingested) return `Launch ${last.event.id} (${last.event.leg}) is not ingested: \`run-record.mts ingest ${shellWord(record.key)}\`.`;
+  if (v.checkpointDue && refused) return `${refused} The plan checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} plan\`, then stop for the developer.`;
+  if (last && !v.complete(last.event.leg)) return `The ${last.event.leg} leg stopped before it finished: launch it again, starting ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`;
+  if (!v.repos.length) return `No worktree is recorded: add one per repository, then \`run-record.mts cloned ${shellWord(record.key)} <repo>=<base>...\`.`;
+  if (v.checkpointDue) return `The ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} ${v.checkpointDue}\`, then stop for the developer.`;
   return v.nextLeg
-    ? `Launch the ${v.nextLeg} leg: start ${call} with the arguments \`run-record.mts args ${record.key}\` prints.`
-    : `Nothing is left for the workflow: publish, then \`run-record.mts close ${record.key} <still-open-file>\`.`;
+    ? `Launch the ${v.nextLeg} leg: start ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`
+    : `Nothing is left for the workflow: publish, then \`run-record.mts close ${shellWord(record.key)} <still-open-file>\`.`;
 }

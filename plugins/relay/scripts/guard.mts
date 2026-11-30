@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scriptHash } from './run/ingest.mts';
 import { next } from './run/lifecycle.mts';
-import { PLUGIN } from './run/model.mts';
+import { PLUGIN, shellWord } from './run/model.mts';
 import { openRuns, scriptOwned } from './run/record.mts';
 import { view } from './run/view.mts';
 
@@ -103,7 +103,7 @@ function bash(command: string, event: any, cwd: string): Decision {
   const open = openRuns(cwd);
   if (!open.length) return null;
   const keys = open.map((r) => r.key);
-  return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? keys[0] : '<key>'} --title "<title>" <repo>=<body file>...\`, which refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.`);
+  return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} --title "<title>" <repo>=<body file>...\`, which refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.`);
 }
 
 function held(event: any, cwd: string): Decision {
