@@ -91,6 +91,10 @@ describe('outward steps', () => {
     expect(bash(r, push)).toMatch(/the gate has not run on HEAD/);
     expect(bash(r, `cd ${r.worktree} && git push`)).toMatch(/the gate has not run on HEAD/);
     expect(bash(r, 'git push', { cwd: folder() })).toBeNull();
+    git(r.worktree, 'checkout', '-qb', 'relay/12');
+    expect(bash(r, 'git -C ../api push origin relay/12', { cwd: path.resolve(r.record.folder, '..', '..', '..') })).toMatch(/the gate has not run on HEAD/);
+    r.record.append('abandoned', { why: 'replaced' });
+    expect(bash(r, 'git push origin relay/12', { cwd: path.resolve(r.record.folder, '..', '..', '..') })).toBeNull();
 
     const red = (rounds: number) => {
       const s = run({ straight: true, rounds });
@@ -108,11 +112,18 @@ describe('outward steps', () => {
 
   test('a pull request is refused until every check before publish finished', () => {
     const r = run({ straight: true });
-    const open = `cd ${r.worktree} && gh pr create --fill`;
+    git(r.worktree, 'checkout', '-qb', 'relay/12');
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    const opens = [
+      [`cd ${r.worktree} && gh pr create --fill`, {}],
+      ['gh pr create --repo o/api --head relay/12 --fill', session],
+      ['gh api -X POST repos/o/api/pulls -f head=relay/12 -f base=main -f title=total', session],
+    ] as const;
     planLeg(r);
-    expect(bash(r, open)).toMatch(/^12's pull request may not be opened yet: implement, verify, review, judge, prove have not finished/);
+    for (const [open, where] of opens) expect(bash(r, open, where), open).toMatch(/^12's pull request may not be opened yet: implement, verify, review, judge, prove have not finished/);
+    expect(bash(r, 'gh pr create --repo o/web --head relay/13 --fill', session)).toBeNull();
     buildLeg(r, [FINDING]);
-    expect(bash(r, open)).toBeNull();
+    for (const [open, where] of opens) expect(bash(r, open, where), open).toBeNull();
   });
 
   test('a fixer the session dispatches is refused', () => {

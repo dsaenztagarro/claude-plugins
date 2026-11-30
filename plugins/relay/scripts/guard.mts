@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { head } from './run/git.mts';
+import { GitFailure, git, head } from './run/git.mts';
 import { scriptHash } from './run/ingest.mts';
 import { next, publishRefusal, pushRefusal } from './run/lifecycle.mts';
 import { PLUGIN } from './run/model.mts';
@@ -45,13 +45,31 @@ function foldersOf(command: string, cwd: string): string[] {
   return [...named.map((word) => path.resolve(cwd, unquote(word))), cwd];
 }
 
-/** The run and its HEADs that a command acting in these folders would publish from, if any. */
+/** The branch a worktree is on, or null when it is on none. */
+function branchOf(worktree: string): string | null {
+  try {
+    return git(worktree, ['symbolic-ref', '--short', '-q', 'HEAD']) || null;
+  } catch (error) {
+    if (error instanceof GitFailure) return null;
+    throw error;
+  }
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The run a command would publish from: the one whose worktree it acts in, else the one whose worktree's branch it
+ * names, as a push of that branch from another checkout or a pull request opened by its head does.
+ */
 function runActedOn(command: string, cwd: string): RunRecord | null {
   for (const folder of foldersOf(command, cwd)) {
     const found = runOfPath(folder);
-    if (found) return found.record;
+    if (found && !view(found.record).ended) return found.record;
   }
-  return null;
+  return runs(cwd).filter((r) => !view(r).ended).find((r) => view(r).repos.some((repo) => {
+    const branch = branchOf(repo.worktree);
+    return branch !== null && new RegExp(`(?<![\\w./-])${escaped(branch)}(?![\\w./-])`).test(command);
+  })) ?? null;
 }
 
 const heads = (record: RunRecord) => Object.fromEntries(view(record).repos.map((r) => [r.name, head(r.worktree)]));
