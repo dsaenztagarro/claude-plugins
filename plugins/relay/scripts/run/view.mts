@@ -150,8 +150,15 @@ export function view(record: RunRecord): View {
   const nextLeg: Leg | null = !planned || replan ? 'plan' : !complete('build') ? 'build' : gateToFix || nodesToFix.length ? 'fix' : null;
 
   const printed = last('launch');
+  // A relaunch runs the same launch again: only what follows the latest launch or relaunch of it counts for this run.
+  const since = at(last('relaunch', (e) => e.id === printed?.id) ?? printed);
+  const after = (e: Event) => at(e) > since;
   const launch: Launch | null = printed
-    ? { event: printed, ingested: of('ingested').some((e) => e.launch === printed.id), started: last('workflow-started', (e) => e.args?.launch === printed.id) ?? null }
+    ? {
+      event: printed,
+      ingested: of('ingested').some((e) => e.launch === printed.id && after(e)),
+      started: last('workflow-started', (e) => e.args?.launch === printed.id && after(e)) ?? null,
+    }
     : null;
 
   // A launch is what leaves a checkpoint.

@@ -16,7 +16,8 @@ import { args } from '../scripts/run/lifecycle.mts';
 import { PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { RunRecord, layout, roundFile } from '../scripts/run/record.mts';
 import { FINDING, buildLeg, folder, git, planLeg, run, take, write, type Run } from './run-fixture.mts';
-import { SESSION, hook } from './workflow-harness.mts';
+import { run as conduct } from '../workflows/src/legs.mts';
+import { SESSION, hook, leg, runtime, world, type Answerer } from './workflow-harness.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
 const fixture = (name: string) => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', `${name}.json`), 'utf-8'));
@@ -150,6 +151,23 @@ describe('ending a turn', () => {
     r.record = new RunRecord(r.record.folder);
     take(r);
     expect(stop('stop-idle')).toBeNull();
+  });
+});
+
+describe('a relaunched leg', () => {
+  test('a relaunched leg is held until it is ingested again', async () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    const judgeDies: Answerer = (label) => (label.parts.agent === 'judge' ? null : { findings: [], notes: [] });
+    await leg(r, world(r, { check: judgeDies }));
+    const printed = started(r);
+    await conduct(printed, runtime(world(r), r).rt);
+    const stop = () => decide({ ...fixture('stop-idle'), session_id: SESSION, cwd: r.record.folder }) as any;
+
+    expect(stop()).toEqual({ decision: 'block', reason: expect.stringContaining('is not ingested: `run-record.mts ingest 12`') });
+    r.record = new RunRecord(r.record.folder);
+    take(r);
+    expect(stop()).toBeNull();
   });
 });
 
