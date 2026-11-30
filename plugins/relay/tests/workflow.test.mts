@@ -1,0 +1,243 @@
+// The build-nodes workflow: the order it runs a leg in, when its rounds stop,
+// and what each agent is handed. Its contract is the record's: the workflow
+// starts only on the arguments the record printed, takes its caps from them,
+// and asks each agent under a label and agent type that ingest will take.
+// Without these rules, a leg's order would live in a prompt again, and a fix
+// round could run on a finding nobody checked or past the run's cap.
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, test } from 'vitest';
+import { state } from '../scripts/run/lifecycle.mts';
+import { view } from '../scripts/run/view.mts';
+import type { Handed } from '../workflows/src/args.mts';
+import { recheckerOf, run } from '../workflows/src/legs.mts';
+import { FINDING, run as started } from './run-fixture.mts';
+import { argsFor, kinds, labels, leg, runtime, world, type Answerer } from './workflow-harness.mts';
+
+const plugin = path.resolve(import.meta.dirname, '..');
+const STEP = { agent: 'implementer', repo: 'api', step: 'add the total' };
+const PLANNED = { summary: 'one step', steps: [STEP] };
+
+/** Answers for a run that is not on disk: the gate as `gates` says, round by round. */
+function scripted(gates: { green: boolean; moved: boolean }[] = [], more: Partial<Record<string, Answerer>> = {}): Answerer {
+  let gate = 0;
+  return (label, prompt) => {
+    if (more[label.kind]) return more[label.kind]!(label, prompt);
+    switch (label.kind) {
+      case 'plan':
+      case 'replan':
+        return PLANNED;
+      case 'gate':
+        return gates[gate++] ?? { green: true, moved: true };
+      case 'check':
+        return { findings: [] };
+      case 'verdict':
+        return { verdicts: {} };
+      case 'recheck':
+        return { answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: 'fixed' })) };
+      default:
+        return { summary: 'done' };
+    }
+  };
+}
+
+const finding = (id: string, node: string, agent: string, repo = 'all'): Handed =>
+  ({ id, node, agent, repo, severity: 'high', where: 'a.rb:1', what: `${id} is wrong` });
+
+const RED = { green: false, moved: true };
+const STILL = { green: false, moved: false };
+const GREEN = { green: true, moved: true };
+
+describe('the order of a run', () => {
+  test('the workflow plans, implements, gates, checks, verifies, then fixes', async () => {
+    const r = started({ straight: true });
+    const reported: Answerer = (label) => ({ findings: label.parts.agent === 'reviewer' ? [FINDING] : [], notes: [] });
+    const plan = await leg(r, world(r));
+    const build = await leg(r, world(r, { check: reported }));
+    const fix = await leg(r, world(r));
+
+    expect(kinds(plan.calls)).toEqual(['plan']);
+    expect([...new Set(kinds(build.calls))]).toEqual(['implement', 'gate', 'check', 'verdict']);
+    expect(kinds(fix.calls)).toEqual(['fix', 'gate', 'recheck', 'check']);
+    expect([plan, build, fix].map((l) => l.ingested.refused)).toEqual([[], [], []]);
+    expect(state(r.record)).toBe('finished');
+  });
+
+  test('a plan that breaks a rule is asked for once more, then refused', async () => {
+    const elsewhere = { summary: 'web too', steps: [{ ...STEP, repo: 'web' }] };
+    const once = runtime(scripted([], { plan: (() => { let n = 0; return () => (n++ ? PLANNED : elsewhere); })() }));
+    expect((await run(argsFor(), once.rt)).stopped).toBeUndefined();
+    expect(labels(once.calls)).toEqual(['plan', 'plan']);
+    expect(once.calls[1]!.prompt).toContain('step 0 changes web, which is not one of the run\'s repositories');
+
+    const twice = runtime(scripted([], { plan: () => elsewhere }));
+    expect((await run(argsFor(), twice.rt)).stopped).toMatch(/^the plan broke the run's rules twice: step 0 changes web/);
+    expect(labels(twice.calls)).toEqual(['plan', 'plan']);
+
+    const r = started({ straight: true });
+    const refused = await leg(r, world(r, { plan: () => elsewhere }));
+    expect(refused.ingested.refused).toEqual([expect.stringMatching(/^plan: step 0 changes web/)]);
+    expect(view(r.record).plan).toBeNull();
+  });
+
+  test('a repository\'s steps run in order, and repositories run together', async () => {
+    const steps = [{ ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }, { ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }];
+    const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }];
+    const played = runtime(scripted());
+    await run(argsFor({ leg: 'build', nodes: ['implement'], repos, plan: { summary: 'four', steps } }), played.rt);
+    const at = (event: string) => played.timeline.indexOf(event);
+
+    expect(at('end implement:0:implementer:api')).toBeLessThan(at('start implement:2:implementer:api'));
+    expect(at('end implement:1:implementer:web')).toBeLessThan(at('start implement:3:implementer:web'));
+    expect(at('start implement:1:implementer:web')).toBeLessThan(at('end implement:0:implementer:api'));
+  });
+});
+
+describe('the gate\'s rounds', () => {
+  const gated = async (gates: { green: boolean; moved: boolean }[], rounds = 2, verify = 0) => {
+    const played = runtime(scripted(gates));
+    await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0 } } }), played.rt);
+    return labels(played.calls);
+  };
+
+  test('the gate\'s fix rounds stop when the gate is green, when nothing moved, or at the cap', async () => {
+    expect(await gated([GREEN])).toEqual(['gate:5']);
+    expect(await gated([RED, GREEN])).toEqual(['gate:5', 'fix:verify:1', 'gate:6']);
+    expect(await gated([RED, STILL, RED])).toEqual(['gate:5', 'fix:verify:1', 'gate:6']);
+    expect(await gated([RED, RED, RED, RED])).toEqual(['gate:5', 'fix:verify:1', 'gate:6', 'fix:verify:2', 'gate:7']);
+  });
+
+  test('the workflow takes its rounds from the run, never a default of its own', async () => {
+    expect(await gated([RED, RED], 0)).toEqual(['gate:5']);
+    expect(await gated([RED, RED, RED], 2, 1)).toEqual(['gate:5', 'fix:verify:2', 'gate:6']);
+    expect((await gated(Array(6).fill(RED), 4)).filter((l) => l.startsWith('fix'))).toHaveLength(4);
+    const sources = fs.readdirSync(path.join(plugin, 'workflows', 'src')).map((f) => fs.readFileSync(path.join(plugin, 'workflows', 'src', f), 'utf-8'));
+    expect(sources.filter((text) => /DEFAULT_FIX_ROUNDS/.test(text))).toEqual([]);
+  });
+});
+
+describe('the checks', () => {
+  test('every due check starts at once, and the verifier sees only new high and medium findings', async () => {
+    const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }];
+    const reported: Answerer = (label) => ({
+      findings: label.parts.agent === 'reviewer' && label.parts.repo === 'api'
+        ? [{ severity: 'high', where: 'a.rb:1', what: 'one' }, { severity: 'low', where: 'a.rb:2', what: 'two' }, { severity: 'medium', where: 'a.rb:3', what: 'three' }]
+        : label.parts.agent === 'judge' ? [{ severity: 'low', where: 'a.rb:4', what: 'four' }] : [],
+    });
+    const played = runtime(scripted([], { check: reported }));
+    const old = finding('F1', 'review', 'reviewer', 'api');
+    await run(argsFor({ leg: 'build', nodes: ['review', 'judge', 'prove'], repos, plan: PLANNED, findings: [old] }), played.rt);
+
+    const checks = played.timeline.filter((e) => e.includes(' check:'));
+    expect(checks.slice(0, 6).every((e) => e.startsWith('start'))).toBe(true);
+    expect(labels(played.calls).slice(0, 6).sort()).toEqual([
+      'check:judge:judge:all', 'check:prove:prover:all', 'check:review:reviewer:api', 'check:review:reviewer:web',
+      'check:review:rules:all', 'check:review:security:all',
+    ]);
+    const verifier = played.calls.filter((c) => c.label === 'verdict:1');
+    expect(verifier).toHaveLength(1);
+    const named = [...verifier[0]!.prompt.matchAll(/^- (\S+) \(/gm)].map((m) => m[1]);
+    expect(named).toEqual(['review:reviewer:api:0', 'review:reviewer:api:2']);
+  });
+
+  test('only what the verifier upheld reaches the fixer', async () => {
+    const r = started({ straight: true });
+    const two = [FINDING, { ...FINDING, where: 'a.rb:2', what: 'the name is wrong' }];
+    const reported: Answerer = (label) => ({ findings: label.parts.agent === 'reviewer' ? two : [] });
+    const refuteSecond: Answerer = (_, prompt) => ({
+      verdicts: Object.fromEntries([...prompt.matchAll(/^- (\S+) \(/gm)].map((m) => [m[1], m[1]!.endsWith(':1') ? { refutedBy: 'a.rb:1' } : {}])),
+    });
+    await leg(r, world(r));
+    await leg(r, world(r, { check: reported, verdict: refuteSecond }));
+    const fix = await leg(r, world(r));
+
+    const fixers = fix.calls.filter((c) => c.label.startsWith('fix:review'));
+    expect(fixers).toHaveLength(1);
+    expect(fixers[0]!.prompt).toContain('F1 (high, reviewer) a.rb:1: the total is wrong');
+    expect(fixers[0]!.prompt).not.toContain('F2');
+  });
+});
+
+describe('the fix rounds', () => {
+  const fixing = (findings: Handed[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean }[] = [], rounds = 3, counted = 0) => {
+    const played = runtime(scripted(gates, more));
+    const counters = { gateRound: 2, rounds: { verify: 0, review: counted, judge: 0, prove: 0 } };
+    return run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, findings, rounds, counters, gate: { round: 2, green: true } }), played.rt).then(() => played.calls);
+  };
+
+  test('a finding is rechecked by its node\'s rechecker, else by the agent that reported it', async () => {
+    const calls = await fixing([finding('F1', 'review', 'rules'), finding('F2', 'review', 'reviewer', 'api'), finding('F3', 'judge', 'judge'), finding('F4', 'prove', 'prover')]);
+    const rechecks = calls.filter((c) => c.label.startsWith('recheck'));
+    expect(rechecks.map((c) => [c.label, c.options.agentType])).toEqual([
+      ['recheck:review:reviewer:all:1', 'relay:reviewer'],
+      ['recheck:review:reviewer:api:1', 'relay:reviewer'],
+      ['recheck:judge:judge:all:1', 'relay:judge'],
+      ['recheck:prove:prover:all:1', 'relay:prover'],
+    ]);
+    expect(recheckerOf(finding('F5', 'verify', 'fixer'))).toBe('fixer');
+  });
+
+  test('a node\'s rounds stop when nothing blocking is open, when a round fixed none, or at the cap', async () => {
+    const two = [finding('F1', 'review', 'reviewer', 'api'), finding('F2', 'review', 'reviewer', 'api')];
+    const fixes = (calls: { label: string }[]) => labels(calls as any).filter((l) => l.startsWith('fix:'));
+    const none: Answerer = (_, prompt) => ({ answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: 'open' })) });
+    const onlyF1: Answerer = (_, prompt) => ({ answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: m[1] === 'F1' ? 'fixed' : 'open' })) });
+
+    expect(fixes(await fixing(two))).toEqual(['fix:review:1']);
+    expect(fixes(await fixing(two, { recheck: none }))).toEqual(['fix:review:1']);
+    expect(fixes(await fixing(two, {}, [{ green: true, moved: false }]))).toEqual(['fix:review:1']);
+    expect(fixes(await fixing(two, { recheck: onlyF1 }, [], 2))).toEqual(['fix:review:1', 'fix:review:2']);
+    expect(fixes(await fixing(two, { recheck: onlyF1 }, [], 2, 1))).toEqual(['fix:review:2']);
+  });
+
+  test('the prover proves again only when a round moved HEAD after its proof', async () => {
+    const one = [finding('F1', 'review', 'reviewer', 'api')];
+    expect(labels(await fixing(one, {}, [GREEN])).at(-1)).toBe('check:prove:prover:all');
+    expect(labels(await fixing(one, {}, [{ green: true, moved: false }]))).not.toContain('check:prove:prover:all');
+  });
+});
+
+describe('a launch', () => {
+  test('a launch with a missing or unknown argument is refused before any agent starts', async () => {
+    const { key, ...missing } = argsFor();
+    for (const wrong of [missing, { ...argsFor(), extra: 1 }, { ...argsFor(), leg: 'deploy' }, { ...argsFor(), rounds: 99 }, undefined]) {
+      const played = runtime(scripted());
+      await expect(run(wrong, played.rt)).rejects.toThrow(/relay:build-nodes refused its arguments|was given none/);
+      expect(played.calls).toEqual([]);
+    }
+    expect(key).toBe('12');
+  });
+});
+
+describe('the agents', () => {
+  const dispatched = async () => {
+    const r = started({ straight: true });
+    const reported: Answerer = (label) => ({ findings: label.parts.agent === 'reviewer' ? [FINDING] : [] });
+    const planned: Answerer = () => ({ summary: 'tests first', steps: [{ ...STEP, agent: 'test-author' }, STEP] });
+    const calls = [
+      ...(await leg(r, world(r, { plan: planned }))).calls,
+      ...(await leg(r, world(r, { check: reported }))).calls,
+      ...(await leg(r, world(r))).calls,
+    ];
+    return calls;
+  };
+
+  test('every agent the workflow dispatches has a file in agents/', async () => {
+    const types = new Set((await dispatched()).map((c) => c.options.agentType!));
+    const files = fs.readdirSync(path.join(plugin, 'agents')).map((f) => `relay:${f.replace(/\.md$/, '')}`);
+    expect([...types].sort()).toEqual(files.sort());
+  });
+
+  test('an agent\'s model is set in its file alone', async () => {
+    for (const file of fs.readdirSync(path.join(plugin, 'agents'))) {
+      expect(fs.readFileSync(path.join(plugin, 'agents', file), 'utf-8'), file).toMatch(/^---\n[\s\S]*?^model: (?:opus|sonnet|haiku)\n[\s\S]*?^---\n/m);
+    }
+    expect((await dispatched()).filter((c) => 'model' in c.options)).toEqual([]);
+    const walk = (dir: string): string[] => fs.statSync(path.join(plugin, dir)).isDirectory()
+      ? fs.readdirSync(path.join(plugin, dir)).flatMap((f) => walk(path.join(dir, f)))
+      : [dir];
+    const shipped = ['scripts', 'hooks', 'workflows'].flatMap(walk);
+    const naming = shipped.filter((file) => /\b(?:opus|sonnet|haiku|fable)\b|\bmodel\s*:/i.test(fs.readFileSync(path.join(plugin, file), 'utf-8')));
+    expect(naming).toEqual([]);
+  });
+});

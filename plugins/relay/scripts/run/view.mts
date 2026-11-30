@@ -57,6 +57,8 @@ export interface View {
   open(node?: string): Finding[];
   /** The open findings a fixer may take: the verifier upheld each, and none is a question for the developer. */
   fixable(node?: string): Finding[];
+  /** The gate is red by the change's own steps and a fix round for it may still run. */
+  gateToFix: boolean;
   nextLeg: Leg | null;
   waitingAt: Checkpoint | null;
   checkpointDue: Checkpoint | null;
@@ -175,6 +177,6 @@ export function view(record: RunRecord): View {
   return {
     key: record.key, terms, repos, ended, plan, launch, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
-    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, nextLeg, waitingAt, checkpointDue, state,
+    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, gateToFix, nextLeg, waitingAt, checkpointDue, state,
   };
 }

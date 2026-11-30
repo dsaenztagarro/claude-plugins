@@ -30,3 +30,4 @@ jobs:
       - run: npm --prefix plugins/relay/dev ci
       - run: npm --prefix plugins/relay/dev test
       - run: npm --prefix plugins/relay/dev run typecheck
+      - run: npm --prefix plugins/relay/dev run build:check

@@ -8,7 +8,7 @@
 // two, at a checkpoint only a new launch leaves.
 import crypto from 'node:crypto';
 import { stillOpen } from './findings.mts';
-import { CHECK_NODES, LEG_NODES, PLUGIN, WORKFLOW, type Checkpoint, type Leg } from './model.mts';
+import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, type Checkpoint, type Leg } from './model.mts';
 import type { RunRecord } from './record.mts';
 import { view, type Finding, type GateRound, type State } from './view.mts';
 
@@ -83,6 +83,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws },
     plan: v.plan,
     findings: v.fixable().map(handed),
+    gate: v.latest ? { round: v.latest.round, green: v.latest.green } : null,
     counters: {
       gateRound: record.roundsEver(),
       rounds: Object.fromEntries(['verify', ...CHECK_NODES].map((node) => [node, v.rounds(node)])),
@@ -97,6 +98,24 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
 export function gateOnHead(record: RunRecord, heads: Record<string, string>): boolean {
   const last = view(record).latest;
   return last !== null && JSON.stringify(Object.entries(last.heads ?? {}).sort()) === JSON.stringify(Object.entries(heads).sort());
+}
+
+/**
+ * Why a worktree of the run may not be pushed yet, or null: the gate must have run on HEAD and be green, or red with
+ * no fix round left for it.
+ */
+export function pushRefusal(record: RunRecord, heads: Record<string, string>): string | null {
+  const v = view(record);
+  if (!v.latest || !gateOnHead(record, heads)) return `the gate has not run on HEAD: \`gate.mts round ${record.key}\` first`;
+  if (v.latest.green || !v.gateToFix) return null;
+  return `the gate is red and ${v.terms.rounds - v.rounds('verify')} of its fix rounds are left: ${lowerFirst(next(record))}`;
+}
+
+/** Why a pull request may not be opened yet, or null: every node before publish has finished. */
+export function publishRefusal(record: RunRecord): string | null {
+  const v = view(record);
+  const due = ORDER.filter((node) => !SESSION_NODES.includes(node) && !v.finished(node));
+  return due.length ? `${due.join(', ')} ${due.length === 1 ? 'has' : 'have'} not finished: ${lowerFirst(next(record))}` : null;
 }
 
 /** Why the pass cannot close; empty when it can. `text` is the pull request's Still open. */

@@ -1,0 +1,9 @@
+{
+  "name": "relay",
+  "version": "0.1.0",
+  "description": "A signed-off ticket to a pull request, conducted by a workflow in legs with a person's checkpoint between them",
+  "author": { "name": "David Sáenz" },
+  "homepage": "https://github.com/dsaenztagarro/claude-plugins",
+  "repository": "https://github.com/dsaenztagarro/claude-plugins",
+  "license": "MIT"
+}

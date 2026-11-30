@@ -1,0 +1,52 @@
+{
+  "description": "relay's hooks: record what a build-nodes launch and its agents answer, and hold a session and its agents to a run's rules. Node starts only below a folder holding .relay/runs.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Bash|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay/runs\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Workflow|StructuredOutput",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay/runs\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay/runs\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay/runs\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

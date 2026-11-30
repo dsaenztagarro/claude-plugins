@@ -1,0 +1,32 @@
+{
+  "session_id": "ca512f35-55b0-4023-8921-d6bf35717d49",
+  "transcript_path": "/Users/dev/.claude/projects/-Users-dev-project/ca512f35-55b0-4023-8921-d6bf35717d49.jsonl",
+  "cwd": "/Users/dev/project",
+  "prompt_id": "f47e334e-e143-470e-bc58-6cd314f36b86",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Workflow",
+  "tool_input": {
+    "name": "capture:capture-one",
+    "args": {
+      "launch": "L1",
+      "rounds": 2
+    },
+    "script": "export const meta = { name: 'capture-one', description: 'Two agents answer a schema so the hooks can be captured' }\nconst schema = (label) => ({ type: 'object', properties: { label: { const: label }, launch: { const: 'L1' } }, required: ['label', 'launch'] })\nconst a = await agent('Your label is \"first\", your launch is \"L1\". Answer.', { label: 'first', agentType: 'capture:echoer', schema: schema('first') })\nconst b = await agent('Your label is \"second\", your launch is \"L1\". Answer.', { label: 'second', agentType: 'capture:echoer', schema: schema('second'), model: 'sonnet' })\nreturn { a, b }\n"
+  },
+  "tool_response": {
+    "status": "async_launched",
+    "taskId": "w6wnj06nu",
+    "taskType": "local_workflow",
+    "workflowName": "capture-one",
+    "runId": "wf_f9e513eb-4d3",
+    "summary": "Two agents answer a schema so the hooks can be captured",
+    "transcriptDir": "/Users/dev/.claude/projects/-Users-dev-project/ca512f35-55b0-4023-8921-d6bf35717d49/subagents/workflows/wf_f9e513eb-4d3",
+    "scriptPath": "/Users/dev/.claude/projects/-Users-dev-project/ca512f35-55b0-4023-8921-d6bf35717d49/workflows/scripts/capture-one-wf_f9e513eb-4d3.js"
+  },
+  "tool_use_id": "toolu_016N83gHp8sRvhmRdc9mmbak",
+  "duration_ms": 3
+}

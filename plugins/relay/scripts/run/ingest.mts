@@ -11,7 +11,7 @@
 // the pass's view to read from the gate round that followed the fix.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { ANSWERS, conforms } from './answers.mts';
+import { ANSWERS, conforms, planProblems } from './answers.mts';
 import { LOCATION } from './findings.mts';
 import { Refused } from './lifecycle.mts';
 import { BLOCKING, MAX_NOTES, NODE_RECHECKER, PLUGIN, WORKFLOW, agentTypeOf, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
@@ -85,9 +85,15 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
     }
     switch (kind) {
       case 'plan':
-      case 'replan':
+      case 'replan': {
+        const broken = planProblems(out.steps, view(record).repos.map((r) => r.name));
+        if (broken.length) {
+          refused.push(`${answer.text}: ${broken.join('; ')}`);
+          continue;
+        }
         record.append('plan', { plan: { summary: out.summary, steps: out.steps, ...(out.why ? { why: out.why } : {}) } });
         break;
+      }
       case 'implement':
         record.append('step-done', { step: Number(parts.step), agent: parts.agent, repo: parts.repo });
         break;

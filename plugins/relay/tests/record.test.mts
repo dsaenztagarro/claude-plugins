@@ -156,7 +156,7 @@ describe('closing', () => {
     const launch = launched(r);
     answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
     write(r.worktree, { 'a.rb': 'total = 2\n' });
-    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', {});
+    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true });
     take(r);
     expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the run is not finished: the build leg is not finished: `run-record.mts args 12` prints its arguments again; resume relay:build-nodes with them and its run id.']);
   });
@@ -170,7 +170,7 @@ describe('closing', () => {
     launch = launched(r);
     answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer');
     write(r.worktree, { 'a.rb': 'total = 2\n' });
-    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate');
+    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true });
     for (const node of CHECK_NODES) for (const due of dueIn(node, ['api'])) answer(r, launch, labelOf('check', { node, ...due }), due.agent, { findings: [] });
     take(r);
     const again = launched(r);
@@ -204,7 +204,7 @@ describe('closing', () => {
     round(r.record);
     const launch = launched(r);
     answer(r, launch, labelOf('fix', { node: 'verify', round: 1 }), 'fixer', { summary: 'tried' });
-    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', {});
+    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true });
     take(r);
     expect(nextLeg(r.record)).toBeNull();
   });

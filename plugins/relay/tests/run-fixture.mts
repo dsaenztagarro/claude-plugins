@@ -81,7 +81,7 @@ export function buildLeg(r: Run, reported: Reported[] = [], verdicts?: Record<st
   answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
   write(r.worktree, { 'a.rb': 'total = 2\n' });
   const gate = round(r.record);
-  answer(r, launch, labelOf('gate', { round: gate.round }), 'gate', { green: gate.green });
+  answer(r, launch, labelOf('gate', { round: gate.round }), 'gate', { green: gate.green, moved: gate.moved });
   for (const node of CHECK_NODES) {
     for (const due of dueIn(node, ['api'])) {
       answer(r, launch, labelOf('check', { node, ...due }), due.agent, { findings: due.agent === 'reviewer' ? reported : [], notes: [] });
