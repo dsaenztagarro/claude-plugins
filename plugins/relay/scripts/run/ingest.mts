@@ -113,7 +113,7 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
         fresh.forEach((f, index) => {
           if (!blocking(f)) return;
           const place = placeOf({ node, agent: parts.agent!, repo: parts.repo!, index });
-          record.append('finding', { id: `F${++count}`, place, node, agent: parts.agent, repo: parts.repo, severity: f.severity, where: f.where, what: f.what });
+          record.append('finding', { id: `F${++count}`, place, launch: launch.id, node, agent: parts.agent, repo: parts.repo, severity: f.severity, where: f.where, what: f.what });
         });
         for (const n of low.slice(0, MAX_NOTES)) record.append('note-finding', { node, agent: parts.agent, where: n.where, what: n.what });
         record.append('checked', { node, agent: parts.agent, repo: parts.repo, ...(out.notRun ? { notRun: out.notRun } : {}) });
@@ -121,8 +121,9 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
       }
       case 'verdict':
         for (const [named, v] of Object.entries<any>(out.verdicts)) {
-          // A place is reused by the same check in a later launch: the verdict is for the latest finding there.
-          const found = view(record).findings.findLast((f) => f.id === named || f.place === named);
+          // A place is the same in every launch that runs the check: it names only a finding this launch reported.
+          const all = view(record).findings;
+          const found = all.find((f) => f.id === named) ?? all.findLast((f) => f.place === named && f.launch === launch.id);
           if (!found?.open) continue;
           const id = found.id;
           if (v.refutedBy && LOCATION.test(String(v.refutedBy))) record.append('verdict', { id, verdict: 'refuted', evidence: v.refutedBy });

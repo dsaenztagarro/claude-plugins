@@ -15,6 +15,8 @@ export type State = 'open' | 'waiting' | 'finished' | 'closed' | 'abandoned';
 
 export interface Finding {
   id: string; place: string; node: string; agent: string; repo: string; severity: string; where: string; what: string;
+  /** The launch whose check reported it. */
+  launch?: string;
   open: boolean;
   /** The verifier's answer, when it gave one. */
   verdict?: 'holds' | 'refuted' | 'needs-design';
@@ -35,7 +37,14 @@ export interface GateRound {
  */
 export interface FixRound { node: string; round: number; moved: boolean | null }
 
-export interface Launch { event: Event; ingested: boolean; started: Event | null }
+/** The latest launch, as its current attempt stands: a relaunch starts a new attempt of the same launch. */
+export interface Launch {
+  event: Event;
+  /** Where in the pass the current attempt began: what comes before belongs to an earlier one. */
+  since: number;
+  ingested: boolean;
+  started: Event | null;
+}
 
 export interface View {
   key: string;
@@ -112,7 +121,7 @@ export function view(record: RunRecord): View {
     const verdict = verdicts.get(e.id);
     const open = !fixed.has(e.id) && !dismissed.has(e.id) && verdict?.verdict !== 'refuted';
     return {
-      id: e.id, place: e.place, node: e.node, agent: e.agent, repo: e.repo, severity: e.severity, where: e.where, what: e.what, open,
+      id: e.id, place: e.place, ...(e.launch ? { launch: e.launch } : {}), node: e.node, agent: e.agent, repo: e.repo, severity: e.severity, where: e.where, what: e.what, open,
       ...(verdict ? { verdict: verdict.verdict } : {}),
       ...(open && verdict?.verdict === 'needs-design' ? { question: verdict.question as string } : {}),
       ...(dismissed.has(e.id) ? { dismissed: dismissed.get(e.id) } : {}),
@@ -160,12 +169,12 @@ export function view(record: RunRecord): View {
   const nextLeg: Leg | null = !planned || replan ? 'plan' : !complete('build') ? 'build' : gateToFix || nodesToFix.length ? 'fix' : null;
 
   const printed = last('launch');
-  // A relaunch runs the same launch again: only what follows the latest launch or relaunch of it counts for this run.
   const since = at(last('relaunch', (e) => e.id === printed?.id) ?? printed);
   const after = (e: Event) => at(e) > since;
   const launch: Launch | null = printed
     ? {
       event: printed,
+      since,
       ingested: of('ingested').some((e) => e.launch === printed.id && after(e)),
       started: last('workflow-started', (e) => e.args?.launch === printed.id && after(e)) ?? null,
     }

@@ -176,6 +176,13 @@ describe('findings', () => {
     expect(findings(r.record).map((f) => [f.id, f.agent, f.verdict])).toEqual([['F1', 'rules', 'holds'], ['F2', 'reviewer', 'refuted']]);
   });
 
+  test('a place names a finding only within the launch that reported it', () => {
+    const { r, launch } = fixing();
+    answer(r, launch, labelOf('verdict', { pass: 2 }), 'verifier', { verdicts: { 'review:reviewer:api:0': { refutedBy: 'a.rb:1' } } });
+    take(r);
+    expect(findings(r.record).map((f) => [f.id, f.verdict, f.open])).toEqual([['F1', 'holds', true]]);
+  });
+
   test('a refutation counts only with the file and line that refute it', () => {
     const r = run({ straight: true });
     planLeg(r);
