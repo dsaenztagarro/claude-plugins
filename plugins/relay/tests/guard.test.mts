@@ -113,8 +113,15 @@ describe('outward steps', () => {
       expect(bash(r, command), command).toBeNull();
       expect(bash(r, command, AGENT), command).toBeNull();
     }
-    expect(bash(r, 'git -C "a folder" push')).not.toBeNull();
-    expect(bash(r, `git commit -m 'wip' && git push`)).not.toBeNull();
+    const opened = [
+      'git -C "a folder" push',
+      `git commit -m 'wip' && git push`,
+      'gh api "repos/o/api/pulls" -X POST -f head=relay/12 -f base=main -f title=x',
+      `gh api 'repos/{owner}/{repo}/pulls' -f head=relay/12`,
+      `cat > body.md <<'EOF'\nThe run's change\nEOF\ngh pr create --title 'feat: x' --body-file body.md`,
+    ];
+    for (const command of opened) expect(bash(r, command), command).not.toBeNull();
+    expect(bash(r, `gh api -X PUT 'repos/o/api/pulls/3/merge'`, AGENT)).not.toBeNull();
   });
 
   test('a closed or abandoned run guards no push or pull request', () => {

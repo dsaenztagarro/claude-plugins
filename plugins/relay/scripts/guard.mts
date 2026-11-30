@@ -29,10 +29,14 @@ const block = (reason: string): Decision => ({ decision: 'block', reason });
 const ours = (agentType: unknown) => typeof agentType === 'string' && agentType.toLowerCase().startsWith(`${PLUGIN}:`);
 
 const PUSH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b/;
-const MERGE = /\bgh\s+pr\s+merge\b|\/pulls\/\d+\/merge\b/;
+const PR_MERGE = /\bgh\s+pr\s+merge\b/;
+const API_MERGE = /\/pulls\/\d+\/merge\b/;
 const STASH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+stash\b(?!\s+(?:list|show)\b)/;
+const PR_CREATE = /\bgh\s+pr\s+create\b/;
+const GH_API = /\bgh\s+api\b/;
 // A pull request opened through the API: a POST to a repository's pulls, which `gh api` makes once it is given a field.
-const PULL_REQUEST = /\bgh\s+pr\s+create\b|\bgh\s+api\b(?![^\n]*(?:-X|--method)\s*=?\s*GET\b)(?=[^\n]*(?:(?:-X|--method)\s*=?\s*POST\b|\s(?:-[fF]|--field|--raw-field|--input)\b))[^\n]*\/pulls\b(?!\/)/;
+// Read on the text with its quotes, since the endpoint is often quoted.
+const API_PULLS = /\bgh\s+api\b(?![^\n]*(?:-X|--method)\s*=?\s*["']?GET\b)(?=[^\n]*(?:(?:-X|--method)\s*=?\s*["']?POST\b|\s(?:-[fF]|--field|--raw-field|--input)\b))[^\n]*\/pulls\b(?!\/)/;
 
 /** The run whose latest launch has this id. */
 const launchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? openRuns(cwd).find((r) => view(r).launch?.event.id === id) ?? null : null);
@@ -91,18 +95,29 @@ function guarded(event: any, cwd: string): Decision {
   return null;
 }
 
-/** The command with its quoted words emptied: a title or a note that says `git push` is not a push. */
-const unquoted = (command: string) => command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''");
+/**
+ * What a shell command says, read in one place: `words` is the command a shell runs, with heredoc bodies and quoted
+ * words emptied, so a title or a note that says `git push` is not a push; `text` keeps the quotes, for what is only
+ * ever spelled inside an argument, such as an API endpoint. A command word is looked for in `words` alone.
+ */
+function read(command: string): { words: string; text: string } {
+  const text = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, (heredoc) => heredoc.slice(0, heredoc.indexOf('\n')));
+  return { words: text.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''"), text };
+}
 
-function bash(text: string, event: any, cwd: string): Decision {
-  const command = unquoted(text);
+const opensPullRequest = ({ words, text }: { words: string; text: string }) =>
+  PR_CREATE.test(words) || (GH_API.test(words) && API_PULLS.test(text));
+
+function bash(raw: string, event: any, cwd: string): Decision {
+  const said = read(raw);
+  const command = said.words;
   if (ours(event.agent_type)) {
     if (PUSH.test(command)) return deny('Only the session that conducts the run pushes: leave the commit in the worktree.');
-    if (MERGE.test(command)) return deny('Nothing in a relay run merges a pull request: a person does.');
+    if (PR_MERGE.test(command) || (GH_API.test(command) && API_MERGE.test(said.text))) return deny('Nothing in a relay run merges a pull request: a person does.');
     if (STASH.test(command)) return deny('The stash is shared by every worktree of the checkout: commit the work instead, or leave it in the worktree.');
     return null;
   }
-  if (!PUSH.test(command) && !PULL_REQUEST.test(command)) return null;
+  if (!PUSH.test(command) && !opensPullRequest(said)) return null;
   // Which run a command belongs to cannot be read from its text, so every open run below the session holds it.
   const open = openRuns(cwd);
   if (!open.length) return null;
