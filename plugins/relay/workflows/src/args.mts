@@ -20,10 +20,9 @@ export interface Args {
   repos: Repo[];
   paths: { brief: string; plan: string; gate: string; ws: string };
   plan: { summary: string; steps: PlanStep[]; why?: string } | null;
-  done: number[];
   findings: Handed[];
-  unverified: Handed[];
-  checked: string[];
+  /** What the build leg still owes, as the record computed it. */
+  owed: { steps: number[]; gate: boolean; checks: string[]; verify: Handed[] };
   gate: { round: number; green: boolean; fixable: boolean; stalled: boolean } | null;
   counters: { gateRound: number; rounds: Record<string, number>; progressed: Record<string, boolean> };
   notes: { plan: string[]; fix: string[] };
@@ -48,10 +47,8 @@ const CHECKS: Record<keyof Args, (value: any, all: Record<string, any>) => boole
   repos: (v) => Array.isArray(v) && v.length > 0 && v.every((r) => object(r) && text(r.name) && text(r.worktree) && text(r.base)),
   paths: (v) => object(v) && ['brief', 'plan', 'gate', 'ws'].every((k) => text(v[k])),
   plan: (v, all) => (v === null ? all.leg === 'plan' : object(v) && Array.isArray(v.steps)),
-  done: (v) => Array.isArray(v) && v.every(count),
   findings: (v) => handed(v),
-  unverified: (v) => handed(v),
-  checked: texts,
+  owed: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === 'boolean' && texts(v.checks) && handed(v.verify),
   gate: (v) => v === null || (object(v) && count(v.round) && typeof v.green === 'boolean' && typeof v.fixable === 'boolean' && typeof v.stalled === 'boolean'),
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ['verify', ...CHECK_NODES].every((n) => count(v.rounds[n]))
     && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === 'boolean'),

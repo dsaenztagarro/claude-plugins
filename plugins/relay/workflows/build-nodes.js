@@ -211,10 +211,8 @@ var CHECKS = {
   repos: (v) => Array.isArray(v) && v.length > 0 && v.every((r) => object(r) && text2(r.name) && text2(r.worktree) && text2(r.base)),
   paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text2(v[k])),
   plan: (v, all) => v === null ? all.leg === "plan" : object(v) && Array.isArray(v.steps),
-  done: (v) => Array.isArray(v) && v.every(count),
   findings: (v) => handed(v),
-  unverified: (v) => handed(v),
-  checked: texts,
+  owed: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === "boolean" && texts(v.checks) && handed(v.verify),
   gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.fixable === "boolean" && typeof v.stalled === "boolean",
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ["verify", ...CHECK_NODES].every((n) => count(v.rounds[n])) && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === "boolean"),
   notes: (v) => object(v) && texts(v.plan) && texts(v.fix)
@@ -367,9 +365,8 @@ var Conductor = class {
       this.gateState.stalled = stalls(result.moved);
     }
   }
-  /** Every due check at once, but those in `answered`; the blocking findings they report, each at its place. */
-  async checks(nodes, answered = []) {
-    const due = nodes.flatMap((node) => dueIn(node, this.repos).map((d) => ({ node, ...d }))).filter((d) => !answered.includes(labelOf("check", d)));
+  /** The given checks at once; the blocking findings they report, each at its place. */
+  async checks(due) {
     const answers = await this.all(due.map((d) => () => this.ask("check", d, (label) => check(this.args, label, d.node, d.repo), "Check")), "the checks");
     return due.flatMap((d, k) => (answers[k].findings ?? []).flatMap((f, index) => BLOCKING.includes(f.severity) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
   }
@@ -391,25 +388,26 @@ async function planLeg(c) {
   throw new Stopped(`the plan broke the run's rules twice: ${problems.join("; ")}`);
 }
 async function buildLeg(c) {
-  const nodes = new Set(c.args.nodes);
-  if (nodes.has("implement")) {
+  const { owed } = c.args;
+  if (owed.steps.length) {
     const steps2 = c.args.plan.steps;
     await c.all(c.repos.map((repo) => async () => {
-      for (const [index, step] of steps2.entries()) {
-        if (step.repo !== repo || c.args.done.includes(index)) continue;
+      for (const index of owed.steps) {
+        const step = steps2[index];
+        if (step.repo !== repo) continue;
         await c.ask("implement", { step: index, agent: step.agent, repo }, (label) => implement(c.args, label, index), "Implement");
       }
       return true;
     }), "the repositories' steps");
   }
-  if (nodes.has("verify")) {
+  if (owed.gate) {
     await c.gate();
     await c.gateRounds();
   }
-  const answered = nodes.has("implement") ? [] : c.args.checked;
-  const fresh = await c.checks(CHECK_NODES.filter((node) => nodes.has(node)), answered);
-  const owed = c.args.unverified.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
-  await c.verify([...fresh, ...owed], 1);
+  const due = owed.checks.map((label) => parseLabel(label).parts).map((p) => ({ node: p.node, agent: p.agent, repo: p.repo }));
+  const fresh = await c.checks(due);
+  const verdictOwed = owed.verify.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
+  await c.verify([...fresh, ...verdictOwed], 1);
 }
 async function fixLeg(c) {
   await c.gateRounds();
@@ -427,7 +425,7 @@ async function fixLeg(c) {
     }
   }
   await c.gateRounds();
-  if (c.movedByFix) await c.verify(await c.checks(["prove"]), 2);
+  if (c.movedByFix) await c.verify(await c.checks(dueIn("prove", c.repos).map((d) => ({ node: "prove", ...d }))), 2);
 }
 async function recheck2(c, node, round, handed2) {
   const groups = /* @__PURE__ */ new Map();

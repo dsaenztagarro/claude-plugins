@@ -118,6 +118,7 @@ describe('an answer', () => {
     const r = run({ straight: true });
     planLeg(r);
     const launch = launched(r);
+    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
     answer(r, launch, labelOf('check', { node: 'review', agent: 'reviewer', repo: 'api' }), 'reviewer', { findings: [] });
     answer(r, launch, labelOf('check', { node: 'review', agent: 'rules', repo: 'all' }), 'rules', { findings: [] });
     expect(take(r).unfinished).toContain('review');

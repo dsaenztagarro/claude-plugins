@@ -95,7 +95,7 @@ describe('the legs', () => {
     r.record.append('ingested', { launch: first.launch, took: [], refused: [] });
     expect(next(r.record)).toMatch(/^The build leg stopped before it finished: launch it again/);
     const again = launched(r);
-    expect(again).toMatchObject({ leg: 'build', done: [] });
+    expect(again).toMatchObject({ leg: 'build', owed: { steps: [0], gate: true } });
     expect(again.launch).not.toBe(first.launch);
   });
 });

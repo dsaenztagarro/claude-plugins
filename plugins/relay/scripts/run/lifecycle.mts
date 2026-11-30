@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { stillOpen } from './findings.mts';
 import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, type Checkpoint, type Leg } from './model.mts';
 import type { RunRecord } from './record.mts';
-import { view, type Finding, type GateRound, type State } from './view.mts';
+import { owedNodes, view, type Finding, type GateRound, type State } from './view.mts';
 
 export type { State };
 
@@ -66,9 +66,8 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
   if (!v.repos.length) throw new Refused(`no worktree is recorded: \`run-record.mts cloned ${record.key} <repo>=<base>...\` first`);
   const id = crypto.randomBytes(6).toString('hex');
   // The plan leg always plans: a replan is asked for after the first plan finished its node.
-  // A build launch runs from its first unfinished node on: a node counts only after the ones before it.
-  const from = LEG_NODES[leg].findIndex((node) => !v.finished(node));
-  const nodes = leg === 'build' ? (from < 0 ? [] : LEG_NODES[leg].slice(from)) : [...LEG_NODES[leg]];
+  const owed = leg === 'build' ? v.owed : { steps: [], gate: false, checks: [], verify: [] };
+  const nodes = leg === 'build' ? owedNodes(owed).filter((node) => node !== 'verdicts') : [...LEG_NODES[leg]];
   const built: Record<string, unknown> = {
     key: record.key,
     launch: id,
@@ -81,10 +80,8 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     repos: v.repos,
     paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws },
     plan: v.plan,
-    done: v.stepsDone,
+    owed: { steps: owed.steps, gate: owed.gate, checks: owed.checks, verify: owed.verify.map(handed) },
     findings: v.fixable().map(handed),
-    unverified: v.unverified().map(handed),
-    checked: v.checkedLabels,
     gate: v.latest && v.gate ? { round: v.latest.round, green: v.latest.green, fixable: v.gate.fixable, stalled: v.gate.stalled } : null,
     counters: {
       gateRound: record.roundsEver(),

@@ -95,10 +95,8 @@ class Conductor {
     }
   }
 
-  /** Every due check at once, but those in `answered`; the blocking findings they report, each at its place. */
-  async checks(nodes: readonly CheckNode[], answered: readonly string[] = []): Promise<Fresh[]> {
-    const due = nodes.flatMap((node) => dueIn(node, this.repos).map((d) => ({ node, ...d })))
-      .filter((d) => !answered.includes(labelOf('check', d)));
+  /** The given checks at once; the blocking findings they report, each at its place. */
+  async checks(due: readonly { node: CheckNode; agent: string; repo: string }[]): Promise<Fresh[]> {
     const answers = await this.all(due.map((d) => () =>
       this.ask('check', d, (label) => brief.check(this.args, label, d.node, d.repo), 'Check')), 'the checks');
     return due.flatMap((d, k) => ((answers[k].findings ?? []) as { severity: string; where: string; what: string }[]).flatMap((f, index) =>
@@ -124,29 +122,28 @@ async function planLeg(c: Conductor): Promise<void> {
   throw new Stopped(`the plan broke the run's rules twice: ${problems.join('; ')}`);
 }
 
+/** A build leg runs what the record says it owes, and nothing else. */
 async function buildLeg(c: Conductor): Promise<void> {
-  const nodes = new Set(c.args.nodes);
-  if (nodes.has('implement')) {
+  const { owed } = c.args;
+  if (owed.steps.length) {
     const steps = c.args.plan!.steps;
     await c.all(c.repos.map((repo) => async () => {
-      for (const [index, step] of steps.entries()) {
-        if (step.repo !== repo || c.args.done.includes(index)) continue;
+      for (const index of owed.steps) {
+        const step = steps[index]!;
+        if (step.repo !== repo) continue;
         await c.ask('implement', { step: index, agent: step.agent, repo }, (label) => brief.implement(c.args, label, index), 'Implement');
       }
       return true;
     }), 'the repositories\' steps');
   }
-  if (nodes.has('verify')) {
+  if (owed.gate) {
     await c.gate();
     await c.gateRounds();
   }
-  // A check that answered on the code as it stands is not asked again: its findings are already recorded.
-  // Steps implemented in this launch change that code, so then every check is asked.
-  const answered = nodes.has('implement') ? [] : c.args.checked;
-  const fresh = await c.checks(CHECK_NODES.filter((node) => nodes.has(node)), answered);
-  // A finding an earlier launch raised and no verifier answered is verified now, by its id.
-  const owed = c.args.unverified.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
-  await c.verify([...fresh, ...owed], 1);
+  const due = owed.checks.map((label) => parseLabel(label)!.parts).map((p) => ({ node: p.node as CheckNode, agent: p.agent!, repo: p.repo! }));
+  const fresh = await c.checks(due);
+  const verdictOwed = owed.verify.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
+  await c.verify([...fresh, ...verdictOwed], 1);
 }
 
 async function fixLeg(c: Conductor): Promise<void> {
@@ -165,7 +162,8 @@ async function fixLeg(c: Conductor): Promise<void> {
     }
   }
   await c.gateRounds();
-  if (c.movedByFix) await c.verify(await c.checks(['prove']), 2);
+  // A fix round that moved the code in this leg leaves the proof to be made again; the record holds the same rule.
+  if (c.movedByFix) await c.verify(await c.checks(dueIn('prove', c.repos).map((d) => ({ node: 'prove' as const, ...d }))), 2);
 }
 
 /** Each finding answered again by its rechecker, by id; the ids answered fixed. */

@@ -7,7 +7,7 @@
 // run is, and a judgement written down when it was made goes stale as soon as
 // a later fact changes it. Both are kept out by having one place that reads.
 import fs from 'node:fs';
-import { CHECKPOINT_AFTER, CHECK_NODES, LEG_NODES, dueIn, isCheckNode, labelOf, type Checkpoint, type Kind, type Leg } from './model.mts';
+import { CHECKPOINT_AFTER, CHECK_NODES, LEG_NODES, dueIn, isCheckNode, labelOf, parseLabel, type Checkpoint, type Kind, type Leg } from './model.mts';
 import { roundFile, type Event, type Repo, type RunRecord } from './record.mts';
 import { mayFixGate, mayFixNode, progressed as progressedBy, stalls, type GateState, type NodeState } from './rounds.mts';
 
@@ -38,6 +38,24 @@ export interface GateRound {
 export interface FixRound { node: string; round: number; moved: boolean | null }
 
 /** The latest launch, and where in the pass it was printed. */
+/**
+ * What a build leg still owes, as the record stands: the plan steps not done, a gate round on the change, the checks
+ * that have not answered on the code as it stands, and the blocking findings no verifier has answered. A build leg
+ * is complete when it owes nothing, and a build launch is handed exactly this.
+ */
+export interface Owed { steps: number[]; gate: boolean; checks: string[]; verify: Finding[] }
+
+/** The nodes a build leg's owed work belongs to, in their order, and `verdicts` for findings owing one. */
+export function owedNodes(owed: Owed): string[] {
+  const checked = new Set(owed.checks.map((label) => parseLabel(label)!.parts.node));
+  return [
+    ...(owed.steps.length ? ['implement'] : []),
+    ...(owed.gate ? ['verify'] : []),
+    ...CHECK_NODES.filter((node) => checked.has(node)),
+    ...(owed.verify.length ? ['verdicts'] : []),
+  ];
+}
+
 export interface Launch {
   event: Event;
   /** Where in the pass it was printed: what comes before belongs to an earlier launch. */
@@ -52,8 +70,8 @@ export interface View {
   repos: Repo[];
   ended: 'closed' | 'abandoned' | null;
   plan: { summary: string; steps: unknown[]; why?: string } | null;
-  /** The plan's steps already done, by index. */
-  stepsDone: number[];
+  /** What the build leg still owes. */
+  owed: Owed;
   launch: Launch | null;
   /** The latest gate round of the pass, whoever ran it, or null. */
   latest: GateRound | null;
@@ -69,10 +87,6 @@ export interface View {
   open(node?: string): Finding[];
   /** The open findings a fixer may take: the verifier upheld each, and none is a question for the developer. */
   fixable(node?: string): Finding[];
-  /** The open findings no verifier has answered yet: not known to hold, and not known not to. */
-  unverified(): Finding[];
-  /** The labels of the checks that answered on the code as it stands. */
-  checkedLabels: string[];
   /** The gate is red by the change's own steps and a fix round for it may still run. */
   gateToFix: boolean;
   /** The gate as its next fix round would see it, or null before it ran. */
@@ -169,7 +183,19 @@ export function view(record: RunRecord): View {
     return false;
   };
   // A build leg is complete only once every blocking finding it raised has a verdict.
-  const complete = (leg: Leg) => leg === 'fix' || (LEG_NODES[leg].every(finished) && (leg !== 'build' || unverified().length === 0));
+  const dueChecks = CHECK_NODES.flatMap((node) => dueIn(node, repos.map((r) => r.name)).map((d) => labelOf('check', { node, ...d })));
+  const answered = new Set(checked.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo })));
+  const owed = ((): Owed => {
+    const steps = plan ? plan.steps.map((_: unknown, i: number) => i).filter((i: number) => !done.has(i)) : [];
+    // Steps still to land change the code, so every check is owed after them.
+    return {
+      steps,
+      gate: steps.length > 0 || !finished('verify'),
+      checks: steps.length ? dueChecks : dueChecks.filter((label) => !answered.has(label)),
+      verify: unverified(),
+    };
+  })();
+  const complete = (leg: Leg) => leg === 'fix' || (leg === 'plan' ? finished('plan') : plan !== null && owedNodes(owed).length === 0);
 
   // Only a fix round's own movement ends the gate's rounds: one run again with nothing changed is not a fix round.
   const gateState: GateState | null = latest
@@ -215,9 +241,8 @@ export function view(record: RunRecord): View {
   for (const e of of('developer-note')) developerNotes[e.checkpoint as Checkpoint].push(e.text);
 
   return {
-    key: record.key, terms, repos, ended, plan, stepsDone: [...done].sort((a, b) => a - b), launch, latest, fixRounds, findings,
+    key: record.key, terms, repos, ended, plan, owed, launch, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
-    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, unverified,
-    checkedLabels: checked.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo })), gateToFix, gate: gateState, nodesToFix, node: nodeState, nextLeg, waitingAt, checkpointDue, state,
+    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, gateToFix, gate: gateState, nodesToFix, node: nodeState, nextLeg, waitingAt, checkpointDue, state,
   };
 }

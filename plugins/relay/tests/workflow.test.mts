@@ -86,7 +86,7 @@ describe('the order of a run', () => {
     const steps = [{ ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }, { ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }];
     const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }];
     const played = runtime(scripted());
-    await run(argsFor({ leg: 'build', nodes: ['implement'], repos, plan: { summary: 'four', steps } }), played.rt);
+    await run(argsFor({ leg: 'build', nodes: ['implement'], repos, plan: { summary: 'four', steps }, owed: { steps: [0, 1, 2, 3], gate: false, checks: [], verify: [] } }), played.rt);
     const at = (event: string) => played.timeline.indexOf(event);
 
     expect(at('end implement:0:implementer:api')).toBeLessThan(at('start implement:2:implementer:api'));
@@ -98,7 +98,7 @@ describe('the order of a run', () => {
 describe('the gate\'s rounds', () => {
   const gated = async (gates: { green: boolean; moved: boolean; fixable?: boolean }[], rounds = 2, verify = 0) => {
     const played = runtime(scripted(gates));
-    await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0 }, progressed: PROGRESSED } }), played.rt);
+    await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, owed: { steps: [], gate: true, checks: [], verify: [] }, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0 }, progressed: PROGRESSED } }), played.rt);
     return labels(played.calls);
   };
 
@@ -221,10 +221,6 @@ describe('across launches', () => {
     const again = await leg(r, world(r, { check: reviewed }));
     expect(labels(again.calls)).toEqual(['check:review:security:all', 'verdict:1']);
     expect(view(r.record).fixable().map((f) => f.id)).toEqual(['F1']);
-
-    const implementing = runtime(scripted());
-    await run(argsFor({ leg: 'build', nodes: ['implement', 'judge'], plan: PLANNED, checked: ['check:judge:judge:all'] }), implementing.rt);
-    expect(labels(implementing.calls)).toContain('check:judge:judge:all');
   });
 
   test('a fix round cut short before its recheck leaves its node the rounds it has left', async () => {
@@ -263,7 +259,7 @@ describe('the checks', () => {
     });
     const played = runtime(scripted([], { check: reported }));
     const old = finding('F1', 'review', 'reviewer', 'api');
-    await run(argsFor({ leg: 'build', nodes: ['review', 'judge', 'prove'], repos, plan: PLANNED, findings: [old] }), played.rt);
+    await run(argsFor({ leg: 'build', nodes: ['review', 'judge', 'prove'], repos, plan: PLANNED, findings: [old], owed: { steps: [], gate: false, verify: [], checks: ['check:review:reviewer:api', 'check:review:reviewer:web', 'check:review:rules:all', 'check:review:security:all', 'check:judge:judge:all', 'check:prove:prover:all'] } }), played.rt);
 
     const checks = played.timeline.filter((e) => e.includes(' check:'));
     expect(checks.slice(0, 6).every((e) => e.startsWith('start'))).toBe(true);
