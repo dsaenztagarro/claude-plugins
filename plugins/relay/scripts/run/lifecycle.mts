@@ -161,7 +161,7 @@ export function next(record: RunRecord): string {
   if (last && !last.ingested) return `Launch ${last.event.id} (${last.event.leg}) is not ingested: \`run-record.mts ingest ${shellWord(record.key)}\`.`;
   if (v.checkpointDue && refused) return `${refused} The plan checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} plan\`, then stop for the developer.`;
   if (last && !v.complete(last.event.leg)) return `The ${last.event.leg} leg stopped before it finished: launch it again, starting ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`;
-  if (!v.repos.length) return `No worktree is recorded: add one per repository, then \`run-record.mts cloned ${shellWord(record.key)} <repo>=<base>...\`.`;
+  if (!v.repos.length) return `No worktree is recorded: add one per repository, on branch ${record.branch}, then \`run-record.mts cloned ${shellWord(record.key)} <repo>=<base>...\`.`;
   if (v.checkpointDue) return `The ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} ${v.checkpointDue}\`, then stop for the developer.`;
   return v.nextLeg
     ? `Launch the ${v.nextLeg} leg: start ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`

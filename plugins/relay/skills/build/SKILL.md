@@ -30,7 +30,7 @@ A refused plan stops at the `plan` checkpoint too, on a straight run as well: la
 
 Once the ticket resolves (§1's first line), `run-record.mts next <ref>`: when it names a step, the run exists, and the session carries on from that step at §4 — never `start` it again, which would open a new pass.
 A session that died during a leg finds the launch not ingested: ingest it, then launch what `next` names. The new launch is drawn from the record as it stands, so no agent that already answered is asked again.
-When `next` says the run is closed or abandoned, building the ticket again is a new pass from §1, and its worktrees replace the earlier pass's (§3).
+When `next` says the run is closed or abandoned, building the ticket again is a new pass from §1, on a branch of its own (§3).
 
 ## 1. Intake
 
@@ -45,7 +45,7 @@ Say what the run costs before it starts: a planner, a test-author or implementer
 
 ## 2. Start the record
 
-- `run-record.mts start <key> --kind <design.kind> [--straight] [--rounds N]`, with the ticket's `ref` as the key; it prints the run's folder.
+- `run-record.mts start <key> --kind <design.kind> [--straight] [--rounds N]`, with the ticket's `ref` as the key; it prints the run's folder and the branch its worktrees are cut on, one per pass.
 - `item.mts resolve --for build <argument> --brief <run folder>/brief.md`: the ticket as the run read it, its design included, which every agent is handed.
 
 ## 3. The worktrees
@@ -54,15 +54,15 @@ For each repository, in its checkout:
 
 ```
 git -C <checkout> fetch origin
-git -C <checkout> worktree add -b relay/<key> <run folder>/ws/<name> origin/<default branch>
+git -C <checkout> worktree add -b <branch> <run folder>/ws/<name> origin/<default branch>
 ```
 
-A worktree already at `ws/<name>`, or a branch `relay/<key>` already in the checkout, is one of two things:
+`<branch>` is the one `start` printed, `<name>` is the repository's name without its owner, and `<default branch>` is what `gh repo view <owner/repo> --json defaultBranchRef -q .defaultBranchRef.name` prints.
+A worktree already at `ws/<name>` is one of two things:
 
-- **This pass's**, when `next` said no worktree is recorded: a session died after cutting it and before `cloned`. Keep it, and record its `HEAD` as the base.
-- **An earlier pass's**, when `next` said the run was closed or abandoned: its commits are that pass's work. Show the developer the branch's commits and any pull request open from it (`gh pr list --head relay/<key>`), and remove both only on their word: `git -C <checkout> worktree remove --force <run folder>/ws/<name>`, then `git -C <checkout> branch -D relay/<key>`. With a pull request still open from it, stop: that pull request is the earlier pass's, to merge or close first.
+- **This pass's**, on `<branch>`, when `next` said no worktree is recorded: a session died after cutting it and before `cloned`. Keep it, and record its `HEAD` as the base.
+- **An earlier pass's**, on another branch: its commits stay on that branch, so the folder alone goes. Show the developer its `git status`, and remove it with `git -C <checkout> worktree remove <run folder>/ws/<name>`, adding `--force` only on their word when it holds changes no commit has.
 
-`<name>` is the repository's name without its owner, `<default branch>` is what `gh repo view <owner/repo> --json defaultBranchRef -q .defaultBranchRef.name` prints, and a key with `/` or `#` is written with `-` for the branch.
 Then `run-record.mts cloned <key> <name>=<base commit>...`, with each worktree's `git rev-parse HEAD`.
 
 ## 4. Each leg

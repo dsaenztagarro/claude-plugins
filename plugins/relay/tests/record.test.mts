@@ -300,6 +300,19 @@ describe('closing', () => {
   });
 });
 
+describe('a pass\'s branch', () => {
+  test('each pass is cut on a branch of its own, and a pass carried on keeps its branch', () => {
+    const cwd = folder();
+    const first = start(cwd, '#12', { kind: 'story' });
+    expect(first.branch).toBe('relay/12');
+    expect(start(cwd, '#12', { kind: 'story' }).branch).toBe('relay/12');
+    first.append('cloned', { bases: { api: 'b0' } });
+    first.append('abandoned', { why: 'blocked' });
+    expect(start(cwd, '#12', { kind: 'story' }).branch).toBe('relay/12-2');
+    expect(start(folder(), 'acme/api#12', { kind: 'bug' }).branch).toBe('relay/acme-api-12');
+  });
+});
+
 describe('the commands a run prints', () => {
   // A ticket's key is the shell's comment or glob character as often as not: `#12`, `owner/repo#12`.
   test('a command printed for a person or an agent passes the run\'s key to the shell unchanged', () => {

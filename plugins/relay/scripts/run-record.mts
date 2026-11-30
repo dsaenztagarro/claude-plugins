@@ -55,7 +55,7 @@ export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): nu
         return fail(`--rounds is a whole number from 0 to ${ROUNDS_CAP}`, 2);
       }
       const record = start(cwd, key, { kind: kind as Kind, straight: rest.includes('--straight'), ...(rounds === undefined ? {} : { rounds: Number(rounds) }) });
-      out(`Run ${record.key} recorded in ${record.folder}`);
+      out(`Run ${record.key} recorded in ${record.folder}; its worktrees are cut on branch ${record.branch}`);
       return 0;
     }
     const record = find(cwd, key);

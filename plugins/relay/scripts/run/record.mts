@@ -100,6 +100,15 @@ export class RunRecord {
     return this.events.filter((e) => e.event === 'start').length;
   }
 
+  /**
+   * The branch this pass's worktrees are cut on: one per pass, so an earlier pass's branch, kept locally or left on
+   * the remote after its pull request merged or closed, never collides with a later one's.
+   */
+  get branch(): string {
+    const slug = this.key.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '');
+    return `relay/${slug}${this.passes() > 1 ? `-${this.passes()}` : ''}`;
+  }
+
   get terms(): { kind: Kind; rounds: number; straight: boolean } {
     const start = this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')!;
     return { kind: start.kind, rounds: start.rounds, straight: start.straight === true };
