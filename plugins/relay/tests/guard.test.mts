@@ -197,6 +197,16 @@ describe('a leg launched again', () => {
   });
 });
 
+describe('reading a command', () => {
+  // Each check that read the shell text its own way missed one spelling or matched another: one reading serves them all.
+  test('every check of a Bash command reads it through the guard\'s one reading of the command', () => {
+    const source = fs.readFileSync(path.join(plugin, 'scripts', 'guard.mts'), 'utf-8');
+    const body = /^function bash\(raw: string[^\n]*\n([\s\S]*?)^\}/m.exec(source)![1]!;
+    expect(body.match(/\braw\b/g)).toEqual(['raw']);
+    expect(body).toMatch(/read\(raw\)/);
+  });
+});
+
 describe('the hooks themselves', () => {
   const config = JSON.parse(fs.readFileSync(path.join(plugin, 'hooks', 'hooks.json'), 'utf-8')).hooks;
 

@@ -43,6 +43,13 @@ test('a skill names no agent the session may not dispatch', () => {
   expect(refused).toEqual([]);
 });
 
+// A branch a skill names itself outlives the pass it was cut for, and the next pass of the ticket collides with it.
+test('a skill names no branch of a run itself: it cuts the one the record prints', () => {
+  const spelled = skills.flatMap(({ name, text }) => [...text.matchAll(new RegExp(`(?<![\\w./])${PLUGIN}/[<\\w]`, 'g'))].map((m) => `${name}: ${m[0]}`));
+  expect(spelled).toEqual([]);
+  expect(skills.find((s) => s.name === 'build')!.text).toMatch(/worktree add -b <branch>/);
+});
+
 test('the build skill\'s legs are the record\'s', () => {
   const build = skills.find((s) => s.name === 'build')!.text;
   const section = /^## The legs$([\s\S]*?)(?=^## )/m.exec(build)?.[1] ?? '';
