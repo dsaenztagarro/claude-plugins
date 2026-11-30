@@ -71,6 +71,8 @@ export interface View {
   fixable(node?: string): Finding[];
   /** The open findings no verifier has answered yet: not known to hold, and not known not to. */
   unverified(): Finding[];
+  /** The labels of the checks that answered on the code as it stands. */
+  checkedLabels: string[];
   /** The gate is red by the change's own steps and a fix round for it may still run. */
   gateToFix: boolean;
   /** The gate as its next fix round would see it, or null before it ran. */
@@ -215,6 +217,7 @@ export function view(record: RunRecord): View {
   return {
     key: record.key, terms, repos, ended, plan, stepsDone: [...done].sort((a, b) => a - b), launch, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
-    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, unverified, gateToFix, gate: gateState, nodesToFix, node: nodeState, nextLeg, waitingAt, checkpointDue, state,
+    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, unverified,
+    checkedLabels: checked.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo })), gateToFix, gate: gateState, nodesToFix, node: nodeState, nextLeg, waitingAt, checkpointDue, state,
   };
 }

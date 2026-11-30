@@ -95,9 +95,10 @@ class Conductor {
     }
   }
 
-  /** Every due check at once; the blocking findings they report, each at its place. */
-  async checks(nodes: readonly CheckNode[]): Promise<Fresh[]> {
-    const due = nodes.flatMap((node) => dueIn(node, this.repos).map((d) => ({ node, ...d })));
+  /** Every due check at once, but those in `answered`; the blocking findings they report, each at its place. */
+  async checks(nodes: readonly CheckNode[], answered: readonly string[] = []): Promise<Fresh[]> {
+    const due = nodes.flatMap((node) => dueIn(node, this.repos).map((d) => ({ node, ...d })))
+      .filter((d) => !answered.includes(labelOf('check', d)));
     const answers = await this.all(due.map((d) => () =>
       this.ask('check', d, (label) => brief.check(this.args, label, d.node, d.repo), 'Check')), 'the checks');
     return due.flatMap((d, k) => ((answers[k].findings ?? []) as { severity: string; where: string; what: string }[]).flatMap((f, index) =>
@@ -139,7 +140,10 @@ async function buildLeg(c: Conductor): Promise<void> {
     await c.gate();
     await c.gateRounds();
   }
-  const fresh = await c.checks(CHECK_NODES.filter((node) => nodes.has(node)));
+  // A check that answered on the code as it stands is not asked again: its findings are already recorded.
+  // Steps implemented in this launch change that code, so then every check is asked.
+  const answered = nodes.has('implement') ? [] : c.args.checked;
+  const fresh = await c.checks(CHECK_NODES.filter((node) => nodes.has(node)), answered);
   // A finding an earlier launch raised and no verifier answered is verified now, by its id.
   const owed = c.args.unverified.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
   await c.verify([...fresh, ...owed], 1);

@@ -214,6 +214,7 @@ var CHECKS = {
   done: (v) => Array.isArray(v) && v.every(count),
   findings: (v) => handed(v),
   unverified: (v) => handed(v),
+  checked: texts,
   gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.fixable === "boolean" && typeof v.stalled === "boolean",
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ["verify", ...CHECK_NODES].every((n) => count(v.rounds[n])) && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === "boolean"),
   notes: (v) => object(v) && texts(v.plan) && texts(v.fix)
@@ -365,9 +366,9 @@ var Conductor = class {
       this.gateState.stalled = stalls(result.moved);
     }
   }
-  /** Every due check at once; the blocking findings they report, each at its place. */
-  async checks(nodes) {
-    const due = nodes.flatMap((node) => dueIn(node, this.repos).map((d) => ({ node, ...d })));
+  /** Every due check at once, but those in `answered`; the blocking findings they report, each at its place. */
+  async checks(nodes, answered = []) {
+    const due = nodes.flatMap((node) => dueIn(node, this.repos).map((d) => ({ node, ...d }))).filter((d) => !answered.includes(labelOf("check", d)));
     const answers = await this.all(due.map((d) => () => this.ask("check", d, (label) => check(this.args, label, d.node, d.repo), "Check")), "the checks");
     return due.flatMap((d, k) => (answers[k].findings ?? []).flatMap((f, index) => BLOCKING.includes(f.severity) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
   }
@@ -404,7 +405,8 @@ async function buildLeg(c) {
     await c.gate();
     await c.gateRounds();
   }
-  const fresh = await c.checks(CHECK_NODES.filter((node) => nodes.has(node)));
+  const answered = nodes.has("implement") ? [] : c.args.checked;
+  const fresh = await c.checks(CHECK_NODES.filter((node) => nodes.has(node)), answered);
   const owed = c.args.unverified.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
   await c.verify([...fresh, ...owed], 1);
 }

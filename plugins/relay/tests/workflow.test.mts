@@ -213,6 +213,20 @@ describe('across launches', () => {
     expect(view(s.record).fixable().map((f) => f.id)).toEqual(['F1']);
   });
 
+  test('a build leg launched again sends out only the checks that have not answered since the change', async () => {
+    const r = started({ straight: true });
+    await leg(r, world(r));
+    const securityDies: Answerer = (label) => (label.parts.agent === 'security' ? null : reviewed(label, ''));
+    await leg(r, world(r, { check: securityDies }));
+    const again = await leg(r, world(r, { check: reviewed }));
+    expect(labels(again.calls)).toEqual(['check:review:security:all', 'verdict:1']);
+    expect(view(r.record).fixable().map((f) => f.id)).toEqual(['F1']);
+
+    const implementing = runtime(scripted());
+    await run(argsFor({ leg: 'build', nodes: ['implement', 'judge'], plan: PLANNED, checked: ['check:judge:judge:all'] }), implementing.rt);
+    expect(labels(implementing.calls)).toContain('check:judge:judge:all');
+  });
+
   test('a fix round cut short before its recheck leaves its node the rounds it has left', async () => {
     const r = started({ straight: true });
     await leg(r, world(r));
