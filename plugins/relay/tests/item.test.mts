@@ -1,17 +1,17 @@
 // relay's intake: what the two skills take from the user, through the tracker
 // and forge ports. Contract: relay works on one open ticket at a time, and
 // builds only from a design a person signed off in its description; every
-// refusal names the relay command that applies instead. The forms an argument
-// may take, and where a session runs, are the sdlc resolver's, whose suite
-// covers them; this one covers what relay decides on top. The ports here are
-// in-memory fakes of a forge-native tracker, "Hub".
+// refusal names the relay command that applies instead. An argument takes the
+// forms sdlc's does, from one checkout or a workspace of checkouts, and the
+// resolver is relay's own copy, so its forms are held here too. The ports here
+// are in-memory fakes of a forge-native tracker, "Hub".
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, expect, test } from 'vitest';
 import { main } from '../scripts/item.mts';
 import type { Forge, Tracker } from '../scripts/ports.mts';
-import { design, resolve, type Ports } from '../scripts/resolver.mts';
+import { check, design, fromBranch, parse, resolve, type Ports } from '../scripts/resolver.mts';
 import { folder } from './run-fixture.mts';
 
 interface Remote { kind: 'issue' | 'pr'; state?: 'open' | 'closed'; body?: string; closes?: string[]; children?: string[] }
@@ -25,6 +25,7 @@ const REMOTE: Record<string, Remote> = {
   'acme/api#20': { kind: 'pr', closes: ['acme/api#12', 'acme/web#3'] },
   'acme/api#7': { kind: 'issue', state: 'closed', body: SIGNED() },
   'acme/api#50': { kind: 'issue', children: ['acme/api#12', 'acme/api#13'] },
+  'acme/web#12': { kind: 'issue', body: SIGNED() },
 };
 
 function hub(): Ports {
@@ -47,12 +48,19 @@ function hub(): Ports {
   return { trackers: [fake], forge: fake };
 }
 
+let workspace: string;
 let api: string;
+function checkout(name: string): string {
+  const dir = path.join(workspace, name);
+  fs.mkdirSync(dir);
+  execFileSync('git', ['init', '-q', dir]);
+  execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', `git@hub.test:acme/${name}.git`]);
+  return dir;
+}
 beforeAll(() => {
-  api = path.join(folder(), 'api');
-  fs.mkdirSync(api);
-  execFileSync('git', ['init', '-q', api]);
-  execFileSync('git', ['-C', api, 'remote', 'add', 'origin', 'git@hub.test:acme/api.git']);
+  workspace = folder();
+  api = checkout('api');
+  checkout('web');
 });
 const at = (purpose: 'build' | 'design') => ({ cwd: api, ...hub(), for: purpose });
 
@@ -86,4 +94,29 @@ test('the brief a run hands its agents is the ticket\'s description as resolved'
     process.stdout.write = write;
   }
   expect(fs.readFileSync(brief, 'utf-8')).toBe(REMOTE['acme/api#12']!.body);
+});
+
+test('an argument in no accepted form is refused with every one of them', () => {
+  expect(parse('#12', hub())).toEqual({ number: 12 });
+  expect(parse('web#12', hub())).toEqual({ folder: 'web', number: 12 });
+  for (const arg of ['foo', 'api#', '12a']) expect(() => parse(arg, hub()), arg).toThrow(/<folder>#12[\s\S]*owner\/repo#12[\s\S]*hub\.test/);
+});
+
+test('in a workspace, folder#N names that checkout\'s ticket, and a bare number held by two is refused naming both', async () => {
+  expect(await resolve('web#12', { ...at('build'), cwd: workspace })).toMatchObject({ id: 'acme/web#12', ref: 'web#12' });
+  await expect(resolve('#12', { ...at('build'), cwd: workspace })).rejects.toThrow(/api#12 \(issue\), web#12 \(issue\)/);
+});
+
+test('the session\'s folder must hold every repository the ticket touches', () => {
+  const { forge } = hub();
+  expect(() => check(api, ['acme/api'], forge)).not.toThrow();
+  expect(() => check(api, ['acme/web'], forge)).toThrow(/runs in acme\/api, and the ticket touches acme\/web: start the session in its checkout/);
+  expect(() => check(workspace, ['acme/api', 'acme/web'], forge)).not.toThrow();
+  expect(() => check(workspace, ['acme/api', 'acme/docs'], forge)).toThrow(/not in .*: acme\/docs/);
+});
+
+test('a branch that names one ticket proposes it, and one naming none or several asks', () => {
+  expect(fromBranch('relay/12', hub().trackers)).toBe('#12');
+  expect(() => fromBranch('release/v2', hub().trackers)).toThrow(/names no ticket; say which/);
+  expect(() => fromBranch('12/13-both', hub().trackers)).toThrow(/#12, #13; say which/);
 });
