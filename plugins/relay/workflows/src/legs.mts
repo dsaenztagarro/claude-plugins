@@ -47,8 +47,7 @@ class Conductor {
     this.args = args;
     this.rt = rt;
     this.gateRound = args.counters.gateRound;
-    // A red gate the record sends no fix round to, a stalled or spent one, gets none in this launch either.
-    this.stalled = args.gate !== null && !args.gate.green && !args.gate.fixable;
+    this.stalled = args.gate?.stalled ?? false;
     this.rounds = { ...args.counters.rounds };
   }
 

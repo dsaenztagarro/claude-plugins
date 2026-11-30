@@ -59,6 +59,8 @@ export interface View {
   fixable(node?: string): Finding[];
   /** The gate is red by the change's own steps and a fix round for it may still run. */
   gateToFix: boolean;
+  /** The gate's last fix round moved nothing, so it gets no more. */
+  gateStalled: boolean;
   /** The nodes with an upheld finding open that may still have a fix round: under the cap, and the last one fixed some. */
   nodesToFix: string[];
   nextLeg: Leg | null;
@@ -186,6 +188,6 @@ export function view(record: RunRecord): View {
   return {
     key: record.key, terms, repos, ended, plan, launch, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
-    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, gateToFix, nodesToFix, nextLeg, waitingAt, checkpointDue, state,
+    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, gateToFix, gateStalled: stalled, nodesToFix, nextLeg, waitingAt, checkpointDue, state,
   };
 }

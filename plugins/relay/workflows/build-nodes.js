@@ -205,7 +205,7 @@ var CHECKS = {
   paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text2(v[k])),
   plan: (v, all) => v === null ? all.leg === "plan" : object(v) && Array.isArray(v.steps),
   findings: (v) => Array.isArray(v) && v.every((f) => object(f) && ["id", "node", "agent", "repo", "severity", "where", "what"].every((k) => typeof f[k] === "string")),
-  gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.fixable === "boolean",
+  gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.fixable === "boolean" && typeof v.stalled === "boolean",
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ["verify", ...CHECK_NODES].every((n) => count(v.rounds[n])),
   notes: (v) => object(v) && texts(v.plan) && texts(v.fix)
 };
@@ -315,7 +315,7 @@ var Conductor = class {
     this.args = args2;
     this.rt = rt;
     this.gateRound = args2.counters.gateRound;
-    this.stalled = args2.gate !== null && !args2.gate.green && !args2.gate.fixable;
+    this.stalled = args2.gate?.stalled ?? false;
     this.rounds = { ...args2.counters.rounds };
   }
   get repos() {

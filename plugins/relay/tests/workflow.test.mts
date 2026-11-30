@@ -112,10 +112,10 @@ describe('the gate\'s rounds', () => {
 
     const played = runtime(scripted([STILL, STILL, STILL]));
     const counters = { gateRound: 4, rounds: { verify: 0, review: 0, judge: 0, prove: 0 } };
-    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, fixable: true } }), played.rt);
+    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, fixable: true, stalled: false } }), played.rt);
     expect(labels(played.calls)).toEqual(['fix:verify:1', 'gate:5']);
     const onBase = runtime(scripted());
-    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, fixable: false } }), onBase.rt);
+    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, fixable: false, stalled: false } }), onBase.rt);
     expect(labels(onBase.calls)).toEqual([]);
   });
 
@@ -138,8 +138,29 @@ describe('across launches', () => {
     const breaks: Answerer = () => (write(r.worktree, { broken: 'x', 'a.rb': 'total = 99\n' }), { summary: 'done' });
     await leg(r, world(r, { implement: breaks, fix: () => ({ summary: 'tried' }), check: reviewed }));
     const fix = await leg(r, world(r));
-    expect(fix.printed.gate).toMatchObject({ green: false, fixable: false });
+    expect(fix.printed.gate).toMatchObject({ green: false, stalled: true });
     expect(labels(fix.calls).filter((l) => l.startsWith('fix:verify'))).toEqual([]);
+  });
+
+  test('a gate red only on the base does not stop a leg from fixing a break its own fixer causes', async () => {
+    const contract = { version: 1, steps: { check: 'test ! -f broken', test: 'false' } };
+    const r = started({ straight: true }, { 'relay.json': JSON.stringify(contract) });
+    await leg(r, world(r));
+    await leg(r, world(r, { check: reviewed }));
+    let broke = false;
+    const breaksOnce: Answerer = (label) => {
+      if (label.parts.node === 'review' && !broke) {
+        broke = true;
+        write(r.worktree, { broken: 'x', 'a.rb': 'total = 77\n' });
+      } else {
+        write(r.worktree, { broken: '', 'a.rb': 'total = 78\n' });
+        fs.rmSync(path.join(r.worktree, 'broken'));
+      }
+      return { summary: 'fixed' };
+    };
+    const fix = await leg(r, world(r, { fix: breaksOnce }));
+    expect(fix.printed.gate).toMatchObject({ green: false, fixable: false, stalled: false });
+    expect(labels(fix.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:review:1', 'fix:verify:1']);
   });
 
   test('a node whose last fix round fixed none is not handed to a later fix leg', async () => {
@@ -215,7 +236,7 @@ describe('the fix rounds', () => {
   const fixing = (findings: Handed[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean; fixable?: boolean }[] = [], rounds = 3, counted = 0) => {
     const played = runtime(scripted(gates, more));
     const counters = { gateRound: 2, rounds: { verify: 0, review: counted, judge: 0, prove: 0 } };
-    return run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, findings, rounds, counters, gate: { round: 2, green: true, fixable: false } }), played.rt).then(() => played.calls);
+    return run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, findings, rounds, counters, gate: { round: 2, green: true, fixable: false, stalled: false } }), played.rt).then(() => played.calls);
   };
 
   test('a finding is rechecked by its node\'s rechecker, else by the agent that reported it', async () => {
