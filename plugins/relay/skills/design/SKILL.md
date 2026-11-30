@@ -57,7 +57,7 @@ Write it into the ticket's description between `<!-- design:start -->` and `<!--
 
 Show the section to the developer first. Write `**Signed off:**` only when they say they sign it off, with their name and the date; until then write the section with no such line, and say that `/relay:build` will refuse it.
 
-- **GitHub:** `gh issue view <N> --json body` for the current description, then `gh issue edit <N> --body-file <file>` with the file outside every checkout.
+- **GitHub:** `gh issue view <N> --repo <owner/repo> --json body` for the current description, then `gh issue edit <N> --repo <owner/repo> --body-file <file>` with the file outside every checkout; `<owner/repo>#<N>` is the `id` `item.mts` printed, and `--repo` makes the call work from a workspace, which is no git checkout.
 - **Jira:** the same edit of the description through the Atlassian MCP server or `acli`.
 
 ## 5. Report

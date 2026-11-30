@@ -85,7 +85,7 @@ Write one pull request body per repository, in the run's folder and outside ever
 
 - `## Sequence` first: the ticket, the previous pull request and the next, and the run's pull request in each other repository, named by repository when it is not open yet.
 - What the change does, compared with the base branch; the gate's last round; `## Still open` from `run-record.mts still-open <key>`, which names every open finding and every red step; `## Notes` from `run-record.mts notes <key>`.
-- `Closes <ticket>` in the last repository's body.
+- `Closes <id>` in the last repository's body, with the `id` `item.mts` printed: on GitHub `owner/repo#N`, which closes the ticket from any repository's pull request, where a bare `#N` would close that repository's own issue N.
 
 Then `run-record.mts publish <key> --title "<Conventional Commit title>" <name>=<body file>...`.
 It pushes every worktree's branch and opens each pull request, once the gate ran on HEAD and every check finished. A raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused while the run is open.
@@ -93,7 +93,7 @@ It pushes every worktree's branch and opens each pull request, once the gate ran
 ## 6. Close
 
 - `run-record.mts close <key> <still-open file>`, with the file holding the bodies' `## Still open`.
-- Post `run-record.mts status <key>` on the ticket as one comment: its legs and their wall-clock, the fix rounds per node and the findings by outcome. **GitHub:** `gh issue comment <N> --body-file <file>`. **Jira:** through the Atlassian MCP server or `acli`.
+- Post `run-record.mts status <key>` on the ticket as one comment: its legs and their wall-clock, the fix rounds per node and the findings by outcome. **GitHub:** `gh issue comment <N> --repo <owner/repo> --body-file <file>`, from the `id` `item.mts` printed. **Jira:** through the Atlassian MCP server or `acli`.
 - A run stopped by the developer, or blocked on them, ends with `run-record.mts abandon <key> "<why>"` instead.
 
 Never merge: a person does.
