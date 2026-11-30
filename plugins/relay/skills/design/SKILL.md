@@ -42,7 +42,7 @@ Write it into the ticket's description between `<!-- design:start -->` and `<!--
 - one line per decision, and why
 
 ### Repositories
-- owner/repo, one per line, the ticket's own included
+- owner/repo, one per line, the ticket's own included; anything after it on the line is a comment
 
 ### Acceptance
 - one line per behaviour the change must show, each one a test or a command can prove

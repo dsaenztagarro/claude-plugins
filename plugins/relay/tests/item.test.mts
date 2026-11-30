@@ -11,7 +11,7 @@ import path from 'node:path';
 import { beforeAll, expect, test } from 'vitest';
 import { main } from '../scripts/item.mts';
 import type { Forge, Tracker } from '../scripts/ports.mts';
-import { check, design, fromBranch, parse, resolve, type Ports } from '../scripts/resolver.mts';
+import { check, design, fromBranch, parse, repositories, resolve, type Ports } from '../scripts/resolver.mts';
 import { folder } from './run-fixture.mts';
 
 interface Remote { kind: 'issue' | 'pr'; state?: 'open' | 'closed'; body?: string; closes?: string[]; children?: string[] }
@@ -94,6 +94,11 @@ test('the brief a run hands its agents is the ticket\'s description as resolved'
     process.stdout.write = write;
   }
   expect(fs.readFileSync(brief, 'utf-8')).toBe(REMOTE['acme/api#12']!.body);
+});
+
+test('a Repositories line names its repository by its leading owner/repo, whatever comment follows', () => {
+  const body = SIGNED('\n### Repositories\n- acme/api, the endpoint\n- `acme/web`: the view\n* acme/docs (the guide)\n- acme/api\n- not a repository\n');
+  expect(repositories('acme/api', body)).toEqual(['acme/api', 'acme/web', 'acme/docs']);
 });
 
 test('an argument in no accepted form is refused with every one of them', () => {

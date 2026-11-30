@@ -18,7 +18,8 @@ import path from 'node:path';
 import type { Forge, Tracker } from './ports.mts';
 
 const REPOSITORIES = /^#{2,4}\s+Repositories\s*$([\s\S]*?)(?=^#{1,4}\s|(?![\s\S]))/m;
-const REPO = /^[\w.-]+\/[\w.-]+$/;
+/** A line's leading `owner/repo`: whatever follows it on the line, a comment on what changes there, is not part of it. */
+const REPO = /^([\w.-]+\/[\w.-]+)(?=$|[\s,:;(])/;
 const DESIGN = /^##\s+Design\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m;
 const SIGNED_OFF = /^\s*(?:[-*]\s*)?\*\*Signed off:\*\*[ \t]*(\S.*)$/m;
 const KIND = /^\s*(?:[-*]\s*)?\*\*Kind:\*\*\s*(story|bug)\b/im;
@@ -126,7 +127,7 @@ export function parse(arg: string, ports: Ports): Parsed {
 /** The repositories a ticket touches: its Repositories section, or its own repository. */
 export function repositories(own: string | null, body: string): string[] {
   const section = REPOSITORIES.exec(body)?.[1] ?? '';
-  const listed = section.split('\n').map((line) => line.replace(/^\s*[-*]\s*/, '').replace(/`/g, '').trim()).filter((line) => REPO.test(line));
+  const listed = section.split('\n').map((line) => line.replace(/^\s*[-*]\s*/, '').replace(/`/g, '').trim()).flatMap((line) => REPO.exec(line)?.[1] ?? []);
   return listed.length ? [...new Set(listed)] : own ? [own] : [];
 }
 
