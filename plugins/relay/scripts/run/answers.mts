@@ -57,7 +57,8 @@ export const ANSWERS: Record<LabelKind, Schema> = {
     summary,
     green: { type: 'boolean', description: 'Whether the round the gate printed is green.' },
     moved: { type: 'boolean', description: 'Whether the round the gate printed moved any worktree\'s content.' },
-  }, ['green', 'moved']),
+    fixable: { type: 'boolean', description: 'Whether a step of the round is red on the change and green on its base: one a fixer can mend.' },
+  }, ['green', 'moved', 'fixable']),
   fix: answer({ summary }),
   check: answer({
     findings: {

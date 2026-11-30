@@ -19,7 +19,7 @@ const STEP = { agent: 'implementer', repo: 'api', step: 'add the total' };
 const PLANNED = { summary: 'one step', steps: [STEP] };
 
 /** Answers for a run that is not on disk: the gate as `gates` says, round by round. */
-function scripted(gates: { green: boolean; moved: boolean }[] = [], more: Partial<Record<string, Answerer>> = {}): Answerer {
+function scripted(gates: { green: boolean; moved: boolean; fixable?: boolean }[] = [], more: Partial<Record<string, Answerer>> = {}): Answerer {
   let gate = 0;
   return (label, prompt) => {
     if (more[label.kind]) return more[label.kind]!(label, prompt);
@@ -28,7 +28,7 @@ function scripted(gates: { green: boolean; moved: boolean }[] = [], more: Partia
       case 'replan':
         return PLANNED;
       case 'gate':
-        return gates[gate++] ?? { green: true, moved: true };
+        return gates[gate++] ?? GREEN;
       case 'check':
         return { findings: [] };
       case 'verdict':
@@ -44,9 +44,11 @@ function scripted(gates: { green: boolean; moved: boolean }[] = [], more: Partia
 const finding = (id: string, node: string, agent: string, repo = 'all'): Handed =>
   ({ id, node, agent, repo, severity: 'high', where: 'a.rb:1', what: `${id} is wrong` });
 
-const RED = { green: false, moved: true };
-const STILL = { green: false, moved: false };
-const GREEN = { green: true, moved: true };
+const RED = { green: false, moved: true, fixable: true };
+const STILL = { green: false, moved: false, fixable: true };
+const GREEN = { green: true, moved: true, fixable: false };
+/** Red only on steps red on the base too: nothing of the change's to fix. */
+const BASE_RED = { green: false, moved: true, fixable: false };
 
 describe('the order of a run', () => {
   test('the workflow plans, implements, gates, checks, verifies, then fixes', async () => {
@@ -94,7 +96,7 @@ describe('the order of a run', () => {
 });
 
 describe('the gate\'s rounds', () => {
-  const gated = async (gates: { green: boolean; moved: boolean }[], rounds = 2, verify = 0) => {
+  const gated = async (gates: { green: boolean; moved: boolean; fixable?: boolean }[], rounds = 2, verify = 0) => {
     const played = runtime(scripted(gates));
     await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0 } } }), played.rt);
     return labels(played.calls);
@@ -103,13 +105,18 @@ describe('the gate\'s rounds', () => {
   test('the gate\'s fix rounds stop when the gate is green, when nothing moved, or at the cap', async () => {
     expect(await gated([GREEN])).toEqual(['gate:5']);
     expect(await gated([RED, GREEN])).toEqual(['gate:5', 'fix:verify:1', 'gate:6']);
+    expect(await gated([BASE_RED])).toEqual(['gate:5']);
+    expect(await gated([RED, BASE_RED])).toEqual(['gate:5', 'fix:verify:1', 'gate:6']);
     expect(await gated([RED, STILL, RED])).toEqual(['gate:5', 'fix:verify:1', 'gate:6']);
     expect(await gated([RED, RED, RED, RED])).toEqual(['gate:5', 'fix:verify:1', 'gate:6', 'fix:verify:2', 'gate:7']);
 
     const played = runtime(scripted([STILL, STILL, STILL]));
     const counters = { gateRound: 4, rounds: { verify: 0, review: 0, judge: 0, prove: 0 } };
-    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false } }), played.rt);
+    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, fixable: true } }), played.rt);
     expect(labels(played.calls)).toEqual(['fix:verify:1', 'gate:5']);
+    const onBase = runtime(scripted());
+    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, fixable: false } }), onBase.rt);
+    expect(labels(onBase.calls)).toEqual([]);
   });
 
   test('the workflow takes its rounds from the run, never a default of its own', async () => {
@@ -179,10 +186,10 @@ describe('the checks', () => {
 });
 
 describe('the fix rounds', () => {
-  const fixing = (findings: Handed[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean }[] = [], rounds = 3, counted = 0) => {
+  const fixing = (findings: Handed[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean; fixable?: boolean }[] = [], rounds = 3, counted = 0) => {
     const played = runtime(scripted(gates, more));
     const counters = { gateRound: 2, rounds: { verify: 0, review: counted, judge: 0, prove: 0 } };
-    return run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, findings, rounds, counters, gate: { round: 2, green: true } }), played.rt).then(() => played.calls);
+    return run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, findings, rounds, counters, gate: { round: 2, green: true, fixable: false } }), played.rt).then(() => played.calls);
   };
 
   test('a finding is rechecked by its node\'s rechecker, else by the agent that reported it', async () => {
@@ -205,7 +212,7 @@ describe('the fix rounds', () => {
 
     expect(fixes(await fixing(two))).toEqual(['fix:review:1']);
     expect(fixes(await fixing(two, { recheck: none }))).toEqual(['fix:review:1']);
-    expect(fixes(await fixing(two, {}, [{ green: true, moved: false }]))).toEqual(['fix:review:1']);
+    expect(fixes(await fixing(two, {}, [{ green: true, moved: false, fixable: false }]))).toEqual(['fix:review:1']);
     expect(fixes(await fixing(two, { recheck: onlyF1 }, [], 2))).toEqual(['fix:review:1', 'fix:review:2']);
     expect(fixes(await fixing(two, { recheck: onlyF1 }, [], 2, 1))).toEqual(['fix:review:2']);
   });
@@ -213,7 +220,7 @@ describe('the fix rounds', () => {
   test('the prover proves again only when a round moved HEAD after its proof', async () => {
     const one = [finding('F1', 'review', 'reviewer', 'api')];
     expect(labels(await fixing(one, {}, [GREEN])).at(-1)).toBe('check:prove:prover:all');
-    expect(labels(await fixing(one, {}, [{ green: true, moved: false }]))).not.toContain('check:prove:prover:all');
+    expect(labels(await fixing(one, {}, [{ green: true, moved: false, fixable: false }]))).not.toContain('check:prove:prover:all');
   });
 });
 

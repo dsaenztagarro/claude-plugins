@@ -72,7 +72,7 @@ export function world(r: Run, overrides: Partial<Record<Label['kind'], Answerer>
     implement: () => (change(), { summary: 'done' }),
     gate: () => {
       const g = round(r.record);
-      return { summary: g.green ? 'green' : 'red', green: g.green, moved: g.moved };
+      return { summary: g.green ? 'green' : 'red', green: g.green, moved: g.moved, fixable: g.problems.length > 0 };
     },
     check: () => ({ findings: [], notes: [] }),
     verdict: (_, prompt) => ({ verdicts: Object.fromEntries(places(prompt).map((place) => [place, {}])) }),

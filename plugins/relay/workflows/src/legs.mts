@@ -18,7 +18,8 @@ export interface Result { key: string; launch: string; leg: string; asked: strin
 /** A leg that cannot go on; the record's ingest says what is unfinished, and the session relaunches it. */
 class Stopped extends Error {}
 
-interface GateAnswer { green: boolean; moved: boolean }
+/** A gate round as its agent answered it; `fixable` when a step is red on the change and green on its base. */
+interface GateAnswer { green: boolean; moved: boolean; fixable: boolean }
 
 /** The kind's schema with the label and launch it must echo pinned as constants. */
 function pinned(kind: LabelKind, label: string, launch: string): Record<string, unknown> {
@@ -74,10 +75,10 @@ class Conductor {
     return this.ask('gate', { round }, (label) => brief.gate(this.args, label, round), 'Gate');
   }
 
-  /** While the gate is red and rounds are left: the fixer, then the gate; none after a round that moved nothing. */
+  /** While the gate is red on the change and rounds are left: the fixer, then the gate; none after a round that moved nothing. */
   async gateRounds(from: GateAnswer): Promise<GateAnswer> {
     let result = from;
-    while (!result.green && !this.stalled && this.rounds.verify! < this.args.rounds) {
+    while (result.fixable && !this.stalled && this.rounds.verify! < this.args.rounds) {
       const round = ++this.rounds.verify!;
       const red = this.gateRound;
       await this.ask('fix', { node: 'verify', round }, (label) => brief.fixGate(this.args, label, red), 'Gate');
@@ -134,7 +135,7 @@ async function buildLeg(c: Conductor): Promise<void> {
 }
 
 async function fixLeg(c: Conductor): Promise<void> {
-  let gate: GateAnswer = { green: c.args.gate?.green ?? true, moved: false };
+  let gate: GateAnswer = { green: c.args.gate?.green ?? true, moved: false, fixable: c.args.gate?.fixable ?? false };
   gate = await c.gateRounds(gate);
   for (const node of CHECK_NODES) {
     let open = c.args.findings.filter((f) => f.node === node);
@@ -149,7 +150,7 @@ async function fixLeg(c: Conductor): Promise<void> {
       if (!gate.moved || fixed.size === 0) break;
     }
   }
-  if (!gate.green) gate = await c.gateRounds(gate);
+  if (gate.fixable) gate = await c.gateRounds(gate);
   if (c.movedByFix) await c.verify(await c.checks(['prove']), 2);
 }
 

@@ -8,7 +8,7 @@ model: haiku
 # Gate
 
 - Run the brief's command once, exactly as given, and read the JSON it prints.
-- Answer `green` and `moved` as that JSON states them, and summarise the red steps in a sentence.
+- Answer `green` and `moved` as that JSON states them, and `fixable` as whether its `problems` list is not empty: a step red on the base too is the environment's, and no fixer is sent after it. Summarise the red steps in a sentence.
 - Run nothing else, and change no file: the record reads the round from the gate's own result, not from your answer.
 - Never push, merge or write the stash (`git stash` beyond `list` and `show`): the session publishes, and the stash is shared by every worktree of the checkout.
 

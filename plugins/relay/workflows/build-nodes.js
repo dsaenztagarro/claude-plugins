@@ -105,8 +105,9 @@ var ANSWERS = {
   gate: answer({
     summary,
     green: { type: "boolean", description: "Whether the round the gate printed is green." },
-    moved: { type: "boolean", description: "Whether the round the gate printed moved any worktree's content." }
-  }, ["green", "moved"]),
+    moved: { type: "boolean", description: "Whether the round the gate printed moved any worktree's content." },
+    fixable: { type: "boolean", description: "Whether a step of the round is red on the change and green on its base: one a fixer can mend." }
+  }, ["green", "moved", "fixable"]),
   fix: answer({ summary }),
   check: answer({
     findings: {
@@ -204,7 +205,7 @@ var CHECKS = {
   paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text2(v[k])),
   plan: (v, all) => v === null ? all.leg === "plan" : object(v) && Array.isArray(v.steps),
   findings: (v) => Array.isArray(v) && v.every((f) => object(f) && ["id", "node", "agent", "repo", "severity", "where", "what"].every((k) => typeof f[k] === "string")),
-  gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean",
+  gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.fixable === "boolean",
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ["verify", ...CHECK_NODES].every((n) => count(v.rounds[n])),
   notes: (v) => object(v) && texts(v.plan) && texts(v.fix)
 };
@@ -254,7 +255,7 @@ ${steps(args2.plan.steps)}`,
 var gate = (args2, label, round) => lines(
   header(args2, label),
   `Run the gate's round ${round}: cd "${args2.folder}" && node "${args2.scripts}/gate.mts" round ${args2.key}`,
-  `Answer green and moved as the JSON it prints says them. If it printed a round other than ${round}, say so in the summary.`
+  `Answer green and moved as the JSON it prints says them, and fixable as whether its problems list is not empty. If it printed a round other than ${round}, say so in the summary.`
 );
 var fixGate = (args2, label, round) => lines(
   header(args2, label),
@@ -337,10 +338,10 @@ var Conductor = class {
     const round = ++this.gateRound;
     return this.ask("gate", { round }, (label) => gate(this.args, label, round), "Gate");
   }
-  /** While the gate is red and rounds are left: the fixer, then the gate; none after a round that moved nothing. */
+  /** While the gate is red on the change and rounds are left: the fixer, then the gate; none after a round that moved nothing. */
   async gateRounds(from) {
     let result = from;
-    while (!result.green && !this.stalled && this.rounds.verify < this.args.rounds) {
+    while (result.fixable && !this.stalled && this.rounds.verify < this.args.rounds) {
       const round = ++this.rounds.verify;
       const red = this.gateRound;
       await this.ask("fix", { node: "verify", round }, (label) => fixGate(this.args, label, red), "Gate");
@@ -390,7 +391,7 @@ async function buildLeg(c) {
   await c.verify(fresh, 1);
 }
 async function fixLeg(c) {
-  let gate2 = { green: c.args.gate?.green ?? true, moved: false };
+  let gate2 = { green: c.args.gate?.green ?? true, moved: false, fixable: c.args.gate?.fixable ?? false };
   gate2 = await c.gateRounds(gate2);
   for (const node of CHECK_NODES) {
     let open = c.args.findings.filter((f) => f.node === node);
@@ -405,7 +406,7 @@ async function fixLeg(c) {
       if (!gate2.moved || fixed.size === 0) break;
     }
   }
-  if (!gate2.green) gate2 = await c.gateRounds(gate2);
+  if (gate2.fixable) gate2 = await c.gateRounds(gate2);
   if (c.movedByFix) await c.verify(await c.checks(["prove"]), 2);
 }
 async function recheck2(c, node, round, handed) {

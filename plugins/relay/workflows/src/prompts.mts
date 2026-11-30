@@ -37,7 +37,7 @@ export const implement = (args: Args, label: string, index: number) => lines(
 export const gate = (args: Args, label: string, round: number) => lines(
   header(args, label),
   `Run the gate's round ${round}: cd "${args.folder}" && node "${args.scripts}/gate.mts" round ${args.key}`,
-  `Answer green and moved as the JSON it prints says them. If it printed a round other than ${round}, say so in the summary.`,
+  `Answer green and moved as the JSON it prints says them, and fixable as whether its problems list is not empty. If it printed a round other than ${round}, say so in the summary.`,
 );
 
 export const fixGate = (args: Args, label: string, round: number) => lines(

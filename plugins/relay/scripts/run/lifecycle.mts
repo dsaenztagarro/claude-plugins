@@ -83,7 +83,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws },
     plan: v.plan,
     findings: v.fixable().map(handed),
-    gate: v.latest ? { round: v.latest.round, green: v.latest.green } : null,
+    gate: v.latest ? { round: v.latest.round, green: v.latest.green, fixable: v.latest.problems.length > 0 } : null,
     counters: {
       gateRound: record.roundsEver(),
       rounds: Object.fromEntries(['verify', ...CHECK_NODES].map((node) => [node, v.rounds(node)])),
