@@ -11,7 +11,7 @@ import { state } from '../scripts/run/lifecycle.mts';
 import { view } from '../scripts/run/view.mts';
 import type { Handed } from '../workflows/src/args.mts';
 import { recheckerOf, run } from '../workflows/src/legs.mts';
-import { FINDING, run as started } from './run-fixture.mts';
+import { FINDING, run as started, write } from './run-fixture.mts';
 import { argsFor, kinds, labels, leg, runtime, world, type Answerer } from './workflow-harness.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
@@ -125,6 +125,32 @@ describe('the gate\'s rounds', () => {
     expect((await gated(Array(6).fill(RED), 4)).filter((l) => l.startsWith('fix'))).toHaveLength(4);
     const sources = fs.readdirSync(path.join(plugin, 'workflows', 'src')).map((f) => fs.readFileSync(path.join(plugin, 'workflows', 'src', f), 'utf-8'));
     expect(sources.filter((text) => /DEFAULT_FIX_ROUNDS/.test(text))).toEqual([]);
+  });
+});
+
+describe('across launches', () => {
+  const stillOpen: Answerer = (_, prompt) => ({ answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: 'open' })) });
+  const reviewed: Answerer = (label) => ({ findings: label.parts.agent === 'reviewer' ? [FINDING] : [], notes: [] });
+
+  test('a gate whose fix round moved nothing gets no fix round in a later leg', async () => {
+    const r = started({ straight: true });
+    await leg(r, world(r));
+    const breaks: Answerer = () => (write(r.worktree, { broken: 'x', 'a.rb': 'total = 99\n' }), { summary: 'done' });
+    await leg(r, world(r, { implement: breaks, fix: () => ({ summary: 'tried' }), check: reviewed }));
+    const fix = await leg(r, world(r));
+    expect(fix.printed.gate).toMatchObject({ green: false, fixable: false });
+    expect(labels(fix.calls).filter((l) => l.startsWith('fix:verify'))).toEqual([]);
+  });
+
+  test('a node whose last fix round fixed none is not handed to a later fix leg', async () => {
+    const r = started({ straight: true, rounds: 3 });
+    await leg(r, world(r));
+    await leg(r, world(r, { check: reviewed }));
+    const provedAgain: Answerer = (label) => ({ findings: label.parts.agent === 'prover' ? [{ severity: 'high', where: 'b.rb:1', what: 'new' }] : [] });
+    await leg(r, world(r, { recheck: stillOpen, check: provedAgain }));
+    const next = await leg(r, world(r, { recheck: stillOpen }));
+    expect((next.printed.findings as Handed[]).map((f) => `${f.id}/${f.node}`)).toEqual(['F2/prove']);
+    expect(labels(next.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:prove:1']);
   });
 });
 

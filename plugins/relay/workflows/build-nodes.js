@@ -315,6 +315,7 @@ var Conductor = class {
     this.args = args2;
     this.rt = rt;
     this.gateRound = args2.counters.gateRound;
+    this.stalled = args2.gate !== null && !args2.gate.green && !args2.gate.fixable;
     this.rounds = { ...args2.counters.rounds };
   }
   get repos() {

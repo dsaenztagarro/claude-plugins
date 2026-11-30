@@ -82,8 +82,8 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     repos: v.repos,
     paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws },
     plan: v.plan,
-    findings: v.fixable().map(handed),
-    gate: v.latest ? { round: v.latest.round, green: v.latest.green, fixable: v.latest.problems.length > 0 } : null,
+    findings: v.fixable().filter((f) => v.nodesToFix.includes(f.node)).map(handed),
+    gate: v.latest ? { round: v.latest.round, green: v.latest.green, fixable: v.gateToFix } : null,
     counters: {
       gateRound: record.roundsEver(),
       rounds: Object.fromEntries(['verify', ...CHECK_NODES].map((node) => [node, v.rounds(node)])),
