@@ -107,7 +107,7 @@ export function argsFor(overrides: Partial<Args> = {}): Args {
     paths: { brief: '/runs/12/brief', plan: '/runs/12/plan', gate: '/runs/12/gate', ws: '/runs/12/ws' },
     plan: null, owed: { steps: [], gate: false, checks: [], verify: [] }, findings: [], gate: null,
     counters: { gateRound: 0, rounds: { verify: 0, review: 0, judge: 0, prove: 0 }, progressed: PROGRESSED },
-    notes: { plan: [], fix: [] },
+    notes: { plan: [], fix: [] }, refusal: [],
     ...overrides,
   };
 }

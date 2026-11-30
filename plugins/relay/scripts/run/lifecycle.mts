@@ -89,6 +89,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
       progressed: Object.fromEntries(CHECK_NODES.map((node) => [node, v.node(node).progressed])),
     },
     notes: { plan: v.developerNotes.plan, fix: v.developerNotes.findings },
+    refusal: leg === 'plan' ? v.planRefusal ?? [] : [],
   };
   record.append('launch', { id, leg, args: built });
   return built;
@@ -150,12 +151,15 @@ export function next(record: RunRecord): string {
   const v = view(record);
   if (v.ended) return `${record.key} is ${v.ended}.`;
   const at = v.nextLeg === null ? null : v.waitingAt;
+  const refused = v.planRefusal && `The plan was refused: ${v.planRefusal.join('; ')}.`;
+  if (at === 'plan' && refused) return `Waiting at the plan checkpoint. ${refused} With the developer's answer, \`run-record.mts note ${record.key} "<what the planner should do>"\`; then \`run-record.mts args ${record.key}\` and launch the plan again, as a new launch, never a resume of the refused one.`;
   if (at === 'plan') return `Waiting at the plan checkpoint. Approved: \`run-record.mts args ${record.key}\` and launch. Otherwise \`run-record.mts note ${record.key} "<what to change>"\`, then launch the plan again.`;
   if (at === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${record.key} <id> "<why>"\` or \`note\` for the fixer, then \`run-record.mts args ${record.key}\` and launch.`;
   const last = v.launch;
   const call = `${PLUGIN}:${WORKFLOW}`;
   if (last && !last.ingested && !last.started) return `Launch ${last.event.id} (${last.event.leg}) was printed and never started: \`run-record.mts args ${record.key}\` prints its arguments again; start ${call} with them.`;
   if (last && !last.ingested) return `Launch ${last.event.id} (${last.event.leg}) is not ingested: \`run-record.mts ingest ${record.key}\`.`;
+  if (v.checkpointDue && refused) return `${refused} The plan checkpoint is due: \`run-record.mts checkpoint ${record.key} plan\`, then stop for the developer.`;
   if (last && !v.complete(last.event.leg)) return `The ${last.event.leg} leg stopped before it finished: launch it again, starting ${call} with the arguments \`run-record.mts args ${record.key}\` prints.`;
   if (!v.repos.length) return `No worktree is recorded: add one per repository, then \`run-record.mts cloned ${record.key} <repo>=<base>...\`.`;
   if (v.checkpointDue) return `The ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${record.key} ${v.checkpointDue}\`, then stop for the developer.`;

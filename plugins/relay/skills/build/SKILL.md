@@ -1,0 +1,96 @@
+---
+name: build
+description: "Build a ticket whose design is signed off to one pull request per repository, with relay's build-nodes workflow conducting the plan, the implementation, the gate, the checks and the fix rounds in legs, and a person's checkpoint between legs. Never merges. Use when asked to build or run a ticket with relay, or for /relay:build <ticket>."
+argument-hint: "[#N | <folder>#N | owner/repo#N | URL | PROJ-123] [--straight] [--rounds N]"
+---
+
+# Build a signed-off ticket to a pull request
+
+The session conducts the run's ends — intake, worktrees, checkpoints, publishing — and a workflow conducts its middle, in legs.
+The run's record decides what comes next; the session asks it, and never decides the order itself.
+
+- `item.mts`, `run-record.mts` and `gate.mts` are `node ${CLAUDE_PLUGIN_ROOT}/scripts/<name>`; they need Node 22.18 or later.
+- Every `run-record.mts` and `gate.mts` command runs from the folder the session started in: the record lives in `.relay/runs/<key>/` below it, and the hooks find it by walking up from where each tool call runs.
+- `--straight` runs the legs without stopping at the checkpoints; `--rounds N` sets the fix rounds per node, 2 by default.
+
+## The legs
+
+| leg | what the workflow runs | checkpoint after |
+|---|---|---|
+| `plan` | `relay:planner`, on the brief and the code | `plan` |
+| `build` | `relay:test-author` and `relay:implementer`, step by step; `relay:gate`'s rounds; the checks — `relay:reviewer` per repository, `relay:rules`, `relay:security`, `relay:judge`, `relay:prover`; `relay:verifier` on every blocking finding | `findings` |
+| `fix` | the fix rounds the gate and each check still have, each a fixer the workflow alone dispatches, rechecked by id; the proof made again when a fix moved the code | — |
+
+The session dispatches none of these: the workflow does, and the hooks record each answer.
+
+A refused plan stops at the `plan` checkpoint too, on a straight run as well: launched again unchanged, it would be refused again.
+
+## 0. A run already started
+
+Once the ticket resolves (§1's first line), `run-record.mts next <ref>`: when it names a step, the run exists, and the session carries on from that step at §4 — never `start` it again, which would open a new pass.
+A session that died during a leg finds the launch not ingested: ingest it, then launch what `next` names. The new launch is drawn from the record as it stands, so no agent that already answered is asked again.
+
+## 1. Intake
+
+Stop, and say why, at the first of these that fails:
+
+- **The ticket resolves and its design is signed off.** `item.mts resolve --for build <argument>` prints the ticket; on exit 2, show its message — the accepted forms, the ticket to build instead, or `/relay:design` for a ticket with no signed-off design — and stop. With no argument, propose the ticket `item.mts from-branch <current branch>` names and ask.
+- **The session's folder holds every repository** in its `repositories`: `item.mts check <repositories>`; on exit 2, show where to start or what to clone.
+- **Every repository's gate can run:** `gate.mts preflight <checkout>...`; on exit 1, show the problems, and the starter `relay.json` it prints for a repository that has none.
+- **Each checkout is clean.** The worktrees are cut from freshly fetched bases, not from a checkout's local work.
+
+Say what the run costs before it starts: a planner, a test-author or implementer per step, a gate round per change, a reviewer per repository and a rules, security, judge and prover agent, a verifier, and a fixer and a recheck per fix round.
+
+## 2. Start the record
+
+- `run-record.mts start <key> --kind <design.kind> [--straight] [--rounds N]`, with the ticket's `ref` as the key; it prints the run's folder.
+- `item.mts resolve --for build <argument> --brief <run folder>/brief.md`: the ticket as the run read it, its design included, which every agent is handed.
+
+## 3. The worktrees
+
+For each repository, in its checkout:
+
+```
+git -C <checkout> fetch origin
+git -C <checkout> worktree add -b relay/<key> <run folder>/ws/<name> origin/<default branch>
+```
+
+`<name>` is the repository's name without its owner, `<default branch>` is what `gh repo view <owner/repo> --json defaultBranchRef -q .defaultBranchRef.name` prints, and a key with `/` or `#` is written with `-` for the branch.
+Then `run-record.mts cloned <key> <name>=<base commit>...`, with each worktree's `git rev-parse HEAD`.
+
+## 4. Each leg
+
+1. `run-record.mts args <key>` prints the launch's arguments as JSON.
+2. Start the `Workflow` tool with `name: "relay:build-nodes"` and `args` set to that JSON as an object, exactly as printed. Never edit them, never pass a script, and never set `resumeFromRunId`: a launch is resumed by a new launch the record draws, never by replaying cached answers.
+3. The workflow runs in the background. Wait for its notification; a turn ended while it runs is a wait.
+4. `run-record.mts ingest <key>` takes the launch's answers into the record and prints what is next. Do what it says.
+
+When `next` names a checkpoint, take it with `run-record.mts checkpoint <key> plan|findings`, then stop for the developer and ask with `AskUserQuestion`:
+
+- **At `plan`:** show `run-record.mts plan <key>`, or, after a refused plan, the refusal `next` prints. Approved, launch the next leg. A change is `run-record.mts note <key> "<what to change>"`, then the plan is launched again.
+- **At `findings`:** show `run-record.mts still-open <key>`. A finding the developer leaves unfixed is `run-record.mts dismiss <key> <id> "<why>"`; what the fixer should know is a `note`. Then launch the next leg.
+
+Repeat until `next` says nothing is left for the workflow. A refusal from a script is followed, never worked around: it names the step that is due.
+
+## 5. Publish
+
+Write one pull request body per repository, in the run's folder and outside every worktree:
+
+- `## Sequence` first: the ticket, the previous pull request and the next, and the run's pull request in each other repository, named by repository when it is not open yet.
+- What the change does, compared with the base branch; the gate's last round; `## Still open` from `run-record.mts still-open <key>`, which names every open finding and every red step; `## Notes` from `run-record.mts notes <key>`.
+- `Closes <ticket>` in the last repository's body.
+
+Then `run-record.mts publish <key> --title "<Conventional Commit title>" <name>=<body file>...`.
+It pushes every worktree's branch and opens each pull request, once the gate ran on HEAD and every check finished. A raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused while the run is open.
+
+## 6. Close
+
+- `run-record.mts close <key> <still-open file>`, with the file holding the bodies' `## Still open`.
+- Post `run-record.mts status <key>` on the ticket as one comment: its legs and their wall-clock, the fix rounds per node and the findings by outcome. **GitHub:** `gh issue comment <N> --body-file <file>`. **Jira:** through the Atlassian MCP server or `acli`.
+- A run stopped by the developer, or blocked on them, ends with `run-record.mts abandon <key> "<why>"` instead.
+
+Never merge: a person does.
+
+## 7. Report
+
+The pull requests, the status the run posted, what is still open and why, and the next step: a person reviews and merges.

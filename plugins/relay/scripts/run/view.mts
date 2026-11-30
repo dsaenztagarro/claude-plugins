@@ -64,6 +64,8 @@ export interface Launch {
   started: Event | null;
 }
 
+export interface LaunchTimes { id: string; leg: Leg; printed: string; started: string | null; ingested: string | null }
+
 export interface View {
   key: string;
   terms: { kind: Kind; rounds: number; straight: boolean };
@@ -73,6 +75,10 @@ export interface View {
   /** What the build leg still owes. */
   owed: Owed;
   launch: Launch | null;
+  /** Every launch of the pass, in order, with when it was printed, started and ingested. */
+  launches: LaunchTimes[];
+  /** Why the latest plan was refused at ingest, while no plan has been taken since; null otherwise. */
+  planRefusal: string[] | null;
   /** The latest gate round of the pass, whoever ran it, or null. */
   latest: GateRound | null;
   fixRounds: FixRound[];
@@ -218,15 +224,30 @@ export function view(record: RunRecord): View {
     }
     : null;
 
+  const launches: LaunchTimes[] = of('launch').map((e) => {
+    const later = (event: string, where: (x: Event) => boolean) => pass.find((x, index) => index > at(e) && x.event === event && where(x))?.at ?? null;
+    return {
+      id: e.id, leg: e.leg, printed: e.at,
+      started: later('workflow-started', (x) => x.args?.launch === e.id),
+      ingested: later('ingested', (x) => x.launch === e.id),
+    };
+  });
+
+  const refusedPlan = last('plan-refused');
+  const planRefusal: string[] | null = refusedPlan && at(refusedPlan) > at(planned) ? refusedPlan.problems : null;
+
   // A launch is what leaves a checkpoint.
   const leftBy = pass.findLast((e) => e.event === 'checkpoint' || e.event === 'launch');
   const waitingAt: Checkpoint | null = leftBy?.event === 'checkpoint' ? leftBy.checkpoint : null;
 
   let checkpointDue: Checkpoint | null = null;
-  if (!terms.straight && launch?.ingested && complete(launch.event.leg) && nextLeg !== null) {
+  const taken = (due: Checkpoint) => pass.slice(at(launch!.event)).some((e) => e.event === 'checkpoint' && e.checkpoint === due);
+  // A refused plan waits for the developer even on a straight run: launched again, it would be refused again.
+  if (launch?.ingested && planRefusal && refusedPlan!.launch === launch.event.id) {
+    checkpointDue = taken('plan') ? null : 'plan';
+  } else if (!terms.straight && launch?.ingested && complete(launch.event.leg) && nextLeg !== null) {
     const due = CHECKPOINT_AFTER[launch.event.leg as Leg];
-    const taken = pass.slice(at(launch.event)).some((e) => e.event === 'checkpoint' && e.checkpoint === due);
-    checkpointDue = due && !taken ? due : null;
+    checkpointDue = due && !taken(due) ? due : null;
   }
 
   const ended = record.ended();
@@ -241,7 +262,7 @@ export function view(record: RunRecord): View {
   for (const e of of('developer-note')) developerNotes[e.checkpoint as Checkpoint].push(e.text);
 
   return {
-    key: record.key, terms, repos, ended, plan, owed, launch, latest, fixRounds, findings,
+    key: record.key, terms, repos, ended, plan, owed, launch, launches, planRefusal, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
     developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, gateToFix, gate: gateState, nodesToFix, node: nodeState, nextLeg, waitingAt, checkpointDue, state,
   };

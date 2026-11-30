@@ -174,16 +174,6 @@ export function scriptOwned(file: string): boolean {
   return (inRun.length === 1 && inRun[0] === path.basename(own.record)) || inRun[0] === path.basename(own.gate);
 }
 
-/** The open run, and its repository, whose worktree holds a path; null for a path in none. */
-export function runOfPath(file: string): { record: RunRecord; repo: Repo } | null {
-  const resolved = path.resolve(file);
-  for (const record of openRuns(resolved)) {
-    const repo = record.repos().find((r) => resolved === r.worktree || resolved.startsWith(`${r.worktree}${path.sep}`));
-    if (repo) return { record, repo };
-  }
-  return null;
-}
-
 /** A key names one folder, even when it is an `owner/repo#N` reference. */
 const folderOf = (key: string) => key.replace(/[\\/]/g, '-');
 

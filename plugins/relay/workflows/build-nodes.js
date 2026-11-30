@@ -215,7 +215,8 @@ var CHECKS = {
   owed: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === "boolean" && texts(v.checks) && handed(v.verify),
   gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.fixable === "boolean" && typeof v.stalled === "boolean",
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ["verify", ...CHECK_NODES].every((n) => count(v.rounds[n])) && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === "boolean"),
-  notes: (v) => object(v) && texts(v.plan) && texts(v.fix)
+  notes: (v) => object(v) && texts(v.plan) && texts(v.fix),
+  refusal: texts
 };
 function validate(raw) {
   if (!object(raw)) throw new Error("relay:build-nodes is started with the arguments `run-record.mts args <key>` prints, and it was given none");
@@ -378,7 +379,7 @@ var Conductor = class {
 };
 async function planLeg(c) {
   const kind = c.args.plan ? "replan" : "plan";
-  let problems = [];
+  let problems = [...c.args.refusal];
   for (let attempt = 0; attempt < 2; attempt++) {
     const answer2 = await c.ask(kind, {}, (label) => plan2(c.args, label, problems), "Plan");
     const shape = conforms(ANSWERS[kind], answer2);
