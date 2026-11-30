@@ -22,7 +22,7 @@ export interface Args {
   plan: { summary: string; steps: PlanStep[]; why?: string } | null;
   findings: Handed[];
   gate: { round: number; green: boolean; fixable: boolean; stalled: boolean } | null;
-  counters: { gateRound: number; rounds: Record<string, number> };
+  counters: { gateRound: number; rounds: Record<string, number>; progressed: Record<string, boolean> };
   notes: { plan: string[]; fix: string[] };
 }
 
@@ -45,7 +45,8 @@ const CHECKS: Record<keyof Args, (value: any, all: Record<string, any>) => boole
   plan: (v, all) => (v === null ? all.leg === 'plan' : object(v) && Array.isArray(v.steps)),
   findings: (v) => Array.isArray(v) && v.every((f) => object(f) && ['id', 'node', 'agent', 'repo', 'severity', 'where', 'what'].every((k) => typeof f[k] === 'string')),
   gate: (v) => v === null || (object(v) && count(v.round) && typeof v.green === 'boolean' && typeof v.fixable === 'boolean' && typeof v.stalled === 'boolean'),
-  counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ['verify', ...CHECK_NODES].every((n) => count(v.rounds[n])),
+  counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ['verify', ...CHECK_NODES].every((n) => count(v.rounds[n]))
+    && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === 'boolean'),
   notes: (v) => object(v) && texts(v.plan) && texts(v.fix),
 };
 

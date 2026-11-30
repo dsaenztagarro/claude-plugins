@@ -7,8 +7,9 @@
 // run is, and a judgement written down when it was made goes stale as soon as
 // a later fact changes it. Both are kept out by having one place that reads.
 import fs from 'node:fs';
-import { CHECKPOINT_AFTER, LEG_NODES, dueIn, isCheckNode, labelOf, type Checkpoint, type Kind, type Leg } from './model.mts';
+import { CHECKPOINT_AFTER, CHECK_NODES, LEG_NODES, dueIn, isCheckNode, labelOf, type Checkpoint, type Kind, type Leg } from './model.mts';
 import { roundFile, type Event, type Repo, type RunRecord } from './record.mts';
+import { mayFixGate, mayFixNode, progressed as progressedBy, stalls, type GateState, type NodeState } from './rounds.mts';
 
 export type State = 'open' | 'waiting' | 'finished' | 'closed' | 'abandoned';
 
@@ -59,10 +60,12 @@ export interface View {
   fixable(node?: string): Finding[];
   /** The gate is red by the change's own steps and a fix round for it may still run. */
   gateToFix: boolean;
-  /** The gate's last fix round moved nothing, so it gets no more. */
-  gateStalled: boolean;
-  /** The nodes with an upheld finding open that may still have a fix round: under the cap, and the last one fixed some. */
+  /** The gate as its next fix round would see it, or null before it ran. */
+  gate: GateState | null;
+  /** The nodes that may still have a fix round. */
   nodesToFix: string[];
+  /** Each checking node as its next fix round would see it. */
+  node(node: string): NodeState;
   nextLeg: Leg | null;
   waitingAt: Checkpoint | null;
   checkpointDue: Checkpoint | null;
@@ -119,14 +122,14 @@ export function view(record: RunRecord): View {
   const fixable = (node?: string) => openOf(node).filter((f) => f.verdict === 'holds');
   const roundsOf = (node: string) => fixRounds.filter((f) => f.node === node).length;
 
-  /** Whether the node's last fix round fixed any of its findings; true before its first. */
+  /** Whether the node's last fix round showed progress; true before its first. */
   const progressed = (node: string) => {
     const lastFix = fixRounds.findLast((f) => f.node === node);
     if (!lastFix) return true;
     const answered = rechecks.filter((e) => e.node === node && e.round === lastFix.round);
-    // A round its recheck never answered, cut short by an agent that stopped, has not shown it fixed none.
-    return !answered.length || answered.some((e) => fixed.has(e.id));
+    return progressedBy(lastFix.moved, answered.length ? answered.filter((e) => e.status === 'fixed').length : null);
   };
+  const nodeState = (node: string): NodeState => ({ open: fixable(node).length, rounds: roundsOf(node), progressed: progressed(node) });
 
   const planned = last('plan');
   const plan = planned?.plan ?? null;
@@ -148,9 +151,11 @@ export function view(record: RunRecord): View {
   const complete = (leg: Leg) => leg === 'fix' || LEG_NODES[leg].every(finished);
 
   // Only a fix round's own movement ends the gate's rounds: one run again with nothing changed is not a fix round.
-  const stalled = fixRounds.findLast((f) => f.node === 'verify')?.moved === false;
-  const gateToFix = latest !== null && !latest.green && latest.problems.length > 0 && roundsOf('verify') < terms.rounds && !stalled;
-  const nodesToFix = [...new Set(fixable().map((f) => f.node))].filter((node) => roundsOf(node) < terms.rounds && progressed(node));
+  const gateState: GateState | null = latest
+    ? { fixable: latest.problems.length > 0, rounds: roundsOf('verify'), stalled: stalls(fixRounds.findLast((f) => f.node === 'verify')?.moved ?? null) }
+    : null;
+  const gateToFix = gateState !== null && mayFixGate(gateState, terms.rounds);
+  const nodesToFix = CHECK_NODES.filter((node) => mayFixNode(nodeState(node), terms.rounds));
   const replan = at(last('developer-note', (e) => e.checkpoint === 'plan')) > at(planned);
   const nextLeg: Leg | null = !planned || replan ? 'plan' : !complete('build') ? 'build' : gateToFix || nodesToFix.length ? 'fix' : null;
 
@@ -191,6 +196,6 @@ export function view(record: RunRecord): View {
   return {
     key: record.key, terms, repos, ended, plan, launch, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
-    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, gateToFix, gateStalled: stalled, nodesToFix, nextLeg, waitingAt, checkpointDue, state,
+    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, gateToFix, gate: gateState, nodesToFix, node: nodeState, nextLeg, waitingAt, checkpointDue, state,
   };
 }

@@ -8,6 +8,7 @@
 // label and launch pinned as constants, and the agent type the label names.
 import { ANSWERS, conforms, planProblems, type PlanStep } from '../../scripts/run/answers.mts';
 import { BLOCKING, CHECK_NODES, NODE_RECHECKER, agentTypeOf, dueIn, isCheckNode, labelOf, parseLabel, placeOf, type CheckNode, type LabelKind } from '../../scripts/run/model.mts';
+import { mayFixGate, mayFixNode, progressed, stalls, type GateState, type NodeState } from '../../scripts/run/rounds.mts';
 import { validate, type Args, type Handed } from './args.mts';
 import * as brief from './prompts.mts';
 import type { Fresh } from './prompts.mts';
@@ -34,11 +35,11 @@ export const recheckerOf = (finding: Handed): string =>
 class Conductor {
   readonly asked: string[] = [];
   gateRound: number;
-  readonly rounds: Record<string, number>;
+  /** The gate and each checking node as their next fix round sees them, from the record's facts on and this leg's answers. */
+  readonly gateState: GateState;
+  readonly nodes: Record<string, NodeState>;
   /** Whether a gate round after a fix round of this launch moved any content. */
   movedByFix = false;
-  /** Whether a gate fix round of this launch moved nothing: the gate gets no more of them. */
-  stalled = false;
 
   readonly args: Args;
   readonly rt: Runtime;
@@ -47,8 +48,12 @@ class Conductor {
     this.args = args;
     this.rt = rt;
     this.gateRound = args.counters.gateRound;
-    this.stalled = args.gate?.stalled ?? false;
-    this.rounds = { ...args.counters.rounds };
+    this.gateState = { fixable: args.gate?.fixable ?? false, rounds: args.counters.rounds.verify!, stalled: args.gate?.stalled ?? false };
+    this.nodes = Object.fromEntries(CHECK_NODES.map((node) => [node, {
+      open: args.findings.filter((f) => f.node === node).length,
+      rounds: args.counters.rounds[node]!,
+      progressed: args.counters.progressed[node]!,
+    }]));
   }
 
   get repos(): string[] {
@@ -73,21 +78,21 @@ class Conductor {
 
   async gate(): Promise<GateAnswer> {
     const round = ++this.gateRound;
-    return this.ask('gate', { round }, (label) => brief.gate(this.args, label, round), 'Gate');
+    const answer: GateAnswer = await this.ask('gate', { round }, (label) => brief.gate(this.args, label, round), 'Gate');
+    this.gateState.fixable = answer.fixable;
+    return answer;
   }
 
-  /** While the gate is red on the change and rounds are left: the fixer, then the gate; none after a round that moved nothing. */
-  async gateRounds(from: GateAnswer): Promise<GateAnswer> {
-    let result = from;
-    while (result.fixable && !this.stalled && this.rounds.verify! < this.args.rounds) {
-      const round = ++this.rounds.verify!;
+  /** The gate's fix rounds, each the fixer then the gate, while the rules give it one. */
+  async gateRounds(): Promise<void> {
+    while (mayFixGate(this.gateState, this.args.rounds)) {
+      const round = ++this.gateState.rounds;
       const red = this.gateRound;
       await this.ask('fix', { node: 'verify', round }, (label) => brief.fixGate(this.args, label, red), 'Gate');
-      result = await this.gate();
+      const result = await this.gate();
       if (result.moved) this.movedByFix = true;
-      else this.stalled = true;
+      this.gateState.stalled = stalls(result.moved);
     }
-    return result;
   }
 
   /** Every due check at once; the blocking findings they report, each at its place. */
@@ -130,28 +135,30 @@ async function buildLeg(c: Conductor): Promise<void> {
       return true;
     }), 'the repositories\' steps');
   }
-  if (nodes.has('verify')) await c.gateRounds(await c.gate());
+  if (nodes.has('verify')) {
+    await c.gate();
+    await c.gateRounds();
+  }
   const fresh = await c.checks(CHECK_NODES.filter((node) => nodes.has(node)));
   await c.verify(fresh, 1);
 }
 
 async function fixLeg(c: Conductor): Promise<void> {
-  let gate: GateAnswer = { green: c.args.gate?.green ?? true, moved: false, fixable: c.args.gate?.fixable ?? false };
-  gate = await c.gateRounds(gate);
+  await c.gateRounds();
   for (const node of CHECK_NODES) {
     let open = c.args.findings.filter((f) => f.node === node);
-    while (open.length && c.rounds[node]! < c.args.rounds) {
-      const round = ++c.rounds[node]!;
+    while (mayFixNode(c.nodes[node]!, c.args.rounds)) {
+      const round = c.nodes[node]!.rounds + 1;
       const handed = open;
       await c.ask('fix', { node, round }, (label) => brief.fix(c.args, label, node, handed), 'Fix');
-      gate = await c.gate();
+      const gate = await c.gate();
       if (gate.moved) c.movedByFix = true;
       const fixed = await recheck(c, node, round, handed);
       open = handed.filter((f) => !fixed.has(f.id));
-      if (!gate.moved || fixed.size === 0) break;
+      c.nodes[node] = { open: open.length, rounds: round, progressed: progressed(gate.moved, fixed.size) };
     }
   }
-  if (gate.fixable) gate = await c.gateRounds(gate);
+  await c.gateRounds();
   if (c.movedByFix) await c.verify(await c.checks(['prove']), 2);
 }
 

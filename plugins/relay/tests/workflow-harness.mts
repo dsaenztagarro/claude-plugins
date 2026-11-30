@@ -95,6 +95,9 @@ export async function leg(r: Run, answerer: Answerer) {
   return { printed, result, calls: played.calls, ingested: take(r) };
 }
 
+/** Every checking node before its first fix round: no round has yet shown it fixed none. */
+export const PROGRESSED = { review: true, judge: true, prove: true };
+
 /** Arguments of a launch as the record prints them, for a run that is not on disk. */
 export function argsFor(overrides: Partial<Args> = {}): Args {
   return {
@@ -103,7 +106,7 @@ export function argsFor(overrides: Partial<Args> = {}): Args {
     repos: [{ name: 'api', worktree: '/runs/12/ws/api', base: 'b0' }],
     paths: { brief: '/runs/12/brief', plan: '/runs/12/plan', gate: '/runs/12/gate', ws: '/runs/12/ws' },
     plan: null, findings: [], gate: null,
-    counters: { gateRound: 0, rounds: { verify: 0, review: 0, judge: 0, prove: 0 } },
+    counters: { gateRound: 0, rounds: { verify: 0, review: 0, judge: 0, prove: 0 }, progressed: PROGRESSED },
     notes: { plan: [], fix: [] },
     ...overrides,
   };

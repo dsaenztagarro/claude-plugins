@@ -187,6 +187,12 @@ function conforms(schema, value, at = "the answer") {
   }
 }
 
+// ../../scripts/run/rounds.mts
+var mayFixGate = (gate2, cap) => gate2.fixable && !gate2.stalled && gate2.rounds < cap;
+var mayFixNode = (node, cap) => node.open > 0 && node.progressed && node.rounds < cap;
+var stalls = (moved) => moved === false;
+var progressed = (moved, fixed) => fixed === null || moved === true && fixed > 0;
+
 // args.mts
 var object = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var text2 = (value) => typeof value === "string" && value.length > 0;
@@ -206,7 +212,7 @@ var CHECKS = {
   plan: (v, all) => v === null ? all.leg === "plan" : object(v) && Array.isArray(v.steps),
   findings: (v) => Array.isArray(v) && v.every((f) => object(f) && ["id", "node", "agent", "repo", "severity", "where", "what"].every((k) => typeof f[k] === "string")),
   gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.fixable === "boolean" && typeof v.stalled === "boolean",
-  counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ["verify", ...CHECK_NODES].every((n) => count(v.rounds[n])),
+  counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ["verify", ...CHECK_NODES].every((n) => count(v.rounds[n])) && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === "boolean"),
   notes: (v) => object(v) && texts(v.plan) && texts(v.fix)
 };
 function validate(raw) {
@@ -304,19 +310,23 @@ var recheckerOf = (finding) => (isCheckNode(finding.node) ? NODE_RECHECKER[findi
 var Conductor = class {
   asked = [];
   gateRound;
-  rounds;
+  /** The gate and each checking node as their next fix round sees them, from the record's facts on and this leg's answers. */
+  gateState;
+  nodes;
   /** Whether a gate round after a fix round of this launch moved any content. */
   movedByFix = false;
-  /** Whether a gate fix round of this launch moved nothing: the gate gets no more of them. */
-  stalled = false;
   args;
   rt;
   constructor(args2, rt) {
     this.args = args2;
     this.rt = rt;
     this.gateRound = args2.counters.gateRound;
-    this.stalled = args2.gate?.stalled ?? false;
-    this.rounds = { ...args2.counters.rounds };
+    this.gateState = { fixable: args2.gate?.fixable ?? false, rounds: args2.counters.rounds.verify, stalled: args2.gate?.stalled ?? false };
+    this.nodes = Object.fromEntries(CHECK_NODES.map((node) => [node, {
+      open: args2.findings.filter((f) => f.node === node).length,
+      rounds: args2.counters.rounds[node],
+      progressed: args2.counters.progressed[node]
+    }]));
   }
   get repos() {
     return this.args.repos.map((r) => r.name);
@@ -337,20 +347,20 @@ var Conductor = class {
   }
   async gate() {
     const round = ++this.gateRound;
-    return this.ask("gate", { round }, (label) => gate(this.args, label, round), "Gate");
+    const answer2 = await this.ask("gate", { round }, (label) => gate(this.args, label, round), "Gate");
+    this.gateState.fixable = answer2.fixable;
+    return answer2;
   }
-  /** While the gate is red on the change and rounds are left: the fixer, then the gate; none after a round that moved nothing. */
-  async gateRounds(from) {
-    let result = from;
-    while (result.fixable && !this.stalled && this.rounds.verify < this.args.rounds) {
-      const round = ++this.rounds.verify;
+  /** The gate's fix rounds, each the fixer then the gate, while the rules give it one. */
+  async gateRounds() {
+    while (mayFixGate(this.gateState, this.args.rounds)) {
+      const round = ++this.gateState.rounds;
       const red = this.gateRound;
       await this.ask("fix", { node: "verify", round }, (label) => fixGate(this.args, label, red), "Gate");
-      result = await this.gate();
+      const result = await this.gate();
       if (result.moved) this.movedByFix = true;
-      else this.stalled = true;
+      this.gateState.stalled = stalls(result.moved);
     }
-    return result;
   }
   /** Every due check at once; the blocking findings they report, each at its place. */
   async checks(nodes) {
@@ -387,27 +397,29 @@ async function buildLeg(c) {
       return true;
     }), "the repositories' steps");
   }
-  if (nodes.has("verify")) await c.gateRounds(await c.gate());
+  if (nodes.has("verify")) {
+    await c.gate();
+    await c.gateRounds();
+  }
   const fresh = await c.checks(CHECK_NODES.filter((node) => nodes.has(node)));
   await c.verify(fresh, 1);
 }
 async function fixLeg(c) {
-  let gate2 = { green: c.args.gate?.green ?? true, moved: false, fixable: c.args.gate?.fixable ?? false };
-  gate2 = await c.gateRounds(gate2);
+  await c.gateRounds();
   for (const node of CHECK_NODES) {
     let open = c.args.findings.filter((f) => f.node === node);
-    while (open.length && c.rounds[node] < c.args.rounds) {
-      const round = ++c.rounds[node];
+    while (mayFixNode(c.nodes[node], c.args.rounds)) {
+      const round = c.nodes[node].rounds + 1;
       const handed = open;
       await c.ask("fix", { node, round }, (label) => fix(c.args, label, node, handed), "Fix");
-      gate2 = await c.gate();
+      const gate2 = await c.gate();
       if (gate2.moved) c.movedByFix = true;
       const fixed = await recheck2(c, node, round, handed);
       open = handed.filter((f) => !fixed.has(f.id));
-      if (!gate2.moved || fixed.size === 0) break;
+      c.nodes[node] = { open: open.length, rounds: round, progressed: progressed(gate2.moved, fixed.size) };
     }
   }
-  if (gate2.fixable) gate2 = await c.gateRounds(gate2);
+  await c.gateRounds();
   if (c.movedByFix) await c.verify(await c.checks(["prove"]), 2);
 }
 async function recheck2(c, node, round, handed) {
