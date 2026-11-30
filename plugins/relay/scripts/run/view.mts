@@ -148,7 +148,11 @@ export function view(record: RunRecord): View {
     pass.findLastIndex((a, index) => index < at(ingested) && a.event === 'answer' && a.output?.label === label);
   // A gate round or a check counts for the change only after the last step of it arrived.
   const changed = Math.max(-1, ...of('step-done').map((e) => answeredAt(labelOf('implement', { step: e.step, agent: e.agent, repo: e.repo }), e)));
-  const checked = of('checked').filter((e) => answeredAt(labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }), e) > changed);
+  // A proof is about the code as it stood: a fix round that moved the content after it leaves it to be made again.
+  const movedByFix = Math.max(-1, ...fixRounds.filter((f) => f.moved === true).map((f) =>
+    pass.findLastIndex((e) => e.event === 'answer' && e.output?.label === labelOf('fix', { node: f.node, round: f.round }))));
+  const changedFor = (node: string) => (node === 'prove' ? Math.max(changed, movedByFix) : changed);
+  const checked = of('checked').filter((e) => answeredAt(labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }), e) > changedFor(e.node));
   const finished = (node: string): boolean => {
     if (node === 'clone') return last('cloned') !== undefined;
     if (node === 'plan') return plan !== null;

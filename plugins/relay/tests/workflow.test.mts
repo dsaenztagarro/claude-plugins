@@ -163,12 +163,27 @@ describe('across launches', () => {
     expect(labels(fix.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:review:1', 'fix:verify:1']);
   });
 
+  test('a proof from before a fix round that moved the code does not count, so the run goes back for a new one', async () => {
+    const r = started({ straight: true });
+    await leg(r, world(r));
+    await leg(r, world(r, { check: reviewed }));
+    const proverDies: Answerer = (label) => (label.parts.agent === 'prover' ? null : { findings: [] });
+    const cut = await leg(r, world(r, { check: proverDies }));
+    expect(cut.result.stopped).toBe('the checks did not all finish');
+    expect(view(r.record).nextLeg).toBe('build');
+    const proof = await leg(r, world(r));
+    expect(labels(proof.calls)).toEqual(['check:prove:prover:all']);
+    expect(state(r.record)).toBe('finished');
+  });
+
   test('a fix round cut short before its recheck leaves its node the rounds it has left', async () => {
     const r = started({ straight: true });
     await leg(r, world(r));
     await leg(r, world(r, { check: reviewed }));
     const cut = await leg(r, world(r, { recheck: () => null }));
     expect(cut.result.stopped).toBe('the rechecks did not all finish');
+    expect(view(r.record).nextLeg).toBe('build');
+    await leg(r, world(r));
     expect(view(r.record).nextLeg).toBe('fix');
     const resumed = await leg(r, world(r));
     expect(labels(resumed.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:review:2']);
