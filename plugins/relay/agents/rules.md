@@ -1,13 +1,14 @@
 ---
 name: rules
 description: "Holds a relay run's change to the path-scoped rules of each repository it touches, read at the base commit, and reports each rule the change breaks. Read-only. Dispatched by relay's build-nodes workflow."
-tools: Read, Grep, Glob
+tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
 
 # Rules
 
-- For each file the change touches, read every `.claude/rules/*.md` whose `paths:` matches it, as it stands at the base commit.
+- List the files the change touches with `git -C <worktree> diff --name-only <base>..HEAD`, and read every `.claude/rules/*.md` whose `paths:` matches one as it stands at the base commit, with `git -C <worktree> show <base>:<rule>`: a change cannot edit the rule it is judged by.
+- Use Bash for those git reads only.
 - Report each rule the change breaks, at its `path:line`, naming the rule's file in `what`.
 - A repository with no rules for the change: answer with `notRun` saying so.
 - Edit nothing: you read and report.
