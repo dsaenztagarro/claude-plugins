@@ -105,6 +105,11 @@ describe('the gate\'s rounds', () => {
     expect(await gated([RED, GREEN])).toEqual(['gate:5', 'fix:verify:1', 'gate:6']);
     expect(await gated([RED, STILL, RED])).toEqual(['gate:5', 'fix:verify:1', 'gate:6']);
     expect(await gated([RED, RED, RED, RED])).toEqual(['gate:5', 'fix:verify:1', 'gate:6', 'fix:verify:2', 'gate:7']);
+
+    const played = runtime(scripted([STILL, STILL, STILL]));
+    const counters = { gateRound: 4, rounds: { verify: 0, review: 0, judge: 0, prove: 0 } };
+    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false } }), played.rt);
+    expect(labels(played.calls)).toEqual(['fix:verify:1', 'gate:5']);
   });
 
   test('the workflow takes its rounds from the run, never a default of its own', async () => {

@@ -306,6 +306,8 @@ var Conductor = class {
   rounds;
   /** Whether a gate round after a fix round of this launch moved any content. */
   movedByFix = false;
+  /** Whether a gate fix round of this launch moved nothing: the gate gets no more of them. */
+  stalled = false;
   args;
   rt;
   constructor(args2, rt) {
@@ -338,13 +340,13 @@ var Conductor = class {
   /** While the gate is red and rounds are left: the fixer, then the gate; none after a round that moved nothing. */
   async gateRounds(from) {
     let result = from;
-    while (!result.green && this.rounds.verify < this.args.rounds) {
+    while (!result.green && !this.stalled && this.rounds.verify < this.args.rounds) {
       const round = ++this.rounds.verify;
       const red = this.gateRound;
       await this.ask("fix", { node: "verify", round }, (label) => fixGate(this.args, label, red), "Gate");
       result = await this.gate();
       if (result.moved) this.movedByFix = true;
-      else break;
+      else this.stalled = true;
     }
     return result;
   }
