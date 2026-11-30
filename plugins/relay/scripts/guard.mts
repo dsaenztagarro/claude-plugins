@@ -77,10 +77,10 @@ const heads = (record: RunRecord) => Object.fromEntries(view(record).repos.map((
 /** The run whose latest launch has this id. */
 const launchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? runs(cwd).find((r) => view(r).launch?.event.id === id) ?? null : null);
 
-/** The runs with a launch started and not yet ingested. */
+/** The runs still open with a launch started and not yet ingested. */
 const reading = (cwd: string) => runs(cwd).filter((r) => {
-  const launch = view(r).launch;
-  return launch !== null && launch.started !== null && !launch.ingested;
+  const v = view(r);
+  return !v.ended && v.launch !== null && v.launch.started !== null && !v.launch.ingested;
 });
 
 function recorded(event: any, cwd: string): Decision {

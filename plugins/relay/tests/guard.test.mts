@@ -154,6 +154,16 @@ describe('ending a turn', () => {
   });
 });
 
+describe('an ended run', () => {
+  test('an abandoned run holds no turn, whatever launch it left', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    started(r);
+    r.record.append('abandoned', { why: 'replaced by another approach' });
+    expect(decide({ ...fixture('stop-idle'), session_id: SESSION, cwd: r.record.folder })).toBeNull();
+  });
+});
+
 describe('a leg launched again', () => {
   test('a leg launched again after it stopped is held until it is ingested', async () => {
     const r = run({ straight: true });
