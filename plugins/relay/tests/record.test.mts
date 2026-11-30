@@ -300,6 +300,26 @@ describe('closing', () => {
   });
 });
 
+describe('a run\'s key', () => {
+  test('a run is keyed by its ticket\'s id, never by a reference relative to the folder', () => {
+    const cwd = folder();
+    const quiet = <T,>(fn: () => T): T => {
+      const [out, err] = [process.stdout.write, process.stderr.write];
+      process.stdout.write = process.stderr.write = (() => true) as typeof process.stdout.write;
+      try {
+        return fn();
+      } finally {
+        [process.stdout.write, process.stderr.write] = [out, err];
+      }
+    };
+    for (const relative of ['12', '#12', 'api#12']) {
+      expect(quiet(() => main(['start', relative, '--kind', 'story'], cwd)), relative).toBe(2);
+      expect(find(cwd, relative), relative).toBeNull();
+    }
+    for (const id of ['acme/api#12', 'SHOP-41']) expect(quiet(() => main(['start', id, '--kind', 'story'], cwd)), id).toBe(0);
+  });
+});
+
 describe('a pass\'s branch', () => {
   test('each pass is cut on a branch of its own, and a pass carried on keeps its branch', () => {
     const cwd = folder();

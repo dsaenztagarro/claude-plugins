@@ -71,7 +71,7 @@ A ticket with no signed-off design is refused before anything starts, naming `/r
 
 ### Picking a run back up
 
-A session that ended mid-run continues it with the same command: `/relay:build #12` finds the run's record and does what `run-record.mts next '#12'` says, ingesting a leg the session never read and launching what is left, without asking any agent that already answered again.
+A session that ended mid-run continues it with the same command: `/relay:build #12` finds the run's record and does what `run-record.mts next 'acme/api#12'` says, ingesting a leg the session never read and launching what is left, without asking any agent that already answered again.
 
 ### Where to start a session
 

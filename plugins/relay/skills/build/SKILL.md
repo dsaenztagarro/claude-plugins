@@ -11,7 +11,7 @@ The run's record decides what comes next; the session asks it, and never decides
 
 - `item.mts`, `run-record.mts` and `gate.mts` are `node ${CLAUDE_PLUGIN_ROOT}/scripts/<name>`; they need Node 22.18 or later.
 - Every `run-record.mts` and `gate.mts` command runs from the folder the session started in: the record lives in `.relay/runs/<key>/` below it, and the hooks find it by walking up from where each tool call runs.
-- The key is the ticket's `ref`, and every command names it in single quotes — `'#12'`, `'acme/api#12'` — as the scripts print it: a bare `#` starts a shell comment, and the command loses its key.
+- The key is the ticket's `id`, as `item.mts` prints it — `owner/repo#12` on GitHub, `PROJ-123` on Jira — the one form that names the ticket from every folder; `start` refuses a reference relative to a folder, such as `#12`. Every command names it in single quotes, as the scripts print it.
 - `--straight` runs the legs without stopping at the checkpoints; `--rounds N` sets the fix rounds per node, 2 by default.
 
 ## The legs
@@ -28,7 +28,7 @@ A refused plan stops at the `plan` checkpoint too, on a straight run as well: la
 
 ## 0. A run already started
 
-Once the ticket resolves (§1's first line), `run-record.mts next <ref>`: when it names a step, the run exists, and the session carries on from that step at §4 — never `start` it again, which would open a new pass.
+Once the ticket resolves (§1's first line), `run-record.mts next <key>`: when it names a step, the run exists, and the session carries on from that step at §4 — never `start` it again, which would open a new pass.
 A session that died during a leg finds the launch not ingested: ingest it, then launch what `next` names. The new launch is drawn from the record as it stands, so no agent that already answered is asked again.
 When `next` says the run is closed or abandoned, building the ticket again is a new pass from §1, on a branch of its own (§3).
 
@@ -45,7 +45,7 @@ Say what the run costs before it starts: a planner, a test-author or implementer
 
 ## 2. Start the record
 
-- `run-record.mts start <key> --kind <design.kind> [--straight] [--rounds N]`, with the ticket's `ref` as the key; it prints the run's folder and the branch its worktrees are cut on, one per pass.
+- `run-record.mts start <key> --kind <design.kind> [--straight] [--rounds N]`, with the ticket's `id` as the key; it prints the run's folder and the branch its worktrees are cut on, one per pass.
 - `item.mts resolve --for build <argument> --brief <run folder>/brief.md`: the ticket as the run read it, its design included, which every agent is handed.
 
 ## 3. The worktrees

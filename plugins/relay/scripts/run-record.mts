@@ -48,6 +48,10 @@ export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): nu
   if (!command || !key) return fail(USAGE.trimEnd(), 2);
   try {
     if (command === 'start') {
+      // A reference relative to the folder names another ticket from elsewhere, and its `#` starts a shell comment.
+      if (/^#?\d+$|^[^/#\s]+#\d+$/.test(key)) {
+        return fail(`${key} names its ticket relative to this folder: start the run with the ticket's id, as \`item.mts resolve\` prints it, such as owner/repo#12`, 2);
+      }
       const kind = option(rest, '--kind');
       const rounds = option(rest, '--rounds');
       if (!kind || !(KINDS as readonly string[]).includes(kind)) return fail(`--kind is ${KINDS.join(' or ')}`, 2);
