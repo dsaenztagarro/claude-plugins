@@ -1,0 +1,25 @@
+{
+  "session_id": "ca512f35-55b0-4023-8921-d6bf35717d49",
+  "transcript_path": "/Users/dev/.claude/projects/-Users-dev-project/ca512f35-55b0-4023-8921-d6bf35717d49.jsonl",
+  "cwd": "/Users/dev/project",
+  "prompt_id": "f47e334e-e143-470e-bc58-6cd314f36b86",
+  "permission_mode": "default",
+  "agent_id": "a4f69c88ea761e069",
+  "agent_type": "capture:echoer",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_transcript_path": "/Users/dev/.claude/projects/-Users-dev-project/ca512f35-55b0-4023-8921-d6bf35717d49/subagents/workflows/wf_f9e513eb-4d3/agent-a4f69c88ea761e069.jsonl",
+  "background_tasks": [
+    {
+      "id": "w6wnj06nu",
+      "type": "workflow",
+      "status": "running",
+      "description": "Two agents answer a schema so the hooks can be captured",
+      "name": "capture-one"
+    }
+  ],
+  "session_crons": []
+}

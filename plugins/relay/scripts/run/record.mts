@@ -151,6 +151,39 @@ function readable(folder: string): RunRecord | null {
   }
 }
 
+/** Every run below the nearest folder that holds runs, in a format this version reads. */
+export function runs(cwd: string): RunRecord[] {
+  const base = root(cwd);
+  if (base === null) return [];
+  const folder = path.join(base, RUNS);
+  return fs.readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(layout(path.join(folder, entry.name)).record))
+    .flatMap((entry) => readable(path.join(folder, entry.name)) ?? []);
+}
+
+/** The runs below the nearest folder that holds runs that are neither closed nor abandoned: the only ones a guard acts on. */
+export const openRuns = (cwd: string): RunRecord[] => runs(cwd).filter((record) => record.ended() === null);
+
+/** Whether a path is one of a run's files that only the plugin's scripts write: the record, and the gate's results. */
+export function scriptOwned(file: string): boolean {
+  const parts = path.resolve(file).split(path.sep).map((part) => part.toLowerCase());
+  const at = parts.findLastIndex((part, i) => part === '.relay' && parts[i + 1] === 'runs');
+  if (at < 0 || parts.length < at + 4) return false;
+  const inRun = parts.slice(at + 3);
+  const own = layout('');
+  return (inRun.length === 1 && inRun[0] === path.basename(own.record)) || inRun[0] === path.basename(own.gate);
+}
+
+/** The open run, and its repository, whose worktree holds a path; null for a path in none. */
+export function runOfPath(file: string): { record: RunRecord; repo: Repo } | null {
+  const resolved = path.resolve(file);
+  for (const record of openRuns(resolved)) {
+    const repo = record.repos().find((r) => resolved === r.worktree || resolved.startsWith(`${r.worktree}${path.sep}`));
+    if (repo) return { record, repo };
+  }
+  return null;
+}
+
 /** A key names one folder, even when it is an `owner/repo#N` reference. */
 const folderOf = (key: string) => key.replace(/[\\/]/g, '-');
 

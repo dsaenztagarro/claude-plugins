@@ -1,0 +1,15 @@
+{
+  "session_id": "ca512f35-55b0-4023-8921-d6bf35717d49",
+  "transcript_path": "/Users/dev/.claude/projects/-Users-dev-project/ca512f35-55b0-4023-8921-d6bf35717d49.jsonl",
+  "cwd": "/Users/dev/project",
+  "prompt_id": "5a1b32d2-8b07-4d7f-a90b-3d3f3206950b",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "{\"a\":{\"label\":\"first\",\"launch\":\"L1\"},\"b\":{\"label\":\"second\",\"launch\":\"L1\"}}",
+  "background_tasks": [],
+  "session_crons": []
+}

@@ -1,0 +1,116 @@
+// The Workflow runtime, played by the tests: each agent answers from a script
+// of the test's own, and, when a run is given, its answer goes through the
+// hook into the record exactly as Claude Code hands it over, so ingest reads
+// what a real launch would have left.
+import { round } from '../scripts/gate.mts';
+import { decide } from '../scripts/guard.mts';
+import { args } from '../scripts/run/lifecycle.mts';
+import { PLUGIN, WORKFLOW, parseLabel, type Label } from '../scripts/run/model.mts';
+import { RunRecord } from '../scripts/run/record.mts';
+import type { Args } from '../workflows/src/args.mts';
+import { run as conduct, type Result } from '../workflows/src/legs.mts';
+import type { AgentOptions, Runtime } from '../workflows/src/runtime.mts';
+import { STEP, take, write, type Run } from './run-fixture.mts';
+
+export type Answerer = (label: Label, prompt: string) => Record<string, unknown> | null;
+
+export interface Call { label: string; prompt: string; options: AgentOptions }
+
+export const SESSION = 'session-1';
+
+/** The hook, as Claude Code calls it; the run's record is read again after it, as the next command would. */
+export function hook(r: Run, event: Record<string, unknown>) {
+  const decision = decide({ session_id: SESSION, cwd: r.record.folder, ...event });
+  r.record = new RunRecord(r.record.folder);
+  return decision;
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/** A runtime whose agents answer from `answerer`; `timeline` holds each agent's start and end in order. */
+export function runtime(answerer: Answerer, r: Run | null = null) {
+  const calls: Call[] = [];
+  const timeline: string[] = [];
+  const rt: Runtime = {
+    async agent(prompt, options) {
+      calls.push({ label: options.label, prompt, options });
+      timeline.push(`start ${options.label}`);
+      await tick();
+      const out = answerer(parseLabel(options.label)!, prompt);
+      timeline.push(`end ${options.label}`);
+      if (out === null) return null;
+      const launch = (options.schema as any).properties.launch.const;
+      const answer = { ...out, label: options.label, launch };
+      if (r) {
+        hook(r, {
+          hook_event_name: 'PostToolUse', tool_name: 'StructuredOutput', agent_id: `agent-${calls.length}`,
+          agent_type: options.agentType, tool_input: answer, tool_response: 'Structured output provided successfully',
+        });
+      }
+      return answer;
+    },
+    parallel: (thunks) => Promise.all(thunks.map((thunk) => thunk().catch(() => null))),
+    log: () => {},
+  };
+  return { rt, calls, timeline };
+}
+
+const places = (prompt: string) => [...prompt.matchAll(/^- (\S+:\S+:\S+:\d+|F\d+) \(/gm)].map((m) => m[1]!);
+const ids = (prompt: string) => [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => m[1]!);
+
+/**
+ * A run where every agent does its job: one step that changes `a.rb`, the gate run for real, no finding unless
+ * `overrides` reports one, every finding upheld, and every fix taking.
+ */
+let edits = 1;
+
+export function world(r: Run, overrides: Partial<Record<Label['kind'], Answerer>> = {}): Answerer {
+  const change = () => write(r.worktree, { 'a.rb': `total = ${++edits}\n` });
+  const base: Record<Label['kind'], Answerer> = {
+    plan: () => ({ summary: 'one step', steps: [STEP] }),
+    replan: () => ({ summary: 'one step', steps: [STEP] }),
+    implement: () => (change(), { summary: 'done' }),
+    gate: () => {
+      const g = round(r.record);
+      return { summary: g.green ? 'green' : 'red', green: g.green, moved: g.moved, fixable: g.problems.length > 0 };
+    },
+    check: () => ({ findings: [], notes: [] }),
+    verdict: (_, prompt) => ({ verdicts: Object.fromEntries(places(prompt).map((place) => [place, {}])) }),
+    fix: () => (change(), { summary: 'fixed' }),
+    recheck: (_, prompt) => ({ answers: ids(prompt).map((id) => ({ id, status: 'fixed' })) }),
+  };
+  return (label, prompt) => (overrides[label.kind] ?? base[label.kind])(label, prompt);
+}
+
+/** Print the next launch's arguments, start the shipped workflow on them through the hook, run the leg, and ingest it. */
+export async function leg(r: Run, answerer: Answerer) {
+  const printed = args(r.record, '/plugin/scripts');
+  hook(r, {
+    hook_event_name: 'PostToolUse', tool_name: 'Workflow',
+    tool_input: { name: `${PLUGIN}:${WORKFLOW}`, args: printed, script: 'export const meta = {}\n' },
+    tool_response: { status: 'async_launched', runId: 'wf_1' },
+  });
+  const played = runtime(answerer, r);
+  const result: Result = await conduct(printed, played.rt);
+  return { printed, result, calls: played.calls, ingested: take(r) };
+}
+
+/** Every checking node before its first fix round: no round has yet shown it fixed none. */
+export const PROGRESSED = { review: true, judge: true, prove: true };
+
+/** Arguments of a launch as the record prints them, for a run that is not on disk. */
+export function argsFor(overrides: Partial<Args> = {}): Args {
+  return {
+    key: '12', launch: 'L1', leg: 'plan', nodes: ['plan'], kind: 'story', rounds: 2,
+    folder: '/runs/12', scripts: '/plugin/scripts',
+    repos: [{ name: 'api', worktree: '/runs/12/ws/api', base: 'b0' }],
+    paths: { brief: '/runs/12/brief', plan: '/runs/12/plan', gate: '/runs/12/gate', ws: '/runs/12/ws' },
+    plan: null, owed: { steps: [], gate: false, checks: [], verify: [] }, findings: [], gate: null,
+    counters: { gateRound: 0, rounds: { verify: 0, review: 0, judge: 0, prove: 0 }, progressed: PROGRESSED },
+    notes: { plan: [], fix: [] },
+    ...overrides,
+  };
+}
+
+export const kinds = (calls: Call[]) => calls.map((c) => c.label.split(':')[0]);
+export const labels = (calls: Call[]) => calls.map((c) => c.label);

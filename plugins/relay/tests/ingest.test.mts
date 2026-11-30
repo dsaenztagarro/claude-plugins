@@ -118,6 +118,7 @@ describe('an answer', () => {
     const r = run({ straight: true });
     planLeg(r);
     const launch = launched(r);
+    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
     answer(r, launch, labelOf('check', { node: 'review', agent: 'reviewer', repo: 'api' }), 'reviewer', { findings: [] });
     answer(r, launch, labelOf('check', { node: 'review', agent: 'rules', repo: 'all' }), 'rules', { findings: [] });
     expect(take(r).unfinished).toContain('review');
@@ -157,7 +158,7 @@ describe('what ingest recomputes', () => {
     const none = run({ straight: true });
     planLeg(none);
     const launch = launched(none);
-    answer(none, launch, labelOf('gate', { round: 1 }), 'gate', { green: true });
+    answer(none, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false });
     expect(fs.existsSync(roundFile(none.record.folder, 1))).toBe(false);
     expect(take(none).refused).toEqual(['gate:1: the gate wrote no result for round 1']);
     expect(gate(none.record)).toBeNull();
@@ -174,6 +175,13 @@ describe('findings', () => {
     answer(r, launch, labelOf('verdict', { pass: 1 }), 'verifier', { verdicts: { 'review:reviewer:api:1': { refutedBy: 'lib/total.rb:4 names it' }, 'review:rules:all:0': {} } });
     take(r);
     expect(findings(r.record).map((f) => [f.id, f.agent, f.verdict])).toEqual([['F1', 'rules', 'holds'], ['F2', 'reviewer', 'refuted']]);
+  });
+
+  test('a place names a finding only within the launch that reported it', () => {
+    const { r, launch } = fixing();
+    answer(r, launch, labelOf('verdict', { pass: 2 }), 'verifier', { verdicts: { 'review:reviewer:api:0': { refutedBy: 'a.rb:1' } } });
+    take(r);
+    expect(findings(r.record).map((f) => [f.id, f.verdict, f.open])).toEqual([['F1', 'holds', true]]);
   });
 
   test('a refutation counts only with the file and line that refute it', () => {

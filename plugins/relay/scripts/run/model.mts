@@ -1,11 +1,11 @@
 // The vocabulary of a run: its nodes and their order, the legs a workflow runs
 // them in, which agent answers for which node, and the grammar of the label
 // each agent's answer carries. The record and the workflow both read it here,
-// so neither keeps a copy.
-import path from 'node:path';
+// so neither keeps a copy. The workflow is bundled from it and runs where no
+// Node module loads, so it imports nothing.
 
 export const PLUGIN = 'relay';
-export const RUNS = path.join('.relay', 'runs');
+export const RUNS = '.relay/runs';
 export const WORKFLOW = 'build-nodes';
 
 export const KINDS = ['story', 'bug'] as const;

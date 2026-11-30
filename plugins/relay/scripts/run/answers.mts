@@ -53,7 +53,12 @@ export const ANSWERS: Record<LabelKind, Schema> = {
   plan,
   replan: plan,
   implement: answer({ summary }),
-  gate: answer({ summary }),
+  gate: answer({
+    summary,
+    green: { type: 'boolean', description: 'Whether the round the gate printed is green.' },
+    moved: { type: 'boolean', description: 'Whether the round the gate printed moved any worktree\'s content.' },
+    fixable: { type: 'boolean', description: 'Whether a step of the round is red on the change and green on its base: one a fixer can mend.' },
+  }, ['green', 'moved', 'fixable']),
   fix: answer({ summary }),
   check: answer({
     findings: {
@@ -88,6 +93,24 @@ export const ANSWERS: Record<LabelKind, Schema> = {
     },
   }, ['answers']),
 };
+
+export interface PlanStep { agent: string; repo: string; module?: string; step: string }
+
+/**
+ * Where a plan breaks the run's rules, beyond its shape: every step changes one of the run's repositories, and
+ * within a repository's module the tests land before the code they test. Empty when it keeps them.
+ */
+export function planProblems(steps: readonly PlanStep[], repos: readonly string[]): string[] {
+  const problems: string[] = [];
+  const coded = new Set<string>();
+  steps.forEach((s, i) => {
+    if (!repos.includes(s.repo)) problems.push(`step ${i} changes ${s.repo}, which is not one of the run's repositories (${repos.join(', ')})`);
+    const where = `${s.repo}/${s.module ?? ''}`;
+    if (s.agent === 'implementer') coded.add(where);
+    else if (coded.has(where)) problems.push(`step ${i} writes tests for ${where} after code for it already landed: the tests come first`);
+  });
+  return problems;
+}
 
 const NAMES = { object: 'an object', array: 'a list', string: 'a text', boolean: 'true or false', integer: 'a whole number' } as const;
 

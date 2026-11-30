@@ -11,12 +11,12 @@
 // the pass's view to read from the gate round that followed the fix.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { ANSWERS, conforms } from './answers.mts';
+import { ANSWERS, conforms, planProblems } from './answers.mts';
 import { LOCATION } from './findings.mts';
 import { Refused } from './lifecycle.mts';
 import { BLOCKING, MAX_NOTES, NODE_RECHECKER, PLUGIN, WORKFLOW, agentTypeOf, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
 import type { Event, RunRecord } from './record.mts';
-import { gateResult, view } from './view.mts';
+import { gateResult, owedNodes, view } from './view.mts';
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
   v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
@@ -85,9 +85,15 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
     }
     switch (kind) {
       case 'plan':
-      case 'replan':
+      case 'replan': {
+        const broken = planProblems(out.steps, view(record).repos.map((r) => r.name));
+        if (broken.length) {
+          refused.push(`${answer.text}: ${broken.join('; ')}`);
+          continue;
+        }
         record.append('plan', { plan: { summary: out.summary, steps: out.steps, ...(out.why ? { why: out.why } : {}) } });
         break;
+      }
       case 'implement':
         record.append('step-done', { step: Number(parts.step), agent: parts.agent, repo: parts.repo });
         break;
@@ -107,7 +113,7 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
         fresh.forEach((f, index) => {
           if (!blocking(f)) return;
           const place = placeOf({ node, agent: parts.agent!, repo: parts.repo!, index });
-          record.append('finding', { id: `F${++count}`, place, node, agent: parts.agent, repo: parts.repo, severity: f.severity, where: f.where, what: f.what });
+          record.append('finding', { id: `F${++count}`, place, launch: launch.id, node, agent: parts.agent, repo: parts.repo, severity: f.severity, where: f.where, what: f.what });
         });
         for (const n of low.slice(0, MAX_NOTES)) record.append('note-finding', { node, agent: parts.agent, where: n.where, what: n.what });
         record.append('checked', { node, agent: parts.agent, repo: parts.repo, ...(out.notRun ? { notRun: out.notRun } : {}) });
@@ -115,7 +121,9 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
       }
       case 'verdict':
         for (const [named, v] of Object.entries<any>(out.verdicts)) {
-          const found = view(record).findings.find((f) => f.id === named || f.place === named);
+          // A place is the same in every launch that runs the check: it names only a finding this launch reported.
+          const all = view(record).findings;
+          const found = all.find((f) => f.id === named) ?? all.findLast((f) => f.place === named && f.launch === launch.id);
           if (!found?.open) continue;
           const id = found.id;
           if (v.refutedBy && LOCATION.test(String(v.refutedBy))) record.append('verdict', { id, verdict: 'refuted', evidence: v.refutedBy });
@@ -138,7 +146,7 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
   }
 
   const after = view(record);
-  const unfinished = (launch.args.nodes as string[]).filter((node) => node !== 'fix' && !after.finished(node));
+  const unfinished = launch.leg === 'build' ? owedNodes(after.owed) : launch.leg === 'plan' && !after.finished('plan') ? ['plan'] : [];
   record.append('ingested', { launch: launch.id, took, refused });
   return { took, refused, unfinished };
 }
