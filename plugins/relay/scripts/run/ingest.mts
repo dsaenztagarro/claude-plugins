@@ -146,7 +146,10 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
   }
 
   const after = view(record);
-  const unfinished = (launch.args.nodes as string[]).filter((node) => node !== 'fix' && !after.finished(node));
+  const unfinished = [
+    ...(launch.args.nodes as string[]).filter((node) => node !== 'fix' && !after.finished(node)),
+    ...(after.unverified().length ? ['verdicts'] : []),
+  ];
   record.append('ingested', { launch: launch.id, took, refused });
   return { took, refused, unfinished };
 }

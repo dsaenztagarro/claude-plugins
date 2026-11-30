@@ -55,7 +55,7 @@ export function runtime(answerer: Answerer, r: Run | null = null) {
   return { rt, calls, timeline };
 }
 
-const places = (prompt: string) => [...prompt.matchAll(/^- (\S+:\S+:\S+:\d+) \(/gm)].map((m) => m[1]!);
+const places = (prompt: string) => [...prompt.matchAll(/^- (\S+:\S+:\S+:\d+|F\d+) \(/gm)].map((m) => m[1]!);
 const ids = (prompt: string) => [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => m[1]!);
 
 /**
@@ -105,7 +105,7 @@ export function argsFor(overrides: Partial<Args> = {}): Args {
     folder: '/runs/12', scripts: '/plugin/scripts',
     repos: [{ name: 'api', worktree: '/runs/12/ws/api', base: 'b0' }],
     paths: { brief: '/runs/12/brief', plan: '/runs/12/plan', gate: '/runs/12/gate', ws: '/runs/12/ws' },
-    plan: null, done: [], findings: [], gate: null,
+    plan: null, done: [], findings: [], unverified: [], gate: null,
     counters: { gateRound: 0, rounds: { verify: 0, review: 0, judge: 0, prove: 0 }, progressed: PROGRESSED },
     notes: { plan: [], fix: [] },
     ...overrides,

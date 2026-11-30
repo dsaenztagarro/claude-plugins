@@ -193,6 +193,26 @@ describe('across launches', () => {
     expect(view(r.record).rounds('verify')).toBe(1);
   });
 
+  test('a blocking finding no verifier answered is verified by the next launch before the run can finish', async () => {
+    const r = started({ straight: true });
+    await leg(r, world(r));
+    const cut = await leg(r, world(r, { check: reviewed, verdict: () => null }));
+    expect(cut.result.stopped).toBe('verdict:1 gave no answer');
+    expect(view(r.record).nextLeg).toBe('build');
+    const verified = await leg(r, world(r));
+    expect(labels(verified.calls)).toEqual(['verdict:1']);
+    expect(verified.calls[0]!.prompt).toContain('- F1 (high, reviewer) a.rb:1: the total is wrong');
+    expect(view(r.record).fixable().map((f) => f.id)).toEqual(['F1']);
+
+    const s = started({ straight: true });
+    await leg(s, world(s));
+    const proverDies: Answerer = (label) => (label.parts.agent === 'prover' ? null : reviewed(label, ''));
+    await leg(s, world(s, { check: proverDies }));
+    const proved = await leg(s, world(s));
+    expect(labels(proved.calls)).toEqual(['check:prove:prover:all', 'verdict:1']);
+    expect(view(s.record).fixable().map((f) => f.id)).toEqual(['F1']);
+  });
+
   test('a fix round cut short before its recheck leaves its node the rounds it has left', async () => {
     const r = started({ straight: true });
     await leg(r, world(r));

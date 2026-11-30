@@ -83,6 +83,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     plan: v.plan,
     done: v.stepsDone,
     findings: v.fixable().map(handed),
+    unverified: v.unverified().map(handed),
     gate: v.latest && v.gate ? { round: v.latest.round, green: v.latest.green, fixable: v.gate.fixable, stalled: v.gate.stalled } : null,
     counters: {
       gateRound: record.roundsEver(),

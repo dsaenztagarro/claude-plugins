@@ -140,7 +140,9 @@ async function buildLeg(c: Conductor): Promise<void> {
     await c.gateRounds();
   }
   const fresh = await c.checks(CHECK_NODES.filter((node) => nodes.has(node)));
-  await c.verify(fresh, 1);
+  // A finding an earlier launch raised and no verifier answered is verified now, by its id.
+  const owed = c.args.unverified.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
+  await c.verify([...fresh, ...owed], 1);
 }
 
 async function fixLeg(c: Conductor): Promise<void> {

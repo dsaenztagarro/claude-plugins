@@ -22,6 +22,7 @@ export interface Args {
   plan: { summary: string; steps: PlanStep[]; why?: string } | null;
   done: number[];
   findings: Handed[];
+  unverified: Handed[];
   gate: { round: number; green: boolean; fixable: boolean; stalled: boolean } | null;
   counters: { gateRound: number; rounds: Record<string, number>; progressed: Record<string, boolean> };
   notes: { plan: string[]; fix: string[] };
@@ -30,6 +31,8 @@ export interface Args {
 const object = (value: unknown): value is Record<string, any> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown) => typeof value === 'string' && value.length > 0;
 const count = (value: unknown) => Number.isInteger(value) && (value as number) >= 0;
+const handed = (value: unknown) => Array.isArray(value)
+  && value.every((f) => object(f) && ['id', 'node', 'agent', 'repo', 'severity', 'where', 'what'].every((k) => typeof f[k] === 'string'));
 const texts = (value: unknown) => Array.isArray(value) && value.every((v) => typeof v === 'string');
 
 const CHECKS: Record<keyof Args, (value: any, all: Record<string, any>) => boolean> = {
@@ -45,7 +48,8 @@ const CHECKS: Record<keyof Args, (value: any, all: Record<string, any>) => boole
   paths: (v) => object(v) && ['brief', 'plan', 'gate', 'ws'].every((k) => text(v[k])),
   plan: (v, all) => (v === null ? all.leg === 'plan' : object(v) && Array.isArray(v.steps)),
   done: (v) => Array.isArray(v) && v.every(count),
-  findings: (v) => Array.isArray(v) && v.every((f) => object(f) && ['id', 'node', 'agent', 'repo', 'severity', 'where', 'what'].every((k) => typeof f[k] === 'string')),
+  findings: (v) => handed(v),
+  unverified: (v) => handed(v),
   gate: (v) => v === null || (object(v) && count(v.round) && typeof v.green === 'boolean' && typeof v.fixable === 'boolean' && typeof v.stalled === 'boolean'),
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ['verify', ...CHECK_NODES].every((n) => count(v.rounds[n]))
     && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === 'boolean'),

@@ -69,6 +69,8 @@ export interface View {
   open(node?: string): Finding[];
   /** The open findings a fixer may take: the verifier upheld each, and none is a question for the developer. */
   fixable(node?: string): Finding[];
+  /** The open findings no verifier has answered yet: not known to hold, and not known not to. */
+  unverified(): Finding[];
   /** The gate is red by the change's own steps and a fix round for it may still run. */
   gateToFix: boolean;
   /** The gate as its next fix round would see it, or null before it ran. */
@@ -131,6 +133,7 @@ export function view(record: RunRecord): View {
   });
   const openOf = (node?: string) => findings.filter((f) => f.open && (node === undefined || f.node === node));
   const fixable = (node?: string) => openOf(node).filter((f) => f.verdict === 'holds');
+  const unverified = () => openOf().filter((f) => f.verdict === undefined);
   const roundsOf = (node: string) => fixRounds.filter((f) => f.node === node).length;
 
   /** Whether the node's last fix round showed progress; true before its first. */
@@ -163,7 +166,8 @@ export function view(record: RunRecord): View {
     if (isCheckNode(node)) return dueIn(node, repos.map((r) => r.name)).every((due) => checked.some((e) => e.node === node && e.agent === due.agent && e.repo === due.repo));
     return false;
   };
-  const complete = (leg: Leg) => leg === 'fix' || LEG_NODES[leg].every(finished);
+  // A build leg is complete only once every blocking finding it raised has a verdict.
+  const complete = (leg: Leg) => leg === 'fix' || (LEG_NODES[leg].every(finished) && (leg !== 'build' || unverified().length === 0));
 
   // Only a fix round's own movement ends the gate's rounds: one run again with nothing changed is not a fix round.
   const gateState: GateState | null = latest
@@ -211,6 +215,6 @@ export function view(record: RunRecord): View {
   return {
     key: record.key, terms, repos, ended, plan, stepsDone: [...done].sort((a, b) => a - b), launch, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
-    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, gateToFix, gate: gateState, nodesToFix, node: nodeState, nextLeg, waitingAt, checkpointDue, state,
+    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, unverified, gateToFix, gate: gateState, nodesToFix, node: nodeState, nextLeg, waitingAt, checkpointDue, state,
   };
 }

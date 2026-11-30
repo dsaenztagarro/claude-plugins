@@ -197,6 +197,7 @@ var progressed = (moved, fixed) => fixed === null || moved === true && fixed > 0
 var object = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var text2 = (value) => typeof value === "string" && value.length > 0;
 var count = (value) => Number.isInteger(value) && value >= 0;
+var handed = (value) => Array.isArray(value) && value.every((f) => object(f) && ["id", "node", "agent", "repo", "severity", "where", "what"].every((k) => typeof f[k] === "string"));
 var texts = (value) => Array.isArray(value) && value.every((v) => typeof v === "string");
 var CHECKS = {
   key: text2,
@@ -211,7 +212,8 @@ var CHECKS = {
   paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text2(v[k])),
   plan: (v, all) => v === null ? all.leg === "plan" : object(v) && Array.isArray(v.steps),
   done: (v) => Array.isArray(v) && v.every(count),
-  findings: (v) => Array.isArray(v) && v.every((f) => object(f) && ["id", "node", "agent", "repo", "severity", "where", "what"].every((k) => typeof f[k] === "string")),
+  findings: (v) => handed(v),
+  unverified: (v) => handed(v),
   gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.fixable === "boolean" && typeof v.stalled === "boolean",
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ["verify", ...CHECK_NODES].every((n) => count(v.rounds[n])) && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === "boolean"),
   notes: (v) => object(v) && texts(v.plan) && texts(v.fix)
@@ -239,7 +241,7 @@ var header = (args2, label) => `Run ${args2.key}, launch ${args2.launch}. Your a
 var worktrees = (args2) => `Worktrees, each measured from its base commit:
 ${list(args2.repos.map((r) => `${r.name}: ${r.worktree} (base ${r.base})`))}`;
 var steps = (all) => list(all.map((s, i) => `${i}. ${s.agent} in ${s.repo}${s.module ? `/${s.module}` : ""}: ${s.step}`));
-var findings = (handed) => list(handed.map((f) => `${f.id} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}`));
+var findings = (handed2) => list(handed2.map((f) => `${f.id} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}`));
 var plan2 = (args2, label, problems) => lines(
   header(args2, label),
   `The ticket and its signed-off design: ${args2.paths.brief}.`,
@@ -285,19 +287,19 @@ var verdict = (args2, label, fresh) => lines(
   `Verify each finding against the code, named by its place:
 ${list(fresh.map((f) => `${f.place} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}`))}`
 );
-var fix = (args2, label, node, handed) => lines(
+var fix = (args2, label, node, handed2) => lines(
   header(args2, label),
   worktrees(args2),
   `Fix the ${node} node's open findings, by id:
-${findings(handed)}`,
+${findings(handed2)}`,
   args2.notes.fix.length > 0 && `The developer's notes for the fixer:
 ${list(args2.notes.fix)}`
 );
-var recheck = (args2, label, node, handed) => lines(
+var recheck = (args2, label, node, handed2) => lines(
   header(args2, label),
   worktrees(args2),
   `A fixer has just worked on these findings of the ${node} node. Say of each, by id, whether the code now fixes it or it is still open:
-${findings(handed)}`
+${findings(handed2)}`
 );
 
 // legs.mts
@@ -403,7 +405,8 @@ async function buildLeg(c) {
     await c.gateRounds();
   }
   const fresh = await c.checks(CHECK_NODES.filter((node) => nodes.has(node)));
-  await c.verify(fresh, 1);
+  const owed = c.args.unverified.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
+  await c.verify([...fresh, ...owed], 1);
 }
 async function fixLeg(c) {
   await c.gateRounds();
@@ -411,26 +414,26 @@ async function fixLeg(c) {
     let open = c.args.findings.filter((f) => f.node === node);
     while (mayFixNode(c.nodes[node], c.args.rounds)) {
       const round = c.nodes[node].rounds + 1;
-      const handed = open;
-      await c.ask("fix", { node, round }, (label) => fix(c.args, label, node, handed), "Fix");
+      const handed2 = open;
+      await c.ask("fix", { node, round }, (label) => fix(c.args, label, node, handed2), "Fix");
       const gate2 = await c.gate();
       if (gate2.moved) c.movedByFix = true;
-      const fixed = await recheck2(c, node, round, handed);
-      open = handed.filter((f) => !fixed.has(f.id));
+      const fixed = await recheck2(c, node, round, handed2);
+      open = handed2.filter((f) => !fixed.has(f.id));
       c.nodes[node] = { open: open.length, rounds: round, progressed: progressed(gate2.moved, fixed.size) };
     }
   }
   await c.gateRounds();
   if (c.movedByFix) await c.verify(await c.checks(["prove"]), 2);
 }
-async function recheck2(c, node, round, handed) {
+async function recheck2(c, node, round, handed2) {
   const groups = /* @__PURE__ */ new Map();
-  for (const f of handed) {
+  for (const f of handed2) {
     const key = `${recheckerOf(f)}:${f.repo}`;
     groups.set(key, [...groups.get(key) ?? [], f]);
   }
   const answers = await c.all([...groups.values()].map((group) => () => c.ask("recheck", { node, agent: recheckerOf(group[0]), repo: group[0].repo, round }, (label) => recheck(c.args, label, node, group), "Fix")), "the rechecks");
-  const ids = new Set(handed.map((f) => f.id));
+  const ids = new Set(handed2.map((f) => f.id));
   return new Set(answers.flatMap((a) => a.answers.filter((x) => x.status === "fixed" && ids.has(x.id)).map((x) => x.id)));
 }
 var LEGS2 = { plan: planLeg, build: buildLeg, fix: fixLeg };
