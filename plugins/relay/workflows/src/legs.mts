@@ -16,7 +16,7 @@ import type { Runtime } from './runtime.mts';
 
 export interface Result { key: string; launch: string; leg: string; asked: string[]; stopped?: string }
 
-/** A leg that cannot go on; the record's ingest says what is unfinished, and the session relaunches it. */
+/** A leg that cannot go on; the record's ingest says what is unfinished, and the session launches it again. */
 class Stopped extends Error {}
 
 /** A gate round as its agent answered it; `fixable` when a step is red on the change and green on its base. */
@@ -129,7 +129,7 @@ async function buildLeg(c: Conductor): Promise<void> {
     const steps = c.args.plan!.steps;
     await c.all(c.repos.map((repo) => async () => {
       for (const [index, step] of steps.entries()) {
-        if (step.repo !== repo) continue;
+        if (step.repo !== repo || c.args.done.includes(index)) continue;
         await c.ask('implement', { step: index, agent: step.agent, repo }, (label) => brief.implement(c.args, label, index), 'Implement');
       }
       return true;

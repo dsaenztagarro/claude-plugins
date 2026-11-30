@@ -210,6 +210,7 @@ var CHECKS = {
   repos: (v) => Array.isArray(v) && v.length > 0 && v.every((r) => object(r) && text2(r.name) && text2(r.worktree) && text2(r.base)),
   paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text2(v[k])),
   plan: (v, all) => v === null ? all.leg === "plan" : object(v) && Array.isArray(v.steps),
+  done: (v) => Array.isArray(v) && v.every(count),
   findings: (v) => Array.isArray(v) && v.every((f) => object(f) && ["id", "node", "agent", "repo", "severity", "where", "what"].every((k) => typeof f[k] === "string")),
   gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.fixable === "boolean" && typeof v.stalled === "boolean",
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ["verify", ...CHECK_NODES].every((n) => count(v.rounds[n])) && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === "boolean"),
@@ -391,7 +392,7 @@ async function buildLeg(c) {
     const steps2 = c.args.plan.steps;
     await c.all(c.repos.map((repo) => async () => {
       for (const [index, step] of steps2.entries()) {
-        if (step.repo !== repo) continue;
+        if (step.repo !== repo || c.args.done.includes(index)) continue;
         await c.ask("implement", { step: index, agent: step.agent, repo }, (label) => implement(c.args, label, index), "Implement");
       }
       return true;

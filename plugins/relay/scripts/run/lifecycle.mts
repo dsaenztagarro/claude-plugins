@@ -50,8 +50,9 @@ const handed = (f: Finding) => ({ id: f.id, node: f.node, agent: f.agent, repo: 
 
 /**
  * The arguments of the next launch, drawn once: the workflow is started with exactly these, and ingest refuses
- * a launch started with others. A leg left unfinished, or a launch printed and never started, is launched again
- * with the arguments it had, so the workflow resumes it instead of starting over.
+ * a launch started with others. A launch printed and never started is printed again. A leg left unfinished is a
+ * new launch drawn from the record as it stands, its rounds spent and its steps done, since a workflow can be
+ * resumed only in the session that started it.
  */
 export function args(record: RunRecord, scripts: string): Record<string, unknown> {
   const v = view(record);
@@ -59,17 +60,15 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
   const last = v.launch;
   if (last && !last.ingested && !last.started) return last.event.args;
   if (last && !last.ingested) throw new Refused(`launch ${last.event.id} has not been ingested: \`run-record.mts ingest ${record.key}\` first`);
-  if (last && !v.complete(last.event.leg)) {
-    record.append('relaunch', { id: last.event.id });
-    return last.event.args;
-  }
   if (v.checkpointDue) throw new Refused(`the ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${record.key} ${v.checkpointDue}\`, and stop for the developer`);
   const leg = v.nextLeg;
   if (leg === null) throw new Refused(`nothing is left for the workflow: publish, then \`run-record.mts close ${record.key}\``);
   if (!v.repos.length) throw new Refused(`no worktree is recorded: \`run-record.mts cloned ${record.key} <repo>=<base>...\` first`);
   const id = crypto.randomBytes(6).toString('hex');
   // The plan leg always plans: a replan is asked for after the first plan finished its node.
-  const nodes = leg === 'build' ? LEG_NODES[leg].filter((node) => !v.finished(node)) : [...LEG_NODES[leg]];
+  // A build launch runs from its first unfinished node on: a node counts only after the ones before it.
+  const from = LEG_NODES[leg].findIndex((node) => !v.finished(node));
+  const nodes = leg === 'build' ? (from < 0 ? [] : LEG_NODES[leg].slice(from)) : [...LEG_NODES[leg]];
   const built: Record<string, unknown> = {
     key: record.key,
     launch: id,
@@ -82,6 +81,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     repos: v.repos,
     paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws },
     plan: v.plan,
+    done: v.stepsDone,
     findings: v.fixable().map(handed),
     gate: v.latest && v.gate ? { round: v.latest.round, green: v.latest.green, fixable: v.gate.fixable, stalled: v.gate.stalled } : null,
     counters: {
@@ -157,7 +157,7 @@ export function next(record: RunRecord): string {
   const call = `${PLUGIN}:${WORKFLOW}`;
   if (last && !last.ingested && !last.started) return `Launch ${last.event.id} (${last.event.leg}) was printed and never started: \`run-record.mts args ${record.key}\` prints its arguments again; start ${call} with them.`;
   if (last && !last.ingested) return `Launch ${last.event.id} (${last.event.leg}) is not ingested: \`run-record.mts ingest ${record.key}\`.`;
-  if (last && !v.complete(last.event.leg)) return `The ${last.event.leg} leg is not finished: \`run-record.mts args ${record.key}\` prints its arguments again; resume ${call} with them and its run id.`;
+  if (last && !v.complete(last.event.leg)) return `The ${last.event.leg} leg stopped before it finished: launch it again, starting ${call} with the arguments \`run-record.mts args ${record.key}\` prints.`;
   if (!v.repos.length) return `No worktree is recorded: add one per repository, then \`run-record.mts cloned ${record.key} <repo>=<base>...\`.`;
   if (v.checkpointDue) return `The ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${record.key} ${v.checkpointDue}\`, then stop for the developer.`;
   return v.nextLeg

@@ -176,6 +176,23 @@ describe('across launches', () => {
     expect(state(r.record)).toBe('finished');
   });
 
+  test('a leg launched again after it stopped is a new launch, handed the rounds and steps the record already holds', async () => {
+    const r = started({ straight: true, rounds: 1 });
+    await leg(r, world(r));
+    let n = 50;
+    const breaks: Answerer = () => (write(r.worktree, { broken: 'x', 'a.rb': `total = ${++n}\n` }), { summary: 'done' });
+    const tries: Answerer = () => (write(r.worktree, { 'a.rb': `total = ${++n}\n` }), { summary: 'tried' });
+    const judgeDies: Answerer = (label) => (label.parts.agent === 'judge' ? null : { findings: [] });
+    const first = await leg(r, world(r, { implement: breaks, fix: tries, check: judgeDies }));
+    expect(first.result.stopped).toBe('the checks did not all finish');
+
+    const again = await leg(r, world(r, { implement: breaks, fix: tries }));
+    expect(again.printed.launch).not.toBe(first.printed.launch);
+    expect(again.printed.counters).toMatchObject({ rounds: { verify: 1 } });
+    expect(kinds(again.calls).filter((k) => k === 'implement' || k === 'fix')).toEqual([]);
+    expect(view(r.record).rounds('verify')).toBe(1);
+  });
+
   test('a fix round cut short before its recheck leaves its node the rounds it has left', async () => {
     const r = started({ straight: true });
     await leg(r, world(r));

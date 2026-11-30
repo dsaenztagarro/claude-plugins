@@ -37,10 +37,10 @@ export interface GateRound {
  */
 export interface FixRound { node: string; round: number; moved: boolean | null }
 
-/** The latest launch, as its current attempt stands: a relaunch starts a new attempt of the same launch. */
+/** The latest launch, and where in the pass it was printed. */
 export interface Launch {
   event: Event;
-  /** Where in the pass the current attempt began: what comes before belongs to an earlier one. */
+  /** Where in the pass it was printed: what comes before belongs to an earlier launch. */
   since: number;
   ingested: boolean;
   started: Event | null;
@@ -52,6 +52,8 @@ export interface View {
   repos: Repo[];
   ended: 'closed' | 'abandoned' | null;
   plan: { summary: string; steps: unknown[]; why?: string } | null;
+  /** The plan's steps already done, by index. */
+  stepsDone: number[];
   launch: Launch | null;
   /** The latest gate round of the pass, whoever ran it, or null. */
   latest: GateRound | null;
@@ -173,7 +175,7 @@ export function view(record: RunRecord): View {
   const nextLeg: Leg | null = !planned || replan ? 'plan' : !complete('build') ? 'build' : gateToFix || nodesToFix.length ? 'fix' : null;
 
   const printed = last('launch');
-  const since = at(last('relaunch', (e) => e.id === printed?.id) ?? printed);
+  const since = at(printed);
   const after = (e: Event) => at(e) > since;
   const launch: Launch | null = printed
     ? {
@@ -185,7 +187,7 @@ export function view(record: RunRecord): View {
     : null;
 
   // A launch is what leaves a checkpoint.
-  const leftBy = pass.findLast((e) => e.event === 'checkpoint' || e.event === 'launch' || e.event === 'relaunch');
+  const leftBy = pass.findLast((e) => e.event === 'checkpoint' || e.event === 'launch');
   const waitingAt: Checkpoint | null = leftBy?.event === 'checkpoint' ? leftBy.checkpoint : null;
 
   let checkpointDue: Checkpoint | null = null;
@@ -207,7 +209,7 @@ export function view(record: RunRecord): View {
   for (const e of of('developer-note')) developerNotes[e.checkpoint as Checkpoint].push(e.text);
 
   return {
-    key: record.key, terms, repos, ended, plan, launch, latest, fixRounds, findings,
+    key: record.key, terms, repos, ended, plan, stepsDone: [...done].sort((a, b) => a - b), launch, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
     developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, gateToFix, gate: gateState, nodesToFix, node: nodeState, nextLeg, waitingAt, checkpointDue, state,
   };

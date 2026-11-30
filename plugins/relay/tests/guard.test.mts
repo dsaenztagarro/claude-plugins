@@ -154,8 +154,8 @@ describe('ending a turn', () => {
   });
 });
 
-describe('a relaunched leg', () => {
-  test('a relaunched leg is held until it is ingested again', async () => {
+describe('a leg launched again', () => {
+  test('a leg launched again after it stopped is held until it is ingested', async () => {
     const r = run({ straight: true });
     planLeg(r);
     const judgeDies: Answerer = (label) => (label.parts.agent === 'judge' ? null : { findings: [], notes: [] });

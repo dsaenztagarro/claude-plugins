@@ -87,14 +87,16 @@ describe('the legs', () => {
     expect(r.record.of('launch')).toHaveLength(1);
   });
 
-  test('a leg left unfinished is launched again with the arguments it had', () => {
+  test('a leg left unfinished is launched again as a new launch, drawn from the record as it stands', () => {
     const r = run({ straight: true });
     planLeg(r);
     const first = launched(r);
     expect(first.leg).toBe('build');
-    expect(nextLeg(r.record)).toBe('build');
     r.record.append('ingested', { launch: first.launch, took: [], refused: [] });
-    expect(launched(r)).toEqual(first);
+    expect(next(r.record)).toMatch(/^The build leg stopped before it finished: launch it again/);
+    const again = launched(r);
+    expect(again).toMatchObject({ leg: 'build', done: [] });
+    expect(again.launch).not.toBe(first.launch);
   });
 });
 
@@ -158,7 +160,7 @@ describe('closing', () => {
     write(r.worktree, { 'a.rb': 'total = 2\n' });
     answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false });
     take(r);
-    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the run is not finished: the build leg is not finished: `run-record.mts args 12` prints its arguments again; resume relay:build-nodes with them and its run id.']);
+    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the run is not finished: the build leg stopped before it finished: launch it again, starting relay:build-nodes with the arguments `run-record.mts args 12` prints.']);
   });
 
   test('a gate round or a check from before the plan\'s last step does not count for the change', () => {
