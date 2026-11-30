@@ -18,7 +18,7 @@ import { GitFailure, git, head } from './run/git.mts';
 import { scriptHash } from './run/ingest.mts';
 import { next, publishRefusal, pushRefusal } from './run/lifecycle.mts';
 import { PLUGIN } from './run/model.mts';
-import { runOfPath, runs, scriptOwned, type RunRecord } from './run/record.mts';
+import { openRuns, runOfPath, scriptOwned, type RunRecord } from './run/record.mts';
 import { view } from './run/view.mts';
 
 export type Decision = Record<string, unknown> | null;
@@ -64,9 +64,9 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function runActedOn(command: string, cwd: string): RunRecord | null {
   for (const folder of foldersOf(command, cwd)) {
     const found = runOfPath(folder);
-    if (found && !view(found.record).ended) return found.record;
+    if (found) return found.record;
   }
-  return runs(cwd).filter((r) => !view(r).ended).find((r) => view(r).repos.some((repo) => {
+  return openRuns(cwd).find((r) => view(r).repos.some((repo) => {
     const branch = branchOf(repo.worktree);
     return branch !== null && new RegExp(`(?<![\\w./-])${escaped(branch)}(?![\\w./-])`).test(command);
   })) ?? null;
@@ -75,12 +75,12 @@ function runActedOn(command: string, cwd: string): RunRecord | null {
 const heads = (record: RunRecord) => Object.fromEntries(view(record).repos.map((r) => [r.name, head(r.worktree)]));
 
 /** The run whose latest launch has this id. */
-const launchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? runs(cwd).find((r) => view(r).launch?.event.id === id) ?? null : null);
+const launchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? openRuns(cwd).find((r) => view(r).launch?.event.id === id) ?? null : null);
 
 /** The runs still open with a launch started and not yet ingested. */
-const reading = (cwd: string) => runs(cwd).filter((r) => {
-  const v = view(r);
-  return !v.ended && v.launch !== null && v.launch.started !== null && !v.launch.ingested;
+const reading = (cwd: string) => openRuns(cwd).filter((r) => {
+  const launch = view(r).launch;
+  return launch !== null && launch.started !== null && !launch.ingested;
 });
 
 function recorded(event: any, cwd: string): Decision {

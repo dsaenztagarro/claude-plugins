@@ -161,6 +161,9 @@ export function runs(cwd: string): RunRecord[] {
     .flatMap((entry) => readable(path.join(folder, entry.name)) ?? []);
 }
 
+/** The runs below the nearest folder that holds runs that are neither closed nor abandoned: the only ones a guard acts on. */
+export const openRuns = (cwd: string): RunRecord[] => runs(cwd).filter((record) => record.ended() === null);
+
 /** Whether a path is one of a run's files that only the plugin's scripts write: the record, and the gate's results. */
 export function scriptOwned(file: string): boolean {
   const parts = path.resolve(file).split(path.sep).map((part) => part.toLowerCase());
@@ -171,10 +174,10 @@ export function scriptOwned(file: string): boolean {
   return (inRun.length === 1 && inRun[0] === path.basename(own.record)) || inRun[0] === path.basename(own.gate);
 }
 
-/** The run, and its repository, whose worktree holds a path; null for a path in none. */
+/** The open run, and its repository, whose worktree holds a path; null for a path in none. */
 export function runOfPath(file: string): { record: RunRecord; repo: Repo } | null {
   const resolved = path.resolve(file);
-  for (const record of runs(resolved)) {
+  for (const record of openRuns(resolved)) {
     const repo = record.repos().find((r) => resolved === r.worktree || resolved.startsWith(`${r.worktree}${path.sep}`));
     if (repo) return { record, repo };
   }

@@ -155,6 +155,12 @@ describe('ending a turn', () => {
 });
 
 describe('an ended run', () => {
+  test('the guards act only on open runs, listed in one place', () => {
+    const source = fs.readFileSync(path.join(plugin, 'scripts', 'guard.mts'), 'utf-8');
+    expect(source).toMatch(/\bopenRuns\(/);
+    expect(source.match(/(?<![\w.])runs\(|\.ended\b/g) ?? []).toEqual([]);
+  });
+
   test('an abandoned run holds no turn, whatever launch it left', () => {
     const r = run({ straight: true });
     planLeg(r);
