@@ -17,6 +17,7 @@ let __result;
 
 // ../../scripts/run/model.mts
 var PLUGIN = "relay";
+var shellWord = (word) => /^[\w.,:/@%+=-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 var ROUNDS_CAP = 9;
 var CHECK_NODES = ["review", "judge", "prove"];
 var ORDER = ["clone", "plan", "implement", "verify", ...CHECK_NODES, "publish"];
@@ -215,7 +216,8 @@ var CHECKS = {
   owed: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === "boolean" && texts(v.checks) && handed(v.verify),
   gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.fixable === "boolean" && typeof v.stalled === "boolean",
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ["verify", ...CHECK_NODES].every((n) => count(v.rounds[n])) && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === "boolean"),
-  notes: (v) => object(v) && texts(v.plan) && texts(v.fix)
+  notes: (v) => object(v) && texts(v.plan) && texts(v.fix),
+  refusal: texts
 };
 function validate(raw) {
   if (!object(raw)) throw new Error("relay:build-nodes is started with the arguments `run-record.mts args <key>` prints, and it was given none");
@@ -262,7 +264,7 @@ ${steps(args2.plan.steps)}`,
 );
 var gate = (args2, label, round) => lines(
   header(args2, label),
-  `Run the gate's round ${round}, with the Bash tool's longest timeout (600000): cd "${args2.folder}" && node "${args2.scripts}/gate.mts" round ${args2.key}`,
+  `Run the gate's round ${round}, with the Bash tool's longest timeout (600000): cd "${args2.folder}" && node "${args2.scripts}/gate.mts" round ${shellWord(args2.key)}`,
   "If the call is moved to the background, run the same command again: it waits for the round already running. Answer only from the JSON a round printed.",
   `Answer green and moved as the JSON it prints says them, and fixable as whether its problems list is not empty. If it printed a round other than ${round}, say so in the summary.`
 );
@@ -378,7 +380,7 @@ var Conductor = class {
 };
 async function planLeg(c) {
   const kind = c.args.plan ? "replan" : "plan";
-  let problems = [];
+  let problems = [...c.args.refusal];
   for (let attempt = 0; attempt < 2; attempt++) {
     const answer2 = await c.ask(kind, {}, (label) => plan2(c.args, label, problems), "Plan");
     const shape = conforms(ANSWERS[kind], answer2);

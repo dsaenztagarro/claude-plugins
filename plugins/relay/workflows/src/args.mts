@@ -26,6 +26,8 @@ export interface Args {
   gate: { round: number; green: boolean; fixable: boolean; stalled: boolean } | null;
   counters: { gateRound: number; rounds: Record<string, number>; progressed: Record<string, boolean> };
   notes: { plan: string[]; fix: string[] };
+  /** Why the last plan was refused at ingest, for the planner of a plan leg launched after it. */
+  refusal: string[];
 }
 
 const object = (value: unknown): value is Record<string, any> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -53,6 +55,7 @@ const CHECKS: Record<keyof Args, (value: any, all: Record<string, any>) => boole
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ['verify', ...CHECK_NODES].every((n) => count(v.rounds[n]))
     && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === 'boolean'),
   notes: (v) => object(v) && texts(v.plan) && texts(v.fix),
+  refusal: texts,
 };
 
 /** The arguments as the record printed them; anything else is refused with what is wrong. */

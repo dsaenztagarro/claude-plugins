@@ -81,6 +81,7 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
     const wrong = conforms(ANSWERS[kind], out);
     if (wrong) {
       refused.push(`${answer.text}: ${wrong}`);
+      if (kind === 'plan' || kind === 'replan') record.append('plan-refused', { launch: launch.id, problems: [wrong] });
       continue;
     }
     switch (kind) {
@@ -89,6 +90,7 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
         const broken = planProblems(out.steps, view(record).repos.map((r) => r.name));
         if (broken.length) {
           refused.push(`${answer.text}: ${broken.join('; ')}`);
+          record.append('plan-refused', { launch: launch.id, problems: broken });
           continue;
         }
         record.append('plan', { plan: { summary: out.summary, steps: out.steps, ...(out.why ? { why: out.why } : {}) } });

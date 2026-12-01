@@ -1,0 +1,102 @@
+# relay
+
+A ticket whose design a person signed off, built to one pull request per repository, with a Workflow script conducting the middle of the run in legs and a person's checkpoint between them.
+
+```bash
+claude plugin marketplace add dsaenztagarro/claude-plugins
+claude plugin install relay@dsaenztagarro
+```
+
+| | Does |
+|---|---|
+| `/relay:design` | settles a ticket's design with you and writes it on the ticket as a `## Design` section — decisions, repositories, acceptance lines — signed off only on your word; for a bug, finds the cause and the failing test first. Changes no code |
+| `/relay:build` | builds a signed-off ticket: the plan, the implementation, the gate, the checks and the fix rounds in three workflow legs, then one pull request per repository and the run's status on the ticket. Never merges |
+
+`relay` is the same delivery pipeline as [`sdlc`](../sdlc/README.md), conducted the other way: `sdlc` runs every stage from the session, where each one can be seen and steered, and `relay` hands the stretch from the plan to the last check to a workflow, so the order is code and the agents' reports stay out of the session's context.
+The two are installed side by side so the same kind of ticket can be built both ways and compared on what each run records.
+
+It needs Node 22.18 or later, and each repository it builds needs a `relay.json` at its root: the steps that prove a change, and the subsystems they belong to. A session below no `.relay/runs` folder never runs Node.
+
+## How a run goes
+
+```
+ /relay:design <ticket>     questions, then "## Design" on the ticket, **Signed off:**
+        |
+        v
+ /relay:build <ticket>
+        |
+   session   intake -> preflight -> record start -> worktrees
+   leg 1     workflow: plan
+        |    <-- checkpoint: approve the plan, or a note that replans
+   leg 2     workflow: implement -> gate rounds -> checks -> verifier
+        |    <-- checkpoint: dismiss a finding, or a note for the fixer
+   leg 3     workflow: fix rounds -> prove again
+        |
+   session   publish: push + one pull request per repository -> close -> status on the ticket
+```
+
+A plan the run refuses — a step in a repository the ticket does not touch, code before its tests — stops at the plan checkpoint even on a straight run, and the plan launched after it is handed the refusal and your note.
+
+Every push and pull request goes through `run-record.mts publish`, which refuses until the gate ran on HEAD and every check finished. While a run is open below the session, a raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused, whatever repository it names.
+
+## Every way to call it
+
+### Design
+
+```bash
+/relay:design #12                 # issue 12 of this checkout's GitHub origin
+/relay:design 12                  # the same
+/relay:design api#12              # in a workspace: issue 12 of the api sub-folder's origin
+/relay:design acme/api#12         # that repository's issue, from anywhere
+/relay:design https://github.com/acme/api/issues/12
+/relay:design SHOP-41             # a Jira key, when a checkout's AGENTS.md names the project
+/relay:design                     # proposes the ticket the current branch names, and asks
+```
+
+A Jira key needs `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN`.
+A pull request, an epic or a closed ticket is refused, naming the command that applies: an epic names `/relay:design` for each of its children.
+
+### Build
+
+Every form above, and:
+
+```bash
+/relay:build #12                  # stops at the plan and the findings checkpoints
+/relay:build #12 --straight       # runs the three legs without stopping
+/relay:build #12 --rounds 3       # three fix rounds per node instead of two (0 to 9)
+/relay:build #12 --straight --rounds 0   # no fix rounds: findings go under Still open
+```
+
+A ticket with no signed-off design is refused before anything starts, naming `/relay:design`.
+
+### Picking a run back up
+
+A session that ended mid-run continues it with the same command: `/relay:build #12` finds the run's record and does what `run-record.mts next 'acme/api#12'` says, ingesting a leg the session never read and launching what is left, without asking any agent that already answered again.
+
+### Where to start a session
+
+As with `sdlc`: in the repository's checkout, or, for a ticket whose `### Repositories` lists several, in the folder that holds their checkouts. The run lives below it, in `.relay/runs/<ticket>/`, with one worktree per repository in `ws/`; your checkouts are never written.
+
+## A run's record against an `sdlc` build
+
+| | `/sdlc:build` | `/relay:build` |
+|---|---|---|
+| conducts the order | the session, from the skill's text | the record and a workflow, in code |
+| stops for a person | clarify questions and the design gate, before code | the plan and the findings checkpoints, between legs; the design is settled before, by `/relay:design` |
+| the agents' reports | land in the session's context | go to the record through hooks; the session reads only what `ingest` prints |
+| the gate | the project's `AGENTS.md` command, run by the session | `relay.json`'s steps, run by `gate.mts`, which writes each round's result against HEAD |
+| what is measured | the findings ledger: rounds per node, findings by id | `run-record.mts status`: each leg's wall-clock, rounds per node, findings raised, refuted, fixed, dismissed and left open, posted on the ticket |
+
+To compare them, build like tickets with each and read the status `relay` posts beside the ledger `sdlc` keeps.
+
+## The scripts
+
+| | |
+|---|---|
+| `item.mts` | resolves the argument to one ticket and its repositories, and refuses one it cannot use |
+| `gate.mts` | `preflight` checks each repository's `relay.json`; `round` runs a gate round |
+| `run-record.mts` | the run's record: `start`, `cloned`, `args`, `ingest`, `checkpoint`, `plan`, `note`, `dismiss`, `next`, `still-open`, `notes`, `status`, `publish`, `close`, `abandon` |
+
+The agents — planner, test-author, implementer, gate, reviewer, rules, security, judge, prover, verifier, fixer — are dispatched by the `build-nodes` workflow only.
+
+Its tests: `npm --prefix plugins/relay/dev ci && npm --prefix plugins/relay/dev test`.

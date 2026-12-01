@@ -112,7 +112,7 @@ class Conductor {
 
 async function planLeg(c: Conductor): Promise<void> {
   const kind = c.args.plan ? 'replan' : 'plan';
-  let problems: string[] = [];
+  let problems: string[] = [...c.args.refusal];
   for (let attempt = 0; attempt < 2; attempt++) {
     const answer = await c.ask(kind, {}, (label) => brief.plan(c.args, label, problems), 'Plan');
     const shape = conforms(ANSWERS[kind], answer);

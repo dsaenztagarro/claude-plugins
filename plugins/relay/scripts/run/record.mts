@@ -100,6 +100,15 @@ export class RunRecord {
     return this.events.filter((e) => e.event === 'start').length;
   }
 
+  /**
+   * The branch this pass's worktrees are cut on: one per pass, so an earlier pass's branch, kept locally or left on
+   * the remote after its pull request merged or closed, never collides with a later one's.
+   */
+  get branch(): string {
+    const slug = this.key.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '');
+    return `relay/${slug}${this.passes() > 1 ? `-${this.passes()}` : ''}`;
+  }
+
   get terms(): { kind: Kind; rounds: number; straight: boolean } {
     const start = this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')!;
     return { kind: start.kind, rounds: start.rounds, straight: start.straight === true };
@@ -172,16 +181,6 @@ export function scriptOwned(file: string): boolean {
   const inRun = parts.slice(at + 3);
   const own = layout('');
   return (inRun.length === 1 && inRun[0] === path.basename(own.record)) || inRun[0] === path.basename(own.gate);
-}
-
-/** The open run, and its repository, whose worktree holds a path; null for a path in none. */
-export function runOfPath(file: string): { record: RunRecord; repo: Repo } | null {
-  const resolved = path.resolve(file);
-  for (const record of openRuns(resolved)) {
-    const repo = record.repos().find((r) => resolved === r.worktree || resolved.startsWith(`${r.worktree}${path.sep}`));
-    if (repo) return { record, repo };
-  }
-  return null;
 }
 
 /** A key names one folder, even when it is an `owner/repo#N` reference. */

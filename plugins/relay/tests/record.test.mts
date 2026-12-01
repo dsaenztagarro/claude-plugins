@@ -3,14 +3,19 @@
 // Contract: the record alone decides the order of a run, so a session that
 // compacted or died picks it up from `next`, and a run cannot be closed over
 // a finding nobody named or a commit the gate never saw.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { round } from '../scripts/gate.mts';
+import { decide } from '../scripts/guard.mts';
 import { main } from '../scripts/run-record.mts';
 import { open } from '../scripts/run/findings.mts';
 import { Refused, args, checkpoint, checkpointDue, closeProblems, dismiss, namesStep, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
 import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
 import { CHECK_NODES, dueIn, labelOf } from '../scripts/run/model.mts';
+import { gate as gatePrompt } from '../workflows/src/prompts.mts';
+import { argsFor } from './workflow-harness.mts';
 import { FINDING, answer, buildLeg, folder, git, launched, planLeg, run, take, write } from './run-fixture.mts';
 
 const heads = (worktree: string) => ({ api: git(worktree, 'rev-parse', 'HEAD') });
@@ -294,3 +299,69 @@ describe('closing', () => {
     expect(state(find(cwd, '12')!)).toBe('abandoned');
   });
 });
+
+describe('a run\'s key', () => {
+  test('a run is keyed by its ticket\'s id, never by a reference relative to the folder', () => {
+    const cwd = folder();
+    const quiet = <T,>(fn: () => T): T => {
+      const [out, err] = [process.stdout.write, process.stderr.write];
+      process.stdout.write = process.stderr.write = (() => true) as typeof process.stdout.write;
+      try {
+        return fn();
+      } finally {
+        [process.stdout.write, process.stderr.write] = [out, err];
+      }
+    };
+    for (const relative of ['12', '#12', 'api#12']) {
+      expect(quiet(() => main(['start', relative, '--kind', 'story'], cwd)), relative).toBe(2);
+      expect(find(cwd, relative), relative).toBeNull();
+    }
+    for (const id of ['acme/api#12', 'SHOP-41']) expect(quiet(() => main(['start', id, '--kind', 'story'], cwd)), id).toBe(0);
+  });
+});
+
+describe('a pass\'s branch', () => {
+  test('each pass is cut on a branch of its own, and a pass carried on keeps its branch', () => {
+    const cwd = folder();
+    const first = start(cwd, '#12', { kind: 'story' });
+    expect(first.branch).toBe('relay/12');
+    expect(start(cwd, '#12', { kind: 'story' }).branch).toBe('relay/12');
+    first.append('cloned', { bases: { api: 'b0' } });
+    first.append('abandoned', { why: 'blocked' });
+    expect(start(cwd, '#12', { kind: 'story' }).branch).toBe('relay/12-2');
+    expect(start(folder(), 'acme/api#12', { kind: 'bug' }).branch).toBe('relay/acme-api-12');
+  });
+});
+
+describe('the commands a run prints', () => {
+  // A ticket's key is the shell's comment or glob character as often as not: `#12`, `owner/repo#12`.
+  test('a command printed for a person or an agent passes the run\'s key to the shell unchanged', () => {
+    const passed = (command: string) => execFileSync('sh', ['-c', command.replace(/^\S+\.mts/, "printf '%s\\n'").replace(/<[^>]*>/g, 'placeholder')], { encoding: 'utf-8' }).split('\n')[1];
+    for (const key of ['#12', 'acme/api#12', 'it\'s-12']) {
+      const record = start(folder(), key, { kind: 'story' });
+      const raw = { hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: 's', cwd: record.folder, tool_input: { command: ['git', 'push'].join(' ') } };
+      const printed = [next(record), refusal(() => args(record, '/plugin/scripts')), String((decide(raw) as any).hookSpecificOutput.permissionDecisionReason)];
+      const commands = printed.flatMap((text) => [...text.matchAll(/`((?:run-record|gate)\.mts [^`]+)`/g)].map((m) => m[1]!));
+      expect(commands.length, key).toBeGreaterThanOrEqual(3);
+      for (const command of commands) expect(passed(command), command).toBe(key);
+      const gate = gatePrompt({ ...argsFor(), key }, 'gate:1', 1);
+      expect(passed(`gate.mts ${/&& node "[^"]+\/gate\.mts" (round .+)$/m.exec(gate)![1]!}`), gate).toBe(key);
+    }
+  });
+
+  test('no message spells a run\'s key into a command but through shellWord', () => {
+    const sources = ['scripts/guard.mts', 'scripts/run-record.mts', 'scripts/gate.mts', 'scripts/run/lifecycle.mts', 'scripts/run/publish.mts', 'workflows/src/prompts.mts'];
+    const bare = sources.flatMap((file) => fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf-8').split('\n')
+      .filter((line) => /\.mts"? [a-z-]+ \$\{(?:record\.key|args\.key|key|keys\[0\])\}/.test(line)).map((line) => `${file}: ${line.trim()}`));
+    expect(bare).toEqual([]);
+  });
+});
+
+const refusal = (fn: () => unknown): string => {
+  try {
+    fn();
+    return '';
+  } catch (error) {
+    return (error as Error).message;
+  }
+};

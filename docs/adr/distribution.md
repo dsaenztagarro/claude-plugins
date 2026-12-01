@@ -14,8 +14,8 @@ It also grew by accretion: commands with identical bodies under two names, skill
 
 ### The kit ships as Claude Code plugins from this repository's marketplace
 
-This repository is the public marketplace `dsaenztagarro`, with two plugins: `sdlc`, the delivery pipeline, and `ds`, the Claude Design handoff.
-They stay two because a project without a product-owned UI needs the pipeline and none of the design skills, and they meet at one seam: `/sdlc:build`'s design gate calls `/ds:handoff`, and nothing in `ds` calls back.
+This repository is the public marketplace `dsaenztagarro`, with three plugins: `sdlc`, the delivery pipeline, `ds`, the Claude Design handoff, and `relay`, the delivery pipeline conducted by a workflow.
+`sdlc` and `ds` stay two because a project without a product-owned UI needs the pipeline and none of the design skills, and they meet at one seam: `/sdlc:build`'s design gate calls `/ds:handoff`, and nothing in `ds` calls back.
 A public, project-agnostic plugin joins this marketplace with a `README.md` of its own in its directory; the root README indexes the plugins.
 A plugin is installed once per machine, every project on that machine reads the same copy, and `claude plugin update` moves them all.
 A project keeps only what is its own: its `AGENTS.md`, its path-scoped rules, and a skill only it uses.
@@ -61,11 +61,16 @@ A plugin's name is never a generic word, and is checked against the official mar
 A name is short, since every call types it, and kebab-case; `claude plugin validate` rejects a third party's `claude-` or `anthropic-` prefix.
 The design plugin is `ds`, after the `<project>-ds` design repository it works on, not `design`: Anthropic's knowledge-work marketplace ships a `design` plugin with its own `design-handoff` skill, and a marketplace plugin outranks a synced one of the same name, so one would hide the other.
 
-### A plugin can ship Workflow scripts, and ships none until real use needs one
+### A plugin can ship Workflow scripts; `sdlc` ships none, and `relay` is the pipeline that does
 
 A plugin's `workflows/` directory is discovered like its skills, and a script is invoked by its `meta.name` under the plugin's namespace, so a paused run is relaunched by name on any machine with the plugin.
-The pipeline ships none: `/sdlc:build` builds an epic one ticket at a time with plain subagents, since parallel writers buy wall-clock only and pay for it in alignment, coherence review and integration, and `/sdlc:review` splits a large change into one fresh reviewer per pull request.
-A workflow is written when real use shows a need these cannot hold, for that use.
+`sdlc` ships none: `/sdlc:build` builds an epic one ticket at a time with plain subagents, since parallel writers buy wall-clock only and pay for it in alignment, coherence review and integration, and `/sdlc:review` splits a large change into one fresh reviewer per pull request.
+
+`relay` conducts the same pipeline with a workflow, `build-nodes`, which runs the stretch from the plan to the last check where nobody is needed; the steps that need a person stay in the session.
+It is a whole pipeline of its own — agents, run record, gate, hooks — and not a second conductor over `sdlc`'s parts, because the comparison is between two pipelines and is measured by what a run records.
+It is a plugin apart, not a second skill in `sdlc`: one pipeline shipped as a skill and as a workflow under two names writes its rules twice, in prose and in code, and they drift.
+How it runs is the workflow-runs record.
+Its tracker and forge adapters are `sdlc`'s, copied, since a plugin installs only its own folder; a test holds the copies byte-identical. Its resolver is its own, since its refusals name `relay`'s commands.
 
 ### `sdlc` ships agents, two hooks and one Node script, to make fix rounds converge
 
@@ -112,9 +117,10 @@ A workflow stage that a later stage, or the calling session, already covers is r
 
 - **A plugin per concern, such as a separate `git` or `release` plugin.** Reopens when a project wants one of the pipeline's skills without the rest.
 - **A forge other than GitHub.** The forge port has one adapter, GitHub's, and the skills drive `gh`; another forge needs its adapter and the skills' forge lines. Reopens when an adopter on another forge asks.
-- **Hooks that enforce the pipeline's order:** no pull request before the checks finished, no push before the gate is green. A push guard is only as sound as the gate result it reads, and the gate is a command in each project's `AGENTS.md` that records nothing; until then the forge holds the order, with branch protection, required checks and draft pull requests. Reopens when `sdlc` has a gate that records its own result against HEAD.
+- **Which conductor one merged pipeline keeps:** the session's, as `sdlc` has it, or the workflow's, as `relay` has it. Both ship until the comparison settles it. Reopens once each has built ten tickets, on the status `relay` posts and the ledger `sdlc` keeps for like tickets.
+- **Hooks that enforce `sdlc`'s order:** no pull request before the checks finished, no push before the gate is green. A push guard is only as sound as the gate result it reads, and `sdlc`'s gate is a command in each project's `AGENTS.md` that records nothing; until then the forge holds the order, with branch protection, required checks and draft pull requests. `relay` has such a gate and such hooks. Reopens when `sdlc` has a gate that records its own result against HEAD.
 
 ## References
 
-`claude plugin validate .` checks both manifests and every skill, agent and workflow they ship.
-`npm --prefix plugins/sdlc/dev test` states the ledger's and the hooks' rules.
+`claude plugin validate .` checks every manifest and every skill, agent and workflow they ship.
+`npm --prefix plugins/sdlc/dev test` states the ledger's and the hooks' rules; `npm --prefix plugins/relay/dev test` states the run record's, the gate's, the workflow's and the hooks' rules.

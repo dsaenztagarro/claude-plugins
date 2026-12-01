@@ -8,6 +8,12 @@ export const PLUGIN = 'relay';
 export const RUNS = '.relay/runs';
 export const WORKFLOW = 'build-nodes';
 
+/**
+ * A word as a command line must spell it to pass it unchanged: a ticket's key such as `#12` or `owner/repo#12` starts a
+ * comment or a glob in a shell, so every command printed for a person or an agent names a key through this.
+ */
+export const shellWord = (word: string): string => (/^[\w.,:/@%+=-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
+
 export const KINDS = ['story', 'bug'] as const;
 export type Kind = typeof KINDS[number];
 

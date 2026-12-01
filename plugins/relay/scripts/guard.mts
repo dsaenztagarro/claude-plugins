@@ -4,9 +4,9 @@
 // record cannot see for itself: a build-nodes launch starting, each of its
 // agents' answers and each agent stopping. And it holds a session and its
 // agents to the run's rules: no hand edit of a file only the scripts write,
-// no push, merge or stash write by a plugin agent, no push before the gate
-// allows it, no pull request before the checks finished, no fixer outside the
-// workflow, and no turn ended with a launch left unread.
+// no push, merge or stash write by a plugin agent, no push or pull request
+// from the session but through the record's publish while a run is open, no
+// fixer outside the workflow, and no turn ended with a launch left unread.
 //
 // A workflow's agents are not dispatched through the Agent tool, so an Agent
 // call that names the fixer is always the session's own. An answer is matched
@@ -14,11 +14,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GitFailure, git, head } from './run/git.mts';
 import { scriptHash } from './run/ingest.mts';
-import { next, publishRefusal, pushRefusal } from './run/lifecycle.mts';
-import { PLUGIN } from './run/model.mts';
-import { openRuns, runOfPath, scriptOwned, type RunRecord } from './run/record.mts';
+import { next } from './run/lifecycle.mts';
+import { PLUGIN, shellWord } from './run/model.mts';
+import { openRuns, scriptOwned } from './run/record.mts';
 import { view } from './run/view.mts';
 
 export type Decision = Record<string, unknown> | null;
@@ -30,49 +29,14 @@ const block = (reason: string): Decision => ({ decision: 'block', reason });
 const ours = (agentType: unknown) => typeof agentType === 'string' && agentType.toLowerCase().startsWith(`${PLUGIN}:`);
 
 const PUSH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b/;
-const MERGE = /\bgh\s+pr\s+merge\b|\/pulls\/\d+\/merge\b/;
+const PR_MERGE = /\bgh\s+pr\s+merge\b/;
+const API_MERGE = /\/pulls\/\d+\/merge\b/;
 const STASH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+stash\b(?!\s+(?:list|show)\b)/;
-const PULL_REQUEST = /\bgh\s+pr\s+create\b|\bgh\s+api\b(?=[^\n]*(?:-X|--method)\s+POST)[^\n]*\/pulls\b(?!\/)/;
-
-const unquote = (word: string) => word.replace(/^(["'])(.*)\1$/, '$2');
-
-/** The folders a command acts in: the session's, and each one it changes to or names with `git -C`. */
-function foldersOf(command: string, cwd: string): string[] {
-  const named = [
-    ...[...command.matchAll(/(?:^|&&|;|\|\||\()\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)/g)].map((m) => m[1]!),
-    ...[...command.matchAll(/\bgit(?:\s+-c\s+\S+)*\s+-C\s+("[^"]+"|'[^']+'|\S+)/g)].map((m) => m[1]!),
-  ];
-  return [...named.map((word) => path.resolve(cwd, unquote(word))), cwd];
-}
-
-/** The branch a worktree is on, or null when it is on none. */
-function branchOf(worktree: string): string | null {
-  try {
-    return git(worktree, ['symbolic-ref', '--short', '-q', 'HEAD']) || null;
-  } catch (error) {
-    if (error instanceof GitFailure) return null;
-    throw error;
-  }
-}
-
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/**
- * The run a command would publish from: the one whose worktree it acts in, else the one whose worktree's branch it
- * names, as a push of that branch from another checkout or a pull request opened by its head does.
- */
-function runActedOn(command: string, cwd: string): RunRecord | null {
-  for (const folder of foldersOf(command, cwd)) {
-    const found = runOfPath(folder);
-    if (found) return found.record;
-  }
-  return openRuns(cwd).find((r) => view(r).repos.some((repo) => {
-    const branch = branchOf(repo.worktree);
-    return branch !== null && new RegExp(`(?<![\\w./-])${escaped(branch)}(?![\\w./-])`).test(command);
-  })) ?? null;
-}
-
-const heads = (record: RunRecord) => Object.fromEntries(view(record).repos.map((r) => [r.name, head(r.worktree)]));
+const PR_CREATE = /\bgh\s+pr\s+create\b/;
+const GH_API = /\bgh\s+api\b/;
+// A pull request opened through the API: a POST to a repository's pulls, which `gh api` makes once it is given a field.
+// Read on the text with its quotes, since the endpoint is often quoted.
+const API_PULLS = /\bgh\s+api\b(?![^\n]*(?:-X|--method)\s*=?\s*["']?GET\b)(?=[^\n]*(?:(?:-X|--method)\s*=?\s*["']?POST\b|\s(?:-[fF]|--field|--raw-field|--input)\b))[^\n]*\/pulls\b(?!\/)/;
 
 /** The run whose latest launch has this id. */
 const launchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? openRuns(cwd).find((r) => view(r).launch?.event.id === id) ?? null : null);
@@ -131,24 +95,34 @@ function guarded(event: any, cwd: string): Decision {
   return null;
 }
 
-function bash(command: string, event: any, cwd: string): Decision {
+/**
+ * What a shell command says, read in one place: `words` is the command a shell runs, with heredoc bodies and quoted
+ * words emptied, so a title or a note that says `git push` is not a push; `text` keeps the quotes, for what is only
+ * ever spelled inside an argument, such as an API endpoint. A command word is looked for in `words` alone.
+ */
+function read(command: string): { words: string; text: string } {
+  const text = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, (heredoc) => heredoc.slice(0, heredoc.indexOf('\n')));
+  return { words: text.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''"), text };
+}
+
+const opensPullRequest = ({ words, text }: { words: string; text: string }) =>
+  PR_CREATE.test(words) || (GH_API.test(words) && API_PULLS.test(text));
+
+function bash(raw: string, event: any, cwd: string): Decision {
+  const said = read(raw);
+  const command = said.words;
   if (ours(event.agent_type)) {
     if (PUSH.test(command)) return deny('Only the session that conducts the run pushes: leave the commit in the worktree.');
-    if (MERGE.test(command)) return deny('Nothing in a relay run merges a pull request: a person does.');
+    if (PR_MERGE.test(command) || (GH_API.test(command) && API_MERGE.test(said.text))) return deny('Nothing in a relay run merges a pull request: a person does.');
     if (STASH.test(command)) return deny('The stash is shared by every worktree of the checkout: commit the work instead, or leave it in the worktree.');
     return null;
   }
-  if (PUSH.test(command)) {
-    const record = runActedOn(command, cwd);
-    const reason = record && pushRefusal(record, heads(record));
-    if (reason) return deny(`${record!.key} may not be pushed yet: ${reason}`);
-  }
-  if (PULL_REQUEST.test(command)) {
-    const record = runActedOn(command, cwd);
-    const reason = record && publishRefusal(record);
-    if (reason) return deny(`${record!.key}'s pull request may not be opened yet: ${reason}`);
-  }
-  return null;
+  if (!PUSH.test(command) && !opensPullRequest(said)) return null;
+  // Which run a command belongs to cannot be read from its text, so every open run below the session holds it.
+  const open = openRuns(cwd);
+  if (!open.length) return null;
+  const keys = open.map((r) => r.key);
+  return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} --title "<title>" <repo>=<body file>...\`, which refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.`);
 }
 
 function held(event: any, cwd: string): Decision {

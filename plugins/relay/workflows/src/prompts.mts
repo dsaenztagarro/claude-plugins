@@ -1,6 +1,7 @@
 // The brief each agent is handed: the data of this launch only. How an agent
 // works, and what it must never do, is in its file under agents/.
 import type { PlanStep } from '../../scripts/run/answers.mts';
+import { shellWord } from '../../scripts/run/model.mts';
 import type { Args, Handed } from './args.mts';
 
 export interface Fresh { place: string; node: string; agent: string; repo: string; severity: string; where: string; what: string }
@@ -36,7 +37,7 @@ export const implement = (args: Args, label: string, index: number) => lines(
 
 export const gate = (args: Args, label: string, round: number) => lines(
   header(args, label),
-  `Run the gate's round ${round}, with the Bash tool's longest timeout (600000): cd "${args.folder}" && node "${args.scripts}/gate.mts" round ${args.key}`,
+  `Run the gate's round ${round}, with the Bash tool's longest timeout (600000): cd "${args.folder}" && node "${args.scripts}/gate.mts" round ${shellWord(args.key)}`,
   'If the call is moved to the background, run the same command again: it waits for the round already running. Answer only from the JSON a round printed.',
   `Answer green and moved as the JSON it prints says them, and fixable as whether its problems list is not empty. If it printed a round other than ${round}, say so in the summary.`,
 );

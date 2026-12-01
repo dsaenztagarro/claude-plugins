@@ -1,7 +1,7 @@
 {
   "name": "dsaenztagarro",
   "owner": { "name": "David Sáenz", "url": "https://github.com/dsaenztagarro" },
-  "metadata": { "description": "Claude Code plugins: the agent-sdlc delivery pipeline and the Claude Design handoff" },
+  "metadata": { "description": "Claude Code plugins: the agent-sdlc delivery pipeline, conducted from the session or by a workflow, and the Claude Design handoff" },
   "plugins": [
     {
       "name": "sdlc",
@@ -12,6 +12,11 @@
       "name": "ds",
       "source": "./plugins/ds",
       "description": "The Claude Design handoff: design repositories, briefs, reading an export back and adopting it"
+    },
+    {
+      "name": "relay",
+      "source": "./plugins/relay",
+      "description": "A signed-off ticket to a pull request, conducted by a workflow in legs with a person's checkpoint between them"
     }
   ]
 }

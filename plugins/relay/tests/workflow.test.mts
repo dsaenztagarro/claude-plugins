@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { state } from '../scripts/run/lifecycle.mts';
+import { args, checkpoint, checkpointDue, next, note, state } from '../scripts/run/lifecycle.mts';
 import { view } from '../scripts/run/view.mts';
 import type { Handed } from '../workflows/src/args.mts';
 import { recheckerOf, run } from '../workflows/src/legs.mts';
@@ -92,6 +92,36 @@ describe('the order of a run', () => {
     expect(at('end implement:0:implementer:api')).toBeLessThan(at('start implement:2:implementer:api'));
     expect(at('end implement:1:implementer:web')).toBeLessThan(at('start implement:3:implementer:web'));
     expect(at('start implement:1:implementer:web')).toBeLessThan(at('end implement:0:implementer:api'));
+  });
+});
+
+describe('a refused plan', () => {
+  const elsewhere: Answerer = () => ({ summary: 'web too', steps: [{ ...STEP, repo: 'web' }] });
+
+  test('a refused first plan stops at the plan checkpoint, even on a straight run', async () => {
+    const r = started({ straight: true });
+    await leg(r, world(r, { plan: elsewhere }));
+    expect(checkpointDue(r.record)).toBe('plan');
+    expect(next(r.record)).toMatch(/^The plan was refused: step 0 changes web.* The plan checkpoint is due: `run-record\.mts checkpoint 12 plan`/);
+    expect(() => args(r.record, '/plugin/scripts')).toThrow(/the plan checkpoint is due/);
+
+    checkpoint(r.record, 'plan');
+    expect(state(r.record)).toBe('waiting');
+    expect(next(r.record)).toMatch(/^Waiting at the plan checkpoint\. The plan was refused: step 0 changes web.*a new launch, never a resume/);
+  });
+
+  test('a plan launched after a refusal is a new launch that carries the refusal to the planner', async () => {
+    const r = started({ straight: true });
+    const refused = await leg(r, world(r, { plan: elsewhere }));
+    checkpoint(r.record, 'plan');
+    note(r.record, 'keep to api');
+    const again = await leg(r, world(r));
+
+    expect(again.printed.launch).not.toBe(refused.printed.launch);
+    expect(again.printed.refusal).toEqual([expect.stringMatching(/^step 0 changes web/)]);
+    expect(again.calls[0]!.prompt).toMatch(/keep to api[\s\S]*Your last plan broke the run's rules[\s\S]*step 0 changes web/);
+    expect(view(r.record).plan).toMatchObject({ steps: [STEP] });
+    expect([checkpointDue(r.record), view(r.record).nextLeg]).toEqual([null, 'build']);
   });
 });
 

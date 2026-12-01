@@ -6,20 +6,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { PlanStep } from './run/answers.mts';
 import { notes, stillOpen } from './run/findings.mts';
 import { GitFailure, head } from './run/git.mts';
 import { ingest } from './run/ingest.mts';
 import { Refused, args, checkpoint, closeProblems, dismiss, next, note, state } from './run/lifecycle.mts';
 import { KINDS, ROUNDS_CAP, WORKFLOW, type Kind } from './run/model.mts';
+import { publish } from './run/publish.mts';
 import { FormatRefused, find, start, type RunRecord } from './run/record.mts';
 import { seal } from './run/seal.mts';
+import { status } from './run/status.mts';
+import { view } from './run/view.mts';
 
 const USAGE = `usage: run-record.mts <command> <key> ...
   start <key> --kind story|bug [--rounds N] [--straight]
   cloned <key> <repo>=<base commit>...
   args <key> | ingest <key> | seal <key>
   checkpoint <key> plan|findings | note <key> <text> | dismiss <key> <id> <why>
-  next <key> | state <key> | still-open <key> | notes <key>
+  next <key> | state <key> | plan <key> | still-open <key> | notes <key> | status <key>
+  publish <key> --title <title> <repo>=<body file>...
   close <key> [<still-open-file>] | abandon <key> <why>
 `;
 
@@ -43,6 +48,10 @@ export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): nu
   if (!command || !key) return fail(USAGE.trimEnd(), 2);
   try {
     if (command === 'start') {
+      // A reference relative to the folder names another ticket from elsewhere, and its `#` starts a shell comment.
+      if (/^#?\d+$|^[^/#\s]+#\d+$/.test(key)) {
+        return fail(`${key} names its ticket relative to this folder: start the run with the ticket's id, as \`item.mts resolve\` prints it, such as owner/repo#12`, 2);
+      }
       const kind = option(rest, '--kind');
       const rounds = option(rest, '--rounds');
       if (!kind || !(KINDS as readonly string[]).includes(kind)) return fail(`--kind is ${KINDS.join(' or ')}`, 2);
@@ -50,7 +59,7 @@ export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): nu
         return fail(`--rounds is a whole number from 0 to ${ROUNDS_CAP}`, 2);
       }
       const record = start(cwd, key, { kind: kind as Kind, straight: rest.includes('--straight'), ...(rounds === undefined ? {} : { rounds: Number(rounds) }) });
-      out(`Run ${record.key} recorded in ${record.folder}`);
+      out(`Run ${record.key} recorded in ${record.folder}; its worktrees are cut on branch ${record.branch}`);
       return 0;
     }
     const record = find(cwd, key);
@@ -103,6 +112,24 @@ export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): nu
       case 'still-open':
         out(stillOpen(record));
         return 0;
+      case 'plan': {
+        const plan = view(record).plan;
+        if (!plan) return fail(`${record.key} has no plan yet: ${next(record)}`);
+        out([plan.summary, ...(plan.why ? [`Why it changed: ${plan.why}`] : []), '', ...(plan.steps as PlanStep[]).map((s, i) => `${i}. ${s.agent} in ${s.repo}${s.module ? `/${s.module}` : ''}: ${s.step}`)].join('\n'));
+        return 0;
+      }
+      case 'status':
+        out(status(record));
+        return 0;
+      case 'publish': {
+        const title = option(rest, '--title');
+        const at = rest.indexOf('--title');
+        const pairs = rest.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
+        if (title === undefined || !pairs.length || pairs.some((pair) => !/^[^=]+=.+$/.test(pair))) break;
+        const bodies = Object.fromEntries(pairs.map((pair) => [pair.slice(0, pair.indexOf('=')), path.resolve(cwd, pair.slice(pair.indexOf('=') + 1))]));
+        for (const p of publish(record, { title, bodies })) out(`${p.repo}: ${p.branch} pushed; ${p.opened ? 'opened' : 'already open'} ${p.url}`);
+        return 0;
+      }
       case 'notes':
         out(notes(record).join('\n') || 'No notes.');
         return 0;

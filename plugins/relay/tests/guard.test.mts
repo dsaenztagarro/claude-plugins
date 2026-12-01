@@ -79,52 +79,62 @@ describe('outward steps', () => {
     expect(bash(r, 'git stash')).toBeNull();
   });
 
-  test('a push is refused until the gate ran green on HEAD, or red with its rounds spent', () => {
-    const r = run({ straight: true });
-    const push = `git -C ${r.worktree} push origin HEAD`;
-    planLeg(r);
-    expect(bash(r, push)).toMatch(/the gate has not run on HEAD/);
-    buildLeg(r);
-    expect(bash(r, push)).toBeNull();
-    expect(bash(r, `cd ${r.worktree} && git push`)).toBeNull();
-    write(r.worktree, { 'a.rb': 'total = 9\n' });
-    git(r.worktree, 'commit', '-qam', 'later');
-    expect(bash(r, push)).toMatch(/the gate has not run on HEAD/);
-    expect(bash(r, `cd ${r.worktree} && git push`)).toMatch(/the gate has not run on HEAD/);
-    expect(bash(r, 'git push', { cwd: folder() })).toBeNull();
-    git(r.worktree, 'checkout', '-qb', 'relay/12');
-    expect(bash(r, 'git -C ../api push origin relay/12', { cwd: path.resolve(r.record.folder, '..', '..', '..') })).toMatch(/the gate has not run on HEAD/);
-    r.record.append('abandoned', { why: 'replaced' });
-    expect(bash(r, 'git push origin relay/12', { cwd: path.resolve(r.record.folder, '..', '..', '..') })).toBeNull();
-
-    const red = (rounds: number) => {
-      const s = run({ straight: true, rounds });
-      planLeg(s);
-      buildLeg(s);
-      write(s.worktree, { broken: '' });
-      git(s.worktree, 'add', 'broken');
-      git(s.worktree, 'commit', '-qm', 'breaks the check');
-      round(s.record);
-      return bash(s, `git -C ${s.worktree} push origin HEAD`);
-    };
-    expect(red(2)).toMatch(/the gate is red and 2 of its fix rounds are left/);
-    expect(red(0)).toBeNull();
-  }, 20_000);
-
-  test('a pull request is refused until every check before publish finished', () => {
-    const r = run({ straight: true });
+  test('a raw push or pull request is refused while a run below the session is open', () => {
+    const r = run();
     git(r.worktree, 'checkout', '-qb', 'relay/12');
     const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
-    const opens = [
-      [`cd ${r.worktree} && gh pr create --fill`, {}],
-      ['gh pr create --repo o/api --head relay/12 --fill', session],
-      ['gh api -X POST repos/o/api/pulls -f head=relay/12 -f base=main -f title=total', session],
+    const raw = [
+      ['git push', {}],
+      [`git -C ${r.worktree} push origin HEAD`, session],
+      [`cd ${r.worktree} && git push`, session],
+      ['git push origin relay/12', session],
+      ['git push origin HEAD:refs/heads/anything', session],
+      [`cd ${r.worktree} && gh pr create --fill`, session],
+      ['gh pr create --repo o/web --head other --fill', session],
+      ['gh api repos/o/api/pulls -f head=relay/12 -f base=main -f title=total', session],
+      ['gh api -X POST repos/o/api/pulls --input body.json', session],
+      ['gh api --method=POST repos/o/api/pulls', session],
     ] as const;
-    planLeg(r);
-    for (const [open, where] of opens) expect(bash(r, open, where), open).toMatch(/^12's pull request may not be opened yet: implement, verify, review, judge, prove have not finished/);
-    expect(bash(r, 'gh pr create --repo o/web --head relay/13 --fill', session)).toBeNull();
-    buildLeg(r, [FINDING]);
-    for (const [open, where] of opens) expect(bash(r, open, where), open).toBeNull();
+    for (const [command, where] of raw) expect(bash(r, command, where), command).toMatch(/^A relay run is open here \(12\): .*`run-record\.mts publish 12 --title/);
+    for (const command of ['gh api repos/o/api/pulls', 'gh api -X GET repos/o/api/pulls -f state=open', 'gh api repos/o/api/pulls/3/comments -f body=ok', 'gh pr list', 'gh pr view 3', 'git status', 'git commit -m total']) {
+      expect(bash(r, command, session), command).toBeNull();
+    }
+    expect(bash(r, 'git push', { cwd: folder() })).toBeNull();
+  });
+
+  test('words a command quotes, a title or a note, are no push or pull request', () => {
+    const r = run();
+    const said = [
+      `run-record.mts publish 12 --title "fix(guard): refuse a raw git push" api=body.md`,
+      `run-record.mts note 12 'do not git push from the implementer, nor gh pr create'`,
+      'git commit -m "explain gh api repos/o/api/pulls -f head=x"',
+    ];
+    for (const command of said) {
+      expect(bash(r, command), command).toBeNull();
+      expect(bash(r, command, AGENT), command).toBeNull();
+    }
+    const opened = [
+      'git -C "a folder" push',
+      `git commit -m 'wip' && git push`,
+      'gh api "repos/o/api/pulls" -X POST -f head=relay/12 -f base=main -f title=x',
+      `gh api 'repos/{owner}/{repo}/pulls' -f head=relay/12`,
+      `cat > body.md <<'EOF'\nThe run's change\nEOF\ngh pr create --title 'feat: x' --body-file body.md`,
+    ];
+    for (const command of opened) expect(bash(r, command), command).not.toBeNull();
+    expect(bash(r, `gh api -X PUT 'repos/o/api/pulls/3/merge'`, AGENT)).not.toBeNull();
+  });
+
+  test('a closed or abandoned run guards no push or pull request', () => {
+    const push = (r: Run) => bash(r, 'git push origin relay/12');
+    const pullRequest = (r: Run) => bash(r, 'gh pr create --fill');
+    const closed = run();
+    expect(push(closed)).not.toBeNull();
+    closed.record.append('closed');
+    expect([push(closed), pullRequest(closed)]).toEqual([null, null]);
+    const abandoned = run();
+    expect(pullRequest(abandoned)).not.toBeNull();
+    abandoned.record.append('abandoned', { why: 'replaced' });
+    expect([push(abandoned), pullRequest(abandoned)]).toEqual([null, null]);
   });
 
   test('a fixer the session dispatches is refused', () => {
@@ -184,6 +194,16 @@ describe('a leg launched again', () => {
     r.record = new RunRecord(r.record.folder);
     take(r);
     expect(stop()).toBeNull();
+  });
+});
+
+describe('reading a command', () => {
+  // Each check that read the shell text its own way missed one spelling or matched another: one reading serves them all.
+  test('every check of a Bash command reads it through the guard\'s one reading of the command', () => {
+    const source = fs.readFileSync(path.join(plugin, 'scripts', 'guard.mts'), 'utf-8');
+    const body = /^function bash\(raw: string[^\n]*\n([\s\S]*?)^\}/m.exec(source)![1]!;
+    expect(body.match(/\braw\b/g)).toEqual(['raw']);
+    expect(body).toMatch(/read\(raw\)/);
   });
 });
 
