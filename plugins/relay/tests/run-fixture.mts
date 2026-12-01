@@ -7,8 +7,9 @@ import { execFileSync } from 'node:child_process';
 import { round } from '../scripts/gate.mts';
 import { ingest, type Ingested } from '../scripts/run/ingest.mts';
 import { args } from '../scripts/run/lifecycle.mts';
-import { CHECK_NODES, PLUGIN, WORKFLOW, dueIn, labelOf, placeOf } from '../scripts/run/model.mts';
+import { CHECK_NODES, PLUGIN, WORKFLOW, labelOf, placeOf } from '../scripts/run/model.mts';
 import { start, type RunRecord, type Start } from '../scripts/run/record.mts';
+import { dueIn, notDue, triageOf } from '../scripts/run/rules/due.mts';
 
 export const folder = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'relay-run-')));
 
@@ -81,7 +82,7 @@ export function buildLeg(r: Run, reported: Reported[] = [], verdicts?: Record<st
   answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
   write(r.worktree, { 'a.rb': 'total = 2\n' });
   const gate = round(r.record);
-  answer(r, launch, labelOf('gate', { round: gate.round }), 'gate', { green: gate.green, moved: gate.moved, fixable: gate.problems.length > 0 });
+  answer(r, launch, labelOf('gate', { round: gate.round }), 'gate', { green: gate.green, moved: gate.moved, fixable: gate.problems.length > 0, notDue: notDue(triageOf(gate)) });
   for (const node of CHECK_NODES) {
     for (const due of dueIn(node, ['api'])) {
       answer(r, launch, labelOf('check', { node, ...due }), due.agent, { findings: due.agent === 'reviewer' ? reported : [], notes: [] });

@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
+import { round } from '../scripts/gate.mts';
 import { decide } from '../scripts/guard.mts';
 import { Refused } from '../scripts/run/lifecycle.mts';
 import { publish, type Gh } from '../scripts/run/publish.mts';
@@ -72,6 +73,28 @@ test('a run\'s branches are pushed and its pull requests opened only through the
     ?.hookSpecificOutput?.permissionDecisionReason;
   expect(raw('git push -u origin relay/12')).toMatch(/run-record\.mts publish 12/);
   expect(raw('gh pr create --fill')).toMatch(/run-record\.mts publish 12/);
+}, 20_000);
+
+test('a gate red with a fix round left holds the push, and once its rounds are spent the pull request opens as a draft', () => {
+  const redRun = (rounds: number) => {
+    const r = run({ straight: true, rounds });
+    withOrigin(r);
+    planLeg(r);
+    buildLeg(r);
+    write(r.worktree, { broken: '' });
+    git(r.worktree, 'add', 'broken');
+    round(r.record);
+    return r;
+  };
+  const waiting = redRun(1);
+  const held = fakeGh();
+  expect(() => publish(waiting.record, body(waiting), held.gh)).toThrow(/may not be pushed yet: the gate is red and 1 of its fix rounds are left/);
+  expect(held.calls).toEqual([]);
+
+  const spent = redRun(0);
+  const { gh, calls } = fakeGh();
+  expect(publish(spent.record, body(spent), gh)).toEqual([expect.objectContaining({ opened: true, draft: true })]);
+  expect(calls.filter((c) => c[1] === 'create')).toEqual([['pr', 'create', '--head', 'relay/12', '--title', 'feat: total', '--body-file', body(spent).bodies.api, '--draft']]);
 }, 20_000);
 
 test('publish is refused while a check before it has not finished, or a body is missing', () => {

@@ -10,6 +10,8 @@ import crypto from 'node:crypto';
 import { stillOpen } from './findings.mts';
 import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWord, type Checkpoint, type Leg } from './model.mts';
 import type { RunRecord } from './record.mts';
+import { publication, type Publication } from './rules/publish.mts';
+import { GATE_LOOP, NO_ROUND, roundsLeftOf } from './rules/rounds.mts';
 import { owedNodes, view, type Finding, type GateRound, type State } from './view.mts';
 
 export type { State };
@@ -82,11 +84,11 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     plan: v.plan,
     owed: { steps: owed.steps, gate: owed.gate, checks: owed.checks, verify: owed.verify.map(handed) },
     findings: v.fixable().map(handed),
-    gate: v.latest && v.gate ? { round: v.latest.round, green: v.latest.green, fixable: v.gate.fixable, stalled: v.gate.stalled } : null,
+    gate: v.latest ? { round: v.latest.round, green: v.latest.green, redOnChange: v.redOnChange } : null,
     counters: {
       gateRound: record.roundsEver(),
-      rounds: Object.fromEntries(['verify', ...CHECK_NODES].map((node) => [node, v.rounds(node)])),
-      progressed: Object.fromEntries(CHECK_NODES.map((node) => [node, v.node(node).progressed])),
+      rounds: Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((loop) => [loop, v.rounds(loop)])),
+      last: Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((loop) => [loop, v.lastRounds[loop] ?? NO_ROUND])),
     },
     notes: { plan: v.developerNotes.plan, fix: v.developerNotes.findings },
     refusal: leg === 'plan' ? v.planRefusal ?? [] : [],
@@ -101,15 +103,20 @@ export function gateOnHead(record: RunRecord, heads: Record<string, string>): bo
   return last !== null && JSON.stringify(Object.entries(last.heads ?? {}).sort()) === JSON.stringify(Object.entries(heads).sort());
 }
 
-/**
- * Why a worktree of the run may not be pushed yet, or null: the gate must have run on HEAD and be green, or red with
- * no fix round left for it.
- */
-export function pushRefusal(record: RunRecord, heads: Record<string, string>): string | null {
+/** How the run publishes with its worktrees at `heads`: ready, as a draft, or not yet. */
+export function publicationOf(record: RunRecord, heads: Record<string, string>): Publication {
   const v = view(record);
-  if (!v.latest || !gateOnHead(record, heads)) return `the gate has not run on HEAD: \`gate.mts round ${shellWord(record.key)}\` first`;
-  if (v.latest.green || !v.gateToFix) return null;
-  return `the gate is red and ${v.terms.rounds - v.rounds('verify')} of its fix rounds are left: ${lowerFirst(next(record))}`;
+  const gate = v.latest && { onHead: gateOnHead(record, heads), green: v.latest.green, redOnChange: v.redOnChange };
+  return publication(gate, v.roundFacts(GATE_LOOP), v.terms.rounds);
+}
+
+/** Why a worktree of the run may not be pushed yet, or null. */
+export function pushRefusal(record: RunRecord, heads: Record<string, string>): string | null {
+  const { publish, why } = publicationOf(record, heads);
+  if (publish !== 'wait') return null;
+  if (why === 'not-on-head') return `the gate has not run on HEAD: \`gate.mts round ${shellWord(record.key)}\` first`;
+  const v = view(record);
+  return `the gate is red and ${roundsLeftOf(v.rounds(GATE_LOOP), v.terms.rounds)} of its fix rounds are left: ${lowerFirst(next(record))}`;
 }
 
 /** Why a pull request may not be opened yet, or null: every node before publish has finished. */

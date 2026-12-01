@@ -14,8 +14,9 @@ import fs from 'node:fs';
 import { ANSWERS, conforms, planProblems } from './answers.mts';
 import { LOCATION } from './findings.mts';
 import { Refused } from './lifecycle.mts';
-import { BLOCKING, MAX_NOTES, NODE_RECHECKER, PLUGIN, WORKFLOW, agentTypeOf, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
+import { MAX_NOTES, NODE_RECHECKER, PLUGIN, WORKFLOW, agentTypeOf, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
 import type { Event, RunRecord } from './record.mts';
+import { blocking } from './rules/blocking.mts';
 import { gateResult, owedNodes, view } from './view.mts';
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
@@ -110,7 +111,6 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
       case 'check': {
         const node = parts.node!;
         const fresh: any[] = [...(out.findings ?? [])];
-        const blocking = (f: any) => (BLOCKING as readonly string[]).includes(f.severity);
         const low = [...fresh.filter((f) => !blocking(f)), ...(out.notes ?? [])];
         fresh.forEach((f, index) => {
           if (!blocking(f)) return;

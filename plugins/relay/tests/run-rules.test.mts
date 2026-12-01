@@ -1,0 +1,252 @@
+// The run's rules, each stated by its tests, one block per module of
+// scripts/run/rules/: when a loop gets a fix round, what is red on the change,
+// what blocks the work, which checks are due, when the proof is taken again,
+// what a build leg owes and how the run publishes. Each rule is a pure
+// function of its facts, so its test needs no run; the record and the workflow
+// meeting it over whole legs are stated in record.test.mts and
+// workflow.test.mts.
+//
+// The record and the workflow both ask these rules. While each kept its own
+// copy, every rule one learned and the other lacked sent a fixer the record
+// would not have sent, or ended a run the record still meant to fix; the last
+// block holds each rule to its one module.
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, test } from 'vitest';
+import { blocking, fixable, owesVerdict } from '../scripts/run/rules/blocking.mts';
+import { dueFor, dueIn, isDue, kindOf, triageOf } from '../scripts/run/rules/due.mts';
+import { complete, owedNodes, owedOf, triageFor } from '../scripts/run/rules/owed.mts';
+import { proofStale } from '../scripts/run/rules/prove.mts';
+import { publication } from '../scripts/run/rules/publish.mts';
+import { redOnChange, sideOf } from '../scripts/run/rules/red.mts';
+import { afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type RoundFacts } from '../scripts/run/rules/rounds.mts';
+
+const facts = (over: Partial<RoundFacts> = {}): RoundFacts => ({ spent: 0, moved: null, progress: null, ...over });
+
+describe('rounds.mts', () => {
+  test('the gate gets a fix round only while a step is red on the change, its last round did not change nothing, and rounds are left', () => {
+    expect(gateMayFix(true, facts({ spent: 1, moved: true }), 2)).toBe(true);
+    expect(gateMayFix(false, facts(), 2)).toBe(false);
+    expect(gateMayFix(true, facts({ spent: 1, moved: false }), 2)).toBe(false);
+    expect(gateMayFix(true, facts({ spent: 2 }), 2)).toBe(false);
+  });
+
+  test('a node gets a fix round only while an upheld finding is open, its last round did not fix none, and rounds are left', () => {
+    expect(nodeMayFix(true, facts({ spent: 1, moved: true, progress: true }), 2)).toBe(true);
+    expect(nodeMayFix(true, facts({ spent: 1, progress: null }), 2)).toBe(true);
+    expect(nodeMayFix(false, facts(), 2)).toBe(false);
+    expect(nodeMayFix(true, facts({ spent: 1, progress: false }), 2)).toBe(false);
+    expect(nodeMayFix(true, facts({ spent: 2 }), 2)).toBe(false);
+  });
+
+  test('a round that changed nothing showed no progress, even with no recheck to say so', () => {
+    expect(progressOf({ moved: false, answered: false, fixed: false })).toBe(false);
+    expect(progressOf({ moved: false, answered: true, fixed: true })).toBe(false);
+  });
+
+  test('a round no recheck answered has not shown it fixed none, and one a recheck answered shows what it fixed', () => {
+    expect(progressOf({ moved: true, answered: false, fixed: false })).toBeNull();
+    expect(progressOf({ moved: null, answered: false, fixed: false })).toBeNull();
+    expect(progressOf({ moved: true, answered: true, fixed: true })).toBe(true);
+    expect(progressOf({ moved: null, answered: true, fixed: true })).toBe(true);
+    expect(progressOf({ moved: true, answered: true, fixed: false })).toBe(false);
+  });
+
+  test("another loop's round that moved the worktrees ends the gate loop's \"changed nothing\", and the gate loop's own does not", () => {
+    const unmoved = { verify: { moved: false, progress: null } };
+    expect(afterMoved(unmoved, 'review', true).verify!.moved).toBeNull();
+    expect(afterMoved(unmoved, 'review', false).verify!.moved).toBe(false);
+    expect(afterMoved(unmoved, 'verify', true).verify!.moved).toBe(true);
+    expect(unmoved.verify.moved).toBe(false);
+  });
+
+  test('a loop that stopped with something open says whether its rounds ran out or its last round showed no progress', () => {
+    expect(stopOf(true, facts({ spent: 2 }), 2)).toBe('limit');
+    expect(stopOf(true, facts({ spent: 1, progress: false }), 2)).toBe('no-progress');
+    expect(stopOf(true, facts({ spent: 1, moved: true }), 2)).toBeNull();
+    expect(stopOf(false, facts({ spent: 2 }), 2)).toBeNull();
+  });
+});
+
+describe('red.mts', () => {
+  test('a repository with no contract at its base is red by the environment, and its steps are never run on the base', () => {
+    expect(sideOf({ contract: false })).toBe('environment');
+  });
+
+  test('a step red on the base too is the environment\'s, and any other red step is a problem of the change', () => {
+    expect(sideOf({ contract: true, onBase: () => true })).toBe('environment');
+    expect(sideOf({ contract: true, onBase: () => false })).toBe('problems');
+  });
+
+  test('a round is red on the change only by a problem of the change\'s own', () => {
+    expect(redOnChange({ problems: [{}] })).toBe(true);
+    expect(redOnChange({ problems: [] })).toBe(false);
+    expect(redOnChange(null)).toBe(false);
+  });
+});
+
+describe('blocking.mts', () => {
+  const finding = { open: true, verdict: 'holds', severity: 'high' };
+
+  test('a high or medium finding blocks the work, a low one does not', () => {
+    expect(['high', 'medium', 'low'].map((severity) => blocking({ severity }))).toEqual([true, true, false]);
+  });
+
+  test('the fix rounds take a blocking finding only once the verifier upheld it, and while it is open', () => {
+    expect(fixable(finding)).toBe(true);
+    expect(fixable({ ...finding, verdict: undefined })).toBe(false);
+    expect(fixable({ ...finding, verdict: 'refuted' })).toBe(false);
+    expect(fixable({ ...finding, verdict: 'needs-design' })).toBe(false);
+    expect(fixable({ ...finding, open: false })).toBe(false);
+  });
+
+  test('a blocking finding no verifier answered owes a verdict, and one answered owes none', () => {
+    expect(owesVerdict({ ...finding, verdict: undefined })).toBe(true);
+    expect(owesVerdict(finding)).toBe(false);
+    expect(owesVerdict({ ...finding, verdict: undefined, severity: 'low' })).toBe(false);
+  });
+});
+
+describe('due.mts', () => {
+  const dueAgents = (triage: Record<string, { due: boolean }>) => Object.entries(triage).filter(([, d]) => d.due).map(([agent]) => agent).sort();
+
+  test('an agent the triage says nothing of is due, so a missing triage runs every check', () => {
+    expect(isDue(undefined, 'security')).toBe(true);
+    expect(isDue({ reviewer: { due: true, why: '' } }, 'security')).toBe(true);
+    expect(isDue({ security: { due: false, why: '' } }, 'security')).toBe(false);
+  });
+
+  test('a change to tests and docs alone calls for no security check', () => {
+    expect(dueAgents(dueFor(new Set(['test', 'docs'])))).toEqual(['judge', 'prover', 'reviewer', 'rules']);
+  });
+
+  test('a change to code, a view or configuration that ships calls for the security check', () => {
+    for (const kind of ['source', 'ui', 'config'] as const) expect(dueFor(new Set([kind])).security!.due, kind).toBe(true);
+  });
+
+  test('a file is a test by the repository\'s own rule first, then a doc, a stylesheet, a view, configuration or source', () => {
+    expect(['src/a.rb', 'docs/a.md', 'a.css', 'App.tsx', 'config.yml'].map((file) => kindOf(file, () => false))).toEqual(['source', 'docs', 'style', 'ui', 'config']);
+    expect(kindOf('src/a.rb', (file) => file === 'src/a.rb')).toBe('test');
+    expect(kindOf('src/a.test.ts')).toBe('test');
+  });
+
+  test('the triage is read from the files a gate round found changed, with the tests its contract named', () => {
+    const triage = triageOf({ changed: { api: ['checks/total.rb', 'README.md'] }, tests: { api: ['checks/total.rb'] } });
+    expect(triage!.security!.due).toBe(false);
+    expect(triageOf({ changed: { api: ['checks/total.rb'] }, tests: { api: [] } })!.security!.due).toBe(true);
+  });
+
+  test('a round that recorded no changed files gives no triage', () => {
+    expect(triageOf({})).toBeUndefined();
+    expect(triageOf(null)).toBeUndefined();
+  });
+
+  test('a node dispatches only its agents due, each per repository or once for the whole change', () => {
+    const triage = dueFor(new Set(['docs']));
+    expect(dueIn('review', ['api', 'web'], triage)).toEqual([{ agent: 'reviewer', repo: 'api' }, { agent: 'reviewer', repo: 'web' }, { agent: 'rules', repo: 'all' }]);
+    expect(dueIn('review', ['api'])).toEqual([{ agent: 'reviewer', repo: 'api' }, { agent: 'rules', repo: 'all' }, { agent: 'security', repo: 'all' }]);
+  });
+});
+
+describe('prove.mts', () => {
+  test('the proof is taken again once a fix round moved the code after the prover was last asked', () => {
+    expect(proofStale(3, [2, 5])).toBe(true);
+    expect(proofStale(3, [1, 2])).toBe(false);
+    expect(proofStale(3, [])).toBe(false);
+  });
+
+  test('a prover never asked owes no proof taken again', () => {
+    expect(proofStale(null, [1, 2])).toBe(false);
+  });
+});
+
+describe('owed.mts', () => {
+  const due = ['check:review:reviewer:api', 'check:judge:judge:all'];
+  const finding = { open: true, severity: 'high' };
+
+  test('steps still to land owe a gate round and every due check, whatever answered before', () => {
+    expect(owedOf({ steps: [1], gatedSinceChange: false, due, answered: new Set(due), findings: [] })).toEqual({ steps: [1], gate: true, checks: due, verify: [] });
+  });
+
+  test('once the steps landed, a leg owes a gate round until one ran, and only the checks that have not answered since', () => {
+    const owed = owedOf({ steps: [], gatedSinceChange: true, due, answered: new Set([due[0]!]), findings: [] });
+    expect(owed).toEqual({ steps: [], gate: false, checks: [due[1]], verify: [] });
+    expect(owedOf({ steps: [], gatedSinceChange: false, due, answered: new Set(due), findings: [] }).gate).toBe(true);
+  });
+
+  test('a blocking finding no verifier answered is owed a verdict', () => {
+    const owed = owedOf({ steps: [], gatedSinceChange: true, due: [], answered: new Set(), findings: [finding, { ...finding, verdict: 'holds' }] });
+    expect(owed.verify).toEqual([finding]);
+  });
+
+  test('while a gate round is owed its triage is not taken, so every check is due', () => {
+    const triage = dueFor(new Set(['docs']));
+    expect(triageFor(true, triage)).toBeUndefined();
+    expect(triageFor(false, triage)).toBe(triage);
+  });
+
+  test('a build leg owes its nodes in their order, and is complete once it owes nothing', () => {
+    const owed = { steps: [0], gate: true, checks: ['check:prove:prover:all', 'check:review:reviewer:api'], verify: [finding] };
+    expect(owedNodes(owed)).toEqual(['implement', 'verify', 'review', 'prove', 'verdicts']);
+    expect(complete('build', true, owed)).toBe(false);
+    expect(complete('build', true, { steps: [], gate: false, checks: [], verify: [] })).toBe(true);
+    expect(complete('plan', false, owed)).toBe(false);
+    expect(complete('fix', false, owed)).toBe(true);
+  });
+});
+
+describe('publish.mts', () => {
+  const gate = (over: Partial<{ onHead: boolean; green: boolean; redOnChange: boolean }> = {}) => ({ onHead: true, green: false, redOnChange: true, ...over });
+
+  test('a gate green on HEAD publishes', () => {
+    expect(publication(gate({ green: true, redOnChange: false }), facts(), 2)).toEqual({ publish: 'ready' });
+  });
+
+  test('a gate that has not run on HEAD waits for a round, whatever its rounds', () => {
+    expect(publication(null, facts(), 2)).toEqual({ publish: 'wait', why: 'not-on-head' });
+    expect(publication(gate({ onHead: false, green: true }), facts({ spent: 2 }), 2)).toEqual({ publish: 'wait', why: 'not-on-head' });
+  });
+
+  test('a gate red on the change waits while it has a fix round left, and publishes as a draft once it has none', () => {
+    expect(publication(gate(), facts({ spent: 1 }), 2)).toEqual({ publish: 'wait', why: 'red' });
+    expect(publication(gate(), facts({ spent: 2 }), 2)).toEqual({ publish: 'draft' });
+    expect(publication(gate(), facts({ spent: 1, moved: false }), 2)).toEqual({ publish: 'draft' });
+  });
+
+  test('a gate red only on the base publishes as a draft at once: no fix round can make it pass', () => {
+    expect(publication(gate({ redOnChange: false }), facts(), 2)).toEqual({ publish: 'draft' });
+  });
+});
+
+describe('each rule has one module', () => {
+  const plugin = path.resolve(import.meta.dirname, '..');
+  const sources = ['scripts', path.join('workflows', 'src')].flatMap((dir) => fs.readdirSync(path.join(plugin, dir), { recursive: true, encoding: 'utf-8' })
+    .filter((file) => file.endsWith('.mts')).map((file) => path.join(dir, file)));
+  const read = (file: string) => fs.readFileSync(path.join(plugin, file), 'utf-8');
+  const outside = (owner: string, pattern: RegExp) => sources.filter((file) => file !== path.join('scripts', 'run', 'rules', owner) && pattern.test(read(file)));
+
+  test('only the rounds rule compares a loop\'s rounds with the run\'s cap', () => {
+    expect(outside('rounds.mts', /\.(?:rounds|spent)!?\s*[<>]|[<>]=?\s*[A-Za-z_.!]+\.(?:rounds|spent)\b/)).toEqual([]);
+  });
+
+  test('only the blocking rule names the severities a fixer takes, or an upheld verdict as fixable', () => {
+    expect(outside('blocking.mts', /\[\s*'high',\s*'medium'\s*\]|verdict\s*===\s*'holds'/)).toEqual([]);
+  });
+
+  test('only the due rule reads whether an agent is due', () => {
+    expect(outside('due.mts', /\.due\s*[!=]==/)).toEqual([]);
+  });
+
+  test('only the red rule decides which side a red step is kept on, or that a round is red on the change', () => {
+    expect(outside('red.mts', /\.(?:environment|problems)\.push\(|\.problems\.length\s*>/)).toEqual([]);
+  });
+
+  test('the record and the workflow ask the same rules whether a loop gets a round and whether the proof is taken again', () => {
+    for (const side of [path.join('scripts', 'run', 'view.mts'), path.join('workflows', 'src', 'legs.mts')]) {
+      expect(read(side), side).toMatch(/\bgateMayFix\(/);
+      expect(read(side), side).toMatch(/\bnodeMayFix\(/);
+      expect(read(side), side).toMatch(/\bproofStale\(/);
+      expect(read(side), side).toMatch(/\bafterMoved\(/);
+    }
+  });
+});

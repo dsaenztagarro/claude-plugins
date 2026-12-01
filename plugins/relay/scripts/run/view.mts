@@ -6,10 +6,19 @@
 // Two readers that each fold the events will one day disagree about where the
 // run is, and a judgement written down when it was made goes stale as soon as
 // a later fact changes it. Both are kept out by having one place that reads.
+// What each judgement is, the rules under rules/ say; the view hands them the
+// facts.
 import fs from 'node:fs';
-import { CHECKPOINT_AFTER, CHECK_NODES, LEG_NODES, dueIn, isCheckNode, labelOf, parseLabel, type Checkpoint, type Kind, type Leg } from './model.mts';
+import { CHECKPOINT_AFTER, CHECK_NODES, isCheckNode, labelOf, type Checkpoint, type Kind, type Leg } from './model.mts';
 import { roundFile, type Event, type Repo, type RunRecord } from './record.mts';
-import { mayFixGate, mayFixNode, progressed as progressedBy, stalls, type GateState, type NodeState } from './rounds.mts';
+import { fixable as isFixable } from './rules/blocking.mts';
+import { dueIn, triageOf, type Triage } from './rules/due.mts';
+import { complete as legComplete, gateOwed, owedNodes, owedOf, triageFor, type Owed as OwedOf } from './rules/owed.mts';
+import { proofStale } from './rules/prove.mts';
+import { redOnChange } from './rules/red.mts';
+import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type LastRound, type RoundFacts } from './rules/rounds.mts';
+
+export { owedNodes };
 
 export type State = 'open' | 'waiting' | 'finished' | 'closed' | 'abandoned';
 
@@ -29,6 +38,8 @@ export interface GateRound {
   round: number; at: number; green: boolean;
   problems: { repo: string; step: string }[]; environment: { repo: string; step: string }[];
   heads: Record<string, string>; moved: boolean; left: string[];
+  /** Absent from a round written before the gate recorded them: such a round has no triage. */
+  changed?: Record<string, string[]>; tests?: Record<string, string[]>;
 }
 
 /**
@@ -37,25 +48,10 @@ export interface GateRound {
  */
 export interface FixRound { node: string; round: number; moved: boolean | null }
 
+/** What a build leg still owes, as rules/owed.mts reads it. */
+export type Owed = OwedOf<Finding>;
+
 /** The latest launch, and where in the pass it was printed. */
-/**
- * What a build leg still owes, as the record stands: the plan steps not done, a gate round on the change, the checks
- * that have not answered on the code as it stands, and the blocking findings no verifier has answered. A build leg
- * is complete when it owes nothing, and a build launch is handed exactly this.
- */
-export interface Owed { steps: number[]; gate: boolean; checks: string[]; verify: Finding[] }
-
-/** The nodes a build leg's owed work belongs to, in their order, and `verdicts` for findings owing one. */
-export function owedNodes(owed: Owed): string[] {
-  const checked = new Set(owed.checks.map((label) => parseLabel(label)!.parts.node));
-  return [
-    ...(owed.steps.length ? ['implement'] : []),
-    ...(owed.gate ? ['verify'] : []),
-    ...CHECK_NODES.filter((node) => checked.has(node)),
-    ...(owed.verify.length ? ['verdicts'] : []),
-  ];
-}
-
 export interface Launch {
   event: Event;
   /** Where in the pass it was printed: what comes before belongs to an earlier launch. */
@@ -93,14 +89,20 @@ export interface View {
   open(node?: string): Finding[];
   /** The open findings a fixer may take: the verifier upheld each, and none is a question for the developer. */
   fixable(node?: string): Finding[];
+  /** The latest round is red by a step of the change's own. */
+  redOnChange: boolean;
   /** The gate is red by the change's own steps and a fix round for it may still run. */
   gateToFix: boolean;
-  /** The gate as its next fix round would see it, or null before it ran. */
-  gate: GateState | null;
   /** The nodes that may still have a fix round. */
   nodesToFix: string[];
-  /** Each checking node as its next fix round would see it. */
-  node(node: string): NodeState;
+  /** Each loop's last fix round, `verify` the gate's. */
+  lastRounds: Record<string, LastRound>;
+  /** A loop's rounds as its next fix round would see them. */
+  roundFacts(loop: string): RoundFacts;
+  /** Why a loop with something still open stopped, or null. */
+  stop(loop: string): 'limit' | 'no-progress' | null;
+  /** Which checks the change makes due, from the latest gate round; undefined while every check is due. */
+  triage: Triage | undefined;
   nextLeg: Leg | null;
   waitingAt: Checkpoint | null;
   checkpointDue: Checkpoint | null;
@@ -138,6 +140,7 @@ export function view(record: RunRecord): View {
     return { node: e.node, round: e.round, moved: after ? after.moved : null };
   });
   const fixMoved = (node: string, round: number) => fixRounds.find((f) => f.node === node && f.round === round)?.moved === true;
+  const fixAnswerAt = (f: FixRound) => pass.findLastIndex((e) => e.event === 'answer' && e.output?.label === labelOf('fix', { node: f.node, round: f.round }));
 
   const verdicts = new Map(of('verdict').map((e) => [e.id as string, e]));
   const rechecks = of('recheck');
@@ -154,18 +157,19 @@ export function view(record: RunRecord): View {
     };
   });
   const openOf = (node?: string) => findings.filter((f) => f.open && (node === undefined || f.node === node));
-  const fixable = (node?: string) => openOf(node).filter((f) => f.verdict === 'holds');
-  const unverified = () => openOf().filter((f) => f.verdict === undefined);
+  const fixable = (node?: string) => findings.filter((f) => isFixable(f) && (node === undefined || f.node === node));
   const roundsOf = (node: string) => fixRounds.filter((f) => f.node === node).length;
 
-  /** Whether the node's last fix round showed progress; true before its first. */
-  const progressed = (node: string) => {
-    const lastFix = fixRounds.findLast((f) => f.node === node);
-    if (!lastFix) return true;
-    const answered = rechecks.filter((e) => e.node === node && e.round === lastFix.round);
-    return progressedBy(lastFix.moved, answered.length ? answered.filter((e) => e.status === 'fixed').length : null);
-  };
-  const nodeState = (node: string): NodeState => ({ open: fixable(node).length, rounds: roundsOf(node), progressed: progressed(node) });
+  // Each loop's last round, folded in the order the rounds ran.
+  let lastRounds: Record<string, LastRound> = {};
+  for (const f of fixRounds) {
+    lastRounds = afterMoved(lastRounds, f.node, f.moved);
+    if (f.node === GATE_LOOP) continue;
+    const answered = rechecks.filter((e) => e.node === f.node && e.round === f.round);
+    const progress = progressOf({ moved: f.moved, answered: answered.length > 0, fixed: answered.some((e) => e.status === 'fixed') });
+    lastRounds = { ...lastRounds, [f.node]: { ...lastRounds[f.node]!, progress } };
+  }
+  const roundFacts = (loop: string): RoundFacts => ({ spent: roundsOf(loop), ...(lastRounds[loop] ?? NO_ROUND) });
 
   const planned = last('plan');
   const plan = planned?.plan ?? null;
@@ -175,40 +179,37 @@ export function view(record: RunRecord): View {
     pass.findLastIndex((a, index) => index < at(ingested) && a.event === 'answer' && a.output?.label === label);
   // A gate round or a check counts for the change only after the last step of it arrived.
   const changed = Math.max(-1, ...of('step-done').map((e) => answeredAt(labelOf('implement', { step: e.step, agent: e.agent, repo: e.repo }), e)));
-  // A proof is about the code as it stood: a fix round that moved the content after it leaves it to be made again.
-  const movedByFix = Math.max(-1, ...fixRounds.filter((f) => f.moved === true).map((f) =>
-    pass.findLastIndex((e) => e.event === 'answer' && e.output?.label === labelOf('fix', { node: f.node, round: f.round }))));
-  const changedFor = (node: string) => (node === 'prove' ? Math.max(changed, movedByFix) : changed);
-  const checked = of('checked').filter((e) => answeredAt(labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }), e) > changedFor(e.node));
+  const movedAt = fixRounds.filter((f) => f.moved === true).map(fixAnswerAt);
+  const checked = of('checked').filter((e) => {
+    const answered = answeredAt(labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }), e);
+    return answered > changed && !(e.node === 'prove' && proofStale(answered, movedAt));
+  });
+  const steps: number[] = plan ? plan.steps.map((_: unknown, i: number) => i).filter((i: number) => !done.has(i)) : [];
+  const implemented = plan !== null && plan.steps.length > 0 && steps.length === 0;
+  const gated = implemented && rounds.some((r) => r.at > changed);
+  const triage = triageFor(gateOwed(steps, gated), triageOf(latest));
+  const repoNames = repos.map((r) => r.name);
   const finished = (node: string): boolean => {
     if (node === 'clone') return last('cloned') !== undefined;
     if (node === 'plan') return plan !== null;
-    if (node === 'implement') return plan !== null && plan.steps.length > 0 && plan.steps.every((_: unknown, i: number) => done.has(i));
-    if (node === 'verify') return finished('implement') && rounds.some((r) => r.at > changed);
-    if (isCheckNode(node)) return dueIn(node, repos.map((r) => r.name)).every((due) => checked.some((e) => e.node === node && e.agent === due.agent && e.repo === due.repo));
+    if (node === 'implement') return implemented;
+    if (node === 'verify') return gated;
+    if (isCheckNode(node)) return dueIn(node, repoNames, triage).every((due) => checked.some((e) => e.node === node && e.agent === due.agent && e.repo === due.repo));
     return false;
   };
-  // A build leg is complete only once every blocking finding it raised has a verdict.
-  const dueChecks = CHECK_NODES.flatMap((node) => dueIn(node, repos.map((r) => r.name)).map((d) => labelOf('check', { node, ...d })));
-  const answered = new Set(checked.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo })));
-  const owed = ((): Owed => {
-    const steps = plan ? plan.steps.map((_: unknown, i: number) => i).filter((i: number) => !done.has(i)) : [];
-    // Steps still to land change the code, so every check is owed after them.
-    return {
-      steps,
-      gate: steps.length > 0 || !finished('verify'),
-      checks: steps.length ? dueChecks : dueChecks.filter((label) => !answered.has(label)),
-      verify: unverified(),
-    };
-  })();
-  const complete = (leg: Leg) => leg === 'fix' || (leg === 'plan' ? finished('plan') : plan !== null && owedNodes(owed).length === 0);
+  const owed = owedOf({
+    steps,
+    gatedSinceChange: gated,
+    due: CHECK_NODES.flatMap((node) => dueIn(node, repoNames, triage).map((d) => labelOf('check', { node, ...d }))),
+    answered: new Set(checked.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }))),
+    findings,
+  });
+  const complete = (leg: Leg) => legComplete(leg, plan !== null, owed);
 
-  // Only a fix round's own movement ends the gate's rounds: one run again with nothing changed is not a fix round.
-  const gateState: GateState | null = latest
-    ? { fixable: latest.problems.length > 0, rounds: roundsOf('verify'), stalled: stalls(fixRounds.findLast((f) => f.node === 'verify')?.moved ?? null) }
-    : null;
-  const gateToFix = gateState !== null && mayFixGate(gateState, terms.rounds);
-  const nodesToFix = CHECK_NODES.filter((node) => mayFixNode(nodeState(node), terms.rounds));
+  const red = redOnChange(latest);
+  const gateToFix = latest !== null && gateMayFix(red, roundFacts(GATE_LOOP), terms.rounds);
+  const nodesToFix = CHECK_NODES.filter((node) => nodeMayFix(fixable(node).length > 0, roundFacts(node), terms.rounds));
+  const stop = (loop: string) => stopOf(loop === GATE_LOOP ? red : fixable(loop).length > 0, roundFacts(loop), terms.rounds);
   const replan = at(last('developer-note', (e) => e.checkpoint === 'plan')) > at(planned);
   const nextLeg: Leg | null = !planned || replan ? 'plan' : !complete('build') ? 'build' : gateToFix || nodesToFix.length ? 'fix' : null;
 
@@ -264,6 +265,7 @@ export function view(record: RunRecord): View {
   return {
     key: record.key, terms, repos, ended, plan, owed, launch, launches, planRefusal, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
-    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, gateToFix, gate: gateState, nodesToFix, node: nodeState, nextLeg, waitingAt, checkpointDue, state,
+    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
+    nextLeg, waitingAt, checkpointDue, state,
   };
 }

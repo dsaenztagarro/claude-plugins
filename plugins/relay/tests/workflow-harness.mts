@@ -7,6 +7,8 @@ import { decide } from '../scripts/guard.mts';
 import { args } from '../scripts/run/lifecycle.mts';
 import { PLUGIN, WORKFLOW, parseLabel, type Label } from '../scripts/run/model.mts';
 import { RunRecord } from '../scripts/run/record.mts';
+import { notDue, triageOf } from '../scripts/run/rules/due.mts';
+import { NO_ROUND } from '../scripts/run/rules/rounds.mts';
 import type { Args } from '../workflows/src/args.mts';
 import { run as conduct, type Result } from '../workflows/src/legs.mts';
 import type { AgentOptions, Runtime } from '../workflows/src/runtime.mts';
@@ -72,7 +74,7 @@ export function world(r: Run, overrides: Partial<Record<Label['kind'], Answerer>
     implement: () => (change(), { summary: 'done' }),
     gate: () => {
       const g = round(r.record);
-      return { summary: g.green ? 'green' : 'red', green: g.green, moved: g.moved, fixable: g.problems.length > 0 };
+      return { summary: g.green ? 'green' : 'red', green: g.green, moved: g.moved, fixable: g.problems.length > 0, notDue: notDue(triageOf(g)) };
     },
     check: () => ({ findings: [], notes: [] }),
     verdict: (_, prompt) => ({ verdicts: Object.fromEntries(places(prompt).map((place) => [place, {}])) }),
@@ -95,8 +97,8 @@ export async function leg(r: Run, answerer: Answerer) {
   return { printed, result, calls: played.calls, ingested: take(r) };
 }
 
-/** Every checking node before its first fix round: no round has yet shown it fixed none. */
-export const PROGRESSED = { review: true, judge: true, prove: true };
+/** Every loop before its first fix round: nothing is known of a last round. */
+export const NO_ROUNDS = { verify: NO_ROUND, review: NO_ROUND, judge: NO_ROUND, prove: NO_ROUND };
 
 /** Arguments of a launch as the record prints them, for a run that is not on disk. */
 export function argsFor(overrides: Partial<Args> = {}): Args {
@@ -106,7 +108,7 @@ export function argsFor(overrides: Partial<Args> = {}): Args {
     repos: [{ name: 'api', worktree: '/runs/12/ws/api', base: 'b0' }],
     paths: { brief: '/runs/12/brief', plan: '/runs/12/plan', gate: '/runs/12/gate', ws: '/runs/12/ws' },
     plan: null, owed: { steps: [], gate: false, checks: [], verify: [] }, findings: [], gate: null,
-    counters: { gateRound: 0, rounds: { verify: 0, review: 0, judge: 0, prove: 0 }, progressed: PROGRESSED },
+    counters: { gateRound: 0, rounds: { verify: 0, review: 0, judge: 0, prove: 0 }, last: NO_ROUNDS },
     notes: { plan: [], fix: [] }, refusal: [],
     ...overrides,
   };

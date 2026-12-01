@@ -158,7 +158,7 @@ describe('what ingest recomputes', () => {
     const none = run({ straight: true });
     planLeg(none);
     const launch = launched(none);
-    answer(none, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false });
+    answer(none, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false, notDue: [] });
     expect(fs.existsSync(roundFile(none.record.folder, 1))).toBe(false);
     expect(take(none).refused).toEqual(['gate:1: the gate wrote no result for round 1']);
     expect(gate(none.record)).toBeNull();

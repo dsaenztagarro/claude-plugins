@@ -21,6 +21,15 @@ Where the run stands — the next leg, a checkpoint due, the open findings, whet
 A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it.
 Only the plugin's scripts write the record and the gate's results; the hooks refuse an edit of either.
 
+### Every rule of a run has one module, which the record and the workflow both ask
+
+When a loop gets another fix round, what is red on the change, which findings block, which checks are due, when the proof is taken again, what a leg owes and how the run publishes each live in one module of `scripts/run/rules/`, stated in its header and by its tests.
+The record's view and the workflow both hand a rule facts and take its answer; neither restates it, and a test on the source refuses any other file that decides it.
+Two copies of a rule drift: the record then sends a leg the workflow would not run, or the workflow stops a run the record still means to fix.
+
+A round that moved the worktrees gives the gate new code, whichever loop's round it was, so it ends a gate loop's "changed nothing".
+A round that changed nothing showed no progress, whether or not a recheck answered; a round no recheck answered has otherwise not shown it fixed none.
+
 ### Three legs, with a person's checkpoint between them
 
 A run is three Workflow launches: the plan; the implementation, the gate's rounds, the checks and the verifier; the fix rounds.
@@ -46,9 +55,13 @@ The gate runs what is declared, at the change's blast radius, reads the contract
 A gate that records its result against HEAD is what lets the record refuse a push before the gate ran on it.
 The contract is JSON, not YAML: Node parses it with nothing installed, and an install of the plugin carries no package.
 
+A round also records the files the change touches and which of them are tests — those its subsystems name, else those named and placed like tests — and the checks a change calls for are read from that: the security check is not due for a change to tests, docs or styles alone.
+The gate's agent hands the workflow the checks that are not due, since the workflow reads no file; the record reads the round's own file, so a misreport costs a launch, never a check.
+
 ### A run's work leaves the machine through the record
 
 `run-record.mts publish` pushes each worktree's branch and opens one pull request per repository, once the gate ran on HEAD and every check before publishing finished.
+A gate red with a fix round left for it holds the push; one red once its rounds are spent, or red only by steps red on the base too, publishes as a draft, each red step named under Still open.
 While a run below the session is open, the hooks refuse a raw push or pull request from the session, whatever it names, and point to `publish`.
 A closed or abandoned run guards nothing.
 
@@ -69,4 +82,4 @@ The status is what two pipelines are compared on: each leg with its wall-clock, 
 
 ## References
 
-`npm --prefix plugins/relay/dev test` states the record's, the gate's, the workflow's, the hooks' and the skills' rules.
+`npm --prefix plugins/relay/dev test` states the run's rules, and the record's, the gate's, the workflow's, the hooks' and the skills'.

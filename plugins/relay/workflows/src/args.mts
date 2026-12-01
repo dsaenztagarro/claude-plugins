@@ -4,6 +4,7 @@
 // would refuse its answers at ingest after every agent had run.
 import { CHECK_NODES, LEGS, ROUNDS_CAP, type Leg } from '../../scripts/run/model.mts';
 import type { PlanStep } from '../../scripts/run/answers.mts';
+import { GATE_LOOP, type LastRound } from '../../scripts/run/rules/rounds.mts';
 
 export interface Repo { name: string; worktree: string; base: string }
 export interface Handed { id: string; node: string; agent: string; repo: string; severity: string; where: string; what: string }
@@ -23,8 +24,9 @@ export interface Args {
   findings: Handed[];
   /** What the build leg still owes, as the record computed it. */
   owed: { steps: number[]; gate: boolean; checks: string[]; verify: Handed[] };
-  gate: { round: number; green: boolean; fixable: boolean; stalled: boolean } | null;
-  counters: { gateRound: number; rounds: Record<string, number>; progressed: Record<string, boolean> };
+  gate: { round: number; green: boolean; redOnChange: boolean } | null;
+  /** The gate rounds the pass ran, and each loop's rounds spent and how its last round ended. */
+  counters: { gateRound: number; rounds: Record<string, number>; last: Record<string, LastRound> };
   notes: { plan: string[]; fix: string[] };
   /** Why the last plan was refused at ingest, for the planner of a plan leg launched after it. */
   refusal: string[];
@@ -36,6 +38,8 @@ const count = (value: unknown) => Number.isInteger(value) && (value as number) >
 const handed = (value: unknown) => Array.isArray(value)
   && value.every((f) => object(f) && ['id', 'node', 'agent', 'repo', 'severity', 'where', 'what'].every((k) => typeof f[k] === 'string'));
 const texts = (value: unknown) => Array.isArray(value) && value.every((v) => typeof v === 'string');
+const known = (value: unknown) => value === null || typeof value === 'boolean';
+const LOOPS = [GATE_LOOP, ...CHECK_NODES];
 
 const CHECKS: Record<keyof Args, (value: any, all: Record<string, any>) => boolean> = {
   key: text,
@@ -51,9 +55,9 @@ const CHECKS: Record<keyof Args, (value: any, all: Record<string, any>) => boole
   plan: (v, all) => (v === null ? all.leg === 'plan' : object(v) && Array.isArray(v.steps)),
   findings: (v) => handed(v),
   owed: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === 'boolean' && texts(v.checks) && handed(v.verify),
-  gate: (v) => v === null || (object(v) && count(v.round) && typeof v.green === 'boolean' && typeof v.fixable === 'boolean' && typeof v.stalled === 'boolean'),
-  counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && ['verify', ...CHECK_NODES].every((n) => count(v.rounds[n]))
-    && object(v.progressed) && CHECK_NODES.every((n) => typeof v.progressed[n] === 'boolean'),
+  gate: (v) => v === null || (object(v) && count(v.round) && typeof v.green === 'boolean' && typeof v.redOnChange === 'boolean'),
+  counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && LOOPS.every((n) => count(v.rounds[n]))
+    && object(v.last) && LOOPS.every((n) => object(v.last[n]) && known(v.last[n].moved) && known(v.last[n].progress)),
   notes: (v) => object(v) && texts(v.plan) && texts(v.fix),
   refusal: texts,
 };

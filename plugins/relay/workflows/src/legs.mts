@@ -7,8 +7,11 @@
 // Every agent is asked with its kind's schema from the answer contract, the
 // label and launch pinned as constants, and the agent type the label names.
 import { ANSWERS, conforms, planProblems, type PlanStep } from '../../scripts/run/answers.mts';
-import { BLOCKING, CHECK_NODES, NODE_RECHECKER, agentTypeOf, dueIn, isCheckNode, labelOf, parseLabel, placeOf, type CheckNode, type LabelKind } from '../../scripts/run/model.mts';
-import { mayFixGate, mayFixNode, progressed, stalls, type GateState, type NodeState } from '../../scripts/run/rounds.mts';
+import { CHECK_NODES, NODE_RECHECKER, agentTypeOf, isCheckNode, labelOf, parseLabel, placeOf, type CheckNode, type LabelKind } from '../../scripts/run/model.mts';
+import { blocking } from '../../scripts/run/rules/blocking.mts';
+import { dueIn, isDue, triageFrom, type Triage } from '../../scripts/run/rules/due.mts';
+import { proofStale } from '../../scripts/run/rules/prove.mts';
+import { GATE_LOOP, afterMoved, gateMayFix, nodeMayFix, progressOf, type LastRound, type RoundFacts } from '../../scripts/run/rules/rounds.mts';
 import { validate, type Args, type Handed } from './args.mts';
 import * as brief from './prompts.mts';
 import type { Fresh } from './prompts.mts';
@@ -19,8 +22,9 @@ export interface Result { key: string; launch: string; leg: string; asked: strin
 /** A leg that cannot go on; the record's ingest says what is unfinished, and the session launches it again. */
 class Stopped extends Error {}
 
-/** A gate round as its agent answered it; `fixable` when a step is red on the change and green on its base. */
-interface GateAnswer { green: boolean; moved: boolean; fixable: boolean }
+/** A gate round as its agent answered it; `fixable` when a step is red on the change and green on its base, `notDue` the
+ *  checking agents the change makes no work for. */
+interface GateAnswer { green: boolean; moved: boolean; fixable: boolean; notDue: string[] }
 
 /** The kind's schema with the label and launch it must echo pinned as constants. */
 function pinned(kind: LabelKind, label: string, launch: string): Record<string, unknown> {
@@ -32,14 +36,22 @@ function pinned(kind: LabelKind, label: string, launch: string): Record<string, 
 export const recheckerOf = (finding: Handed): string =>
   (isCheckNode(finding.node) ? NODE_RECHECKER[finding.node] : undefined) ?? finding.agent;
 
+/** Where the prover was last asked, for a fix leg: before this launch, since a fix leg starts only once a proof answered. */
+const PROVED_BEFORE_LAUNCH = -1;
+
 class Conductor {
   readonly asked: string[] = [];
   gateRound: number;
-  /** The gate and each checking node as their next fix round sees them, from the record's facts on and this leg's answers. */
-  readonly gateState: GateState;
-  readonly nodes: Record<string, NodeState>;
-  /** Whether a gate round after a fix round of this launch moved any content. */
-  movedByFix = false;
+  /** Whether the latest gate round is red by a step of the change's own. */
+  redOnChange: boolean;
+  /** The checks the latest gate round of this launch makes due; undefined before one ran, when the record's owed checks
+   *  are already triaged. */
+  triage: Triage | undefined = undefined;
+  /** Each loop's rounds spent and how its last one ended, from the record's facts on and this leg's answers. */
+  readonly spent: Record<string, number>;
+  last: Record<string, LastRound>;
+  /** Where in `asked` each fix round of this launch whose gate moved the content was answered. */
+  readonly movedAt: number[] = [];
 
   readonly args: Args;
   readonly rt: Runtime;
@@ -48,12 +60,19 @@ class Conductor {
     this.args = args;
     this.rt = rt;
     this.gateRound = args.counters.gateRound;
-    this.gateState = { fixable: args.gate?.fixable ?? false, rounds: args.counters.rounds.verify!, stalled: args.gate?.stalled ?? false };
-    this.nodes = Object.fromEntries(CHECK_NODES.map((node) => [node, {
-      open: args.findings.filter((f) => f.node === node).length,
-      rounds: args.counters.rounds[node]!,
-      progressed: args.counters.progressed[node]!,
-    }]));
+    this.redOnChange = args.gate?.redOnChange ?? false;
+    this.spent = { ...args.counters.rounds };
+    this.last = { ...args.counters.last };
+  }
+
+  facts(loop: string): RoundFacts {
+    return { spent: this.spent[loop]!, ...this.last[loop]! };
+  }
+
+  /** The gate after `loop`'s fix round found whether it moved the content. */
+  moved(loop: string, moved: boolean): void {
+    this.last = afterMoved(this.last, loop, moved);
+    if (moved) this.movedAt.push(this.asked.length - 1);
   }
 
   get repos(): string[] {
@@ -79,19 +98,18 @@ class Conductor {
   async gate(): Promise<GateAnswer> {
     const round = ++this.gateRound;
     const answer: GateAnswer = await this.ask('gate', { round }, (label) => brief.gate(this.args, label, round), 'Gate');
-    this.gateState.fixable = answer.fixable;
+    this.redOnChange = answer.fixable;
+    this.triage = triageFrom(answer.notDue);
     return answer;
   }
 
   /** The gate's fix rounds, each the fixer then the gate, while the rules give it one. */
   async gateRounds(): Promise<void> {
-    while (mayFixGate(this.gateState, this.args.rounds)) {
-      const round = ++this.gateState.rounds;
+    while (gateMayFix(this.redOnChange, this.facts(GATE_LOOP), this.args.rounds)) {
+      const round = ++this.spent[GATE_LOOP]!;
       const red = this.gateRound;
-      await this.ask('fix', { node: 'verify', round }, (label) => brief.fixGate(this.args, label, red), 'Gate');
-      const result = await this.gate();
-      if (result.moved) this.movedByFix = true;
-      this.gateState.stalled = stalls(result.moved);
+      await this.ask('fix', { node: GATE_LOOP, round }, (label) => brief.fixGate(this.args, label, red), 'Gate');
+      this.moved(GATE_LOOP, (await this.gate()).moved);
     }
   }
 
@@ -100,7 +118,7 @@ class Conductor {
     const answers = await this.all(due.map((d) => () =>
       this.ask('check', d, (label) => brief.check(this.args, label, d.node, d.repo), 'Check')), 'the checks');
     return due.flatMap((d, k) => ((answers[k].findings ?? []) as { severity: string; where: string; what: string }[]).flatMap((f, index) =>
-      (BLOCKING as readonly string[]).includes(f.severity) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
+      blocking(f) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
   }
 
   /** One verifier on the new high and medium findings, when there are any. */
@@ -140,7 +158,8 @@ async function buildLeg(c: Conductor): Promise<void> {
     await c.gate();
     await c.gateRounds();
   }
-  const due = owed.checks.map((label) => parseLabel(label)!.parts).map((p) => ({ node: p.node as CheckNode, agent: p.agent!, repo: p.repo! }));
+  const due = owed.checks.map((label) => parseLabel(label)!.parts).map((p) => ({ node: p.node as CheckNode, agent: p.agent!, repo: p.repo! }))
+    .filter((d) => isDue(c.triage, d.agent));
   const fresh = await c.checks(due);
   const verdictOwed = owed.verify.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
   await c.verify([...fresh, ...verdictOwed], 1);
@@ -150,20 +169,19 @@ async function fixLeg(c: Conductor): Promise<void> {
   await c.gateRounds();
   for (const node of CHECK_NODES) {
     let open = c.args.findings.filter((f) => f.node === node);
-    while (mayFixNode(c.nodes[node]!, c.args.rounds)) {
-      const round = c.nodes[node]!.rounds + 1;
+    while (nodeMayFix(open.length > 0, c.facts(node), c.args.rounds)) {
+      const round = ++c.spent[node]!;
       const handed = open;
       await c.ask('fix', { node, round }, (label) => brief.fix(c.args, label, node, handed), 'Fix');
-      const gate = await c.gate();
-      if (gate.moved) c.movedByFix = true;
+      const { moved } = await c.gate();
+      c.moved(node, moved);
       const fixed = await recheck(c, node, round, handed);
       open = handed.filter((f) => !fixed.has(f.id));
-      c.nodes[node] = { open: open.length, rounds: round, progressed: progressed(gate.moved, fixed.size) };
+      c.last = { ...c.last, [node]: { ...c.last[node]!, progress: progressOf({ moved, answered: true, fixed: fixed.size > 0 }) } };
     }
   }
   await c.gateRounds();
-  // A fix round that moved the code in this leg leaves the proof to be made again; the record holds the same rule.
-  if (c.movedByFix) await c.verify(await c.checks(dueIn('prove', c.repos).map((d) => ({ node: 'prove' as const, ...d }))), 2);
+  if (proofStale(PROVED_BEFORE_LAUNCH, c.movedAt)) await c.verify(await c.checks(dueIn('prove', c.repos).map((d) => ({ node: 'prove' as const, ...d }))), 2);
 }
 
 /** Each finding answered again by its rechecker, by id; the ids answered fixed. */
