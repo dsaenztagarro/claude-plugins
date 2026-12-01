@@ -13,7 +13,8 @@ import { main } from '../scripts/run-record.mts';
 import { open } from '../scripts/run/findings.mts';
 import { Refused, args, checkpoint, checkpointDue, closeProblems, dismiss, namesStep, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
 import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
-import { CHECK_NODES, dueIn, labelOf } from '../scripts/run/model.mts';
+import { CHECK_NODES, labelOf } from '../scripts/run/model.mts';
+import { dispatches } from '../scripts/run/rules/triage.mts';
 import { gate as gatePrompt } from '../workflows/src/prompts.mts';
 import { argsFor } from './workflow-harness.mts';
 import { FINDING, answer, buildLeg, folder, git, launched, planLeg, run, take, write } from './run-fixture.mts';
@@ -100,7 +101,7 @@ describe('the legs', () => {
     r.record.append('ingested', { launch: first.launch, took: [], refused: [] });
     expect(next(r.record)).toMatch(/^The build leg stopped before it finished: launch it again/);
     const again = launched(r);
-    expect(again).toMatchObject({ leg: 'build', owed: { steps: [0], gate: true } });
+    expect(again).toMatchObject({ leg: 'build', remaining: { steps: [0], gate: true } });
     expect(again.launch).not.toBe(first.launch);
   });
 });
@@ -163,7 +164,7 @@ describe('closing', () => {
     const launch = launched(r);
     answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
     write(r.worktree, { 'a.rb': 'total = 2\n' });
-    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false });
+    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
     take(r);
     expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the run is not finished: the build leg stopped before it finished: launch it again, starting relay:build-nodes with the arguments `run-record.mts args 12` prints.']);
   });
@@ -177,8 +178,8 @@ describe('closing', () => {
     launch = launched(r);
     answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer');
     write(r.worktree, { 'a.rb': 'total = 2\n' });
-    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false });
-    for (const node of CHECK_NODES) for (const due of dueIn(node, ['api'])) answer(r, launch, labelOf('check', { node, ...due }), due.agent, { findings: [] });
+    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
+    for (const node of CHECK_NODES) for (const d of dispatches(node, ['api'])) answer(r, launch, labelOf('check', { node, ...d }), d.agent, { findings: [] });
     take(r);
     const again = launched(r);
     answer(r, again, labelOf('implement', { step: 1, agent: 'implementer', repo: 'api' }), 'implementer');
@@ -211,7 +212,7 @@ describe('closing', () => {
     round(r.record);
     const launch = launched(r);
     answer(r, launch, labelOf('fix', { node: 'verify', round: 1 }), 'fixer', { summary: 'tried' });
-    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false });
+    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
     take(r);
     expect(nextLeg(r.record)).toBeNull();
   });

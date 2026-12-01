@@ -53,8 +53,6 @@ export const NODE_RECHECKER: Record<CheckNode, string> = { review: 'reviewer', j
 export const PER_REPOSITORY: readonly string[] = ['reviewer'];
 export const ALL_REPOSITORIES = 'all';
 export const SEVERITIES = ['high', 'medium', 'low'] as const;
-/** The severities a fixer takes; a low finding is a note. */
-export const BLOCKING = ['high', 'medium'] as const;
 
 export const LABEL_PARTS = {
   plan: [],
@@ -93,11 +91,5 @@ export function agentTypeOf(label: Label): string {
 /** A finding's place in the check that reported it: how a verdict names it before ingest has given it an id. */
 export const placeOf = (parts: { node: string; agent: string; repo: string; index: number }) =>
   [parts.node, parts.agent, parts.repo, parts.index].join(':');
-
-/** The agents due in a checking node, each with the repository it is dispatched for. */
-export function dueIn(node: CheckNode, repos: string[]): { agent: string; repo: string }[] {
-  return NODE_AGENTS[node].flatMap((agent) =>
-    (PER_REPOSITORY.includes(agent) ? repos : [ALL_REPOSITORIES]).map((repo) => ({ agent, repo })));
-}
 
 export const isCheckNode = (node: string): node is CheckNode => (CHECK_NODES as readonly string[]).includes(node);

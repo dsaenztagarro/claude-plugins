@@ -10,9 +10,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CONTRACT_FILE, STARTER, plan, read, type Planned } from './gate/contract.mts';
+import { CONTRACT_FILE, STARTER, matches, plan, read, type Contract, type Planned } from './gate/contract.mts';
 import { GitFailure, git } from './run/git.mts';
 import { FormatRefused, baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
+import { byConvention, notNeeded, triageOf } from './run/rules/triage.mts';
+import { sideOf } from './run/rules/fault.mts';
 import { seal, tree } from './run/seal.mts';
 
 export interface StepResult { repo: string; step: string; subsystem?: string; command: string; exit: number; seconds: number; log: string }
@@ -29,6 +31,10 @@ export interface Round {
   /** Whether any worktree's content differs from the round before. */
   moved: boolean;
   left: string[];
+  /** Per repository, the files the change touches, which decide the checks needed. */
+  changed: Record<string, string[]>;
+  /** Per repository, the changed files that are tests: those its contract's subsystems name, else by their name. */
+  tests: Record<string, string[]>;
 }
 
 const TIMEOUT_MINUTES = Number(process.env.RELAY_STEP_TIMEOUT_MINUTES) || 30;
@@ -80,6 +86,12 @@ function contractAt(repo: Repo): ReturnType<typeof read> {
   }
 }
 
+/** The changed files that are tests: those the contract's subsystems name, or, when it names none, by convention. */
+function testsOf(contract: Contract | null, changed: string[]): string[] {
+  const globs = contract?.subsystems.flatMap((s) => s.tests ?? []) ?? [];
+  return changed.filter((file) => (globs.length ? globs.some((glob) => matches(glob, file)) : byConvention(file)));
+}
+
 /** One gate round over every repository of the run: seal, run, classify, and write the result. */
 export function round(record: RunRecord): Round {
   const sealed = seal(record);
@@ -87,20 +99,22 @@ export function round(record: RunRecord): Round {
   // Measured from the round before, or the base: a seal run between two rounds must not make the second look still.
   const before: Record<string, string> | undefined = record.last('gate-ran')?.trees;
   const moved = record.repos().some((repo) => (before?.[repo.name] ?? tree(repo.worktree, repo.base)) !== sealed.trees[repo.name]);
-  const result: Round = { round: number, heads: sealed.heads, green: true, problems: [], environment: [], steps: [], moved, left: sealed.left };
+  const result: Round = { round: number, heads: sealed.heads, green: true, problems: [], environment: [], steps: [], moved, left: sealed.left, changed: {}, tests: {} };
   for (const repo of record.repos()) {
     const { contract, problems } = contractAt(repo);
+    const changed = git(repo.worktree, ['diff', '--name-only', repo.base, 'HEAD']).split('\n').filter(Boolean);
+    result.changed[repo.name] = changed;
+    result.tests[repo.name] = testsOf(contract, changed);
     if (!contract) {
-      result.environment.push({ repo: repo.name, step: 'contract', command: CONTRACT_FILE, exit: 1, seconds: 0, log: problems.join('; ') });
+      result[sideOf({ contract: false })].push({ repo: repo.name, step: 'contract', command: CONTRACT_FILE, exit: 1, seconds: 0, log: problems.join('; ') });
       continue;
     }
-    const changed = git(repo.worktree, ['diff', '--name-only', repo.base, 'HEAD']).split('\n').filter(Boolean);
     const steps = plan(contract, changed);
     const ran = runUntilRed(repo.worktree, steps, repo.name, (planned, i) => stepLog(record.folder, number, `${repo.name}.${i}-${planned.step}`));
     result.steps.push(...ran);
     const red = ran.at(-1);
     if (!red || red.exit === 0) continue;
-    (redOnBase(record, number, repo, steps.slice(0, ran.length)) ? result.environment : result.problems).push(red);
+    result[sideOf({ contract: true, onBase: () => redOnBase(record, number, repo, steps.slice(0, ran.length)) })].push(red);
   }
   result.green = !result.problems.length && !result.environment.length;
   fs.mkdirSync(record.paths.gate, { recursive: true });
@@ -142,8 +156,9 @@ export function main(argv: string[], cwd = process.cwd()): number {
         process.stderr.write(`no run ${rest[0]} here\n`);
         return 2;
       }
-      const { round: number, green, problems, environment, moved, left } = round(record);
-      out(JSON.stringify({ round: number, green, moved, left, problems: problems.map(brief), environment: environment.map(brief) }));
+      const result = round(record);
+      const { round: number, green, problems, environment, moved, left } = result;
+      out(JSON.stringify({ round: number, green, moved, left, notNeeded: notNeeded(triageOf(result)), problems: problems.map(brief), environment: environment.map(brief) }));
       return 0;
     } catch (error) {
       if (!(error instanceof GitFailure) && !(error instanceof FormatRefused)) throw error;

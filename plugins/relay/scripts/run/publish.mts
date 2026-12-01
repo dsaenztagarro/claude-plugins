@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { GitFailure, git, head } from './git.mts';
-import { Refused, publishRefusal, pushRefusal } from './lifecycle.mts';
+import { Refused, publicationOf, publishRefusal, pushRefusal } from './lifecycle.mts';
 import type { RunRecord } from './record.mts';
 import { view } from './view.mts';
 
@@ -27,7 +27,7 @@ export interface Publishing {
   bodies: Record<string, string>;
 }
 
-export interface Published { repo: string; branch: string; url: string; opened: boolean }
+export interface Published { repo: string; branch: string; url: string; opened: boolean; draft?: boolean }
 
 function branchOf(worktree: string): string | null {
   try {
@@ -40,7 +40,8 @@ function branchOf(worktree: string): string | null {
 
 /**
  * Push every worktree's branch, then open each repository's pull request, or find the one already open for its
- * branch. Refused, with nothing pushed, while the gate or a check before publish says no.
+ * branch. Refused, with nothing pushed, while the gate or a check before publish says no; opened as a draft while the
+ * gate is red with no fix round left for it.
  */
 export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh): Published[] {
   const v = view(record);
@@ -50,6 +51,7 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
   if (!publishing.title.trim()) throw new Refused('a pull request needs its title: --title "<Conventional Commit title>"');
 
   const heads = Object.fromEntries(v.repos.map((r) => [r.name, head(r.worktree)]));
+  const draft = publicationOf(record, heads).publish === 'draft';
   const push = pushRefusal(record, heads);
   if (push) throw new Refused(`${record.key} may not be pushed yet: ${push}`);
   const open = publishRefusal(record);
@@ -63,8 +65,8 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
   return v.repos.map((repo) => {
     const branch = branches[repo.name]!;
     const found = run(['pr', 'list', '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url'], repo.worktree);
-    const url = found || run(['pr', 'create', '--head', branch, '--title', publishing.title, '--body-file', publishing.bodies[repo.name]!], repo.worktree);
-    record.append('published', { repo: repo.name, branch, url, head: heads[repo.name] });
-    return { repo: repo.name, branch, url, opened: !found };
+    const url = found || run(['pr', 'create', '--head', branch, '--title', publishing.title, '--body-file', publishing.bodies[repo.name]!, ...(draft ? ['--draft'] : [])], repo.worktree);
+    record.append('published', { repo: repo.name, branch, url, head: heads[repo.name], ...(draft ? { draft } : {}) });
+    return { repo: repo.name, branch, url, opened: !found, ...(draft ? { draft } : {}) };
   });
 }

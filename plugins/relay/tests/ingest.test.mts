@@ -114,7 +114,7 @@ describe('an answer', () => {
     expect(take(r).refused).toEqual(['recheck:review:reviewer:api:1: answers[0].status is fixed or open, not maybe']);
   });
 
-  test('a node is finished only when every agent due in it answered', () => {
+  test('a node is finished only when every agent needed in it answered', () => {
     const r = run({ straight: true });
     planLeg(r);
     const launch = launched(r);
@@ -158,7 +158,7 @@ describe('what ingest recomputes', () => {
     const none = run({ straight: true });
     planLeg(none);
     const launch = launched(none);
-    answer(none, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false });
+    answer(none, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
     expect(fs.existsSync(roundFile(none.record.folder, 1))).toBe(false);
     expect(take(none).refused).toEqual(['gate:1: the gate wrote no result for round 1']);
     expect(gate(none.record)).toBeNull();

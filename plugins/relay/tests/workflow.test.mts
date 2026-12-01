@@ -12,14 +12,14 @@ import { view } from '../scripts/run/view.mts';
 import type { Handed } from '../workflows/src/args.mts';
 import { recheckerOf, run } from '../workflows/src/legs.mts';
 import { FINDING, run as started, write } from './run-fixture.mts';
-import { PROGRESSED, argsFor, kinds, labels, leg, runtime, world, type Answerer } from './workflow-harness.mts';
+import { NO_ROUNDS, argsFor, kinds, labels, leg, runtime, world, type Answerer } from './workflow-harness.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
 const STEP = { agent: 'implementer', repo: 'api', step: 'add the total' };
 const PLANNED = { summary: 'one step', steps: [STEP] };
 
 /** Answers for a run that is not on disk: the gate as `gates` says, round by round. */
-function scripted(gates: { green: boolean; moved: boolean; fixable?: boolean }[] = [], more: Partial<Record<string, Answerer>> = {}): Answerer {
+function scripted(gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[] = [], more: Partial<Record<string, Answerer>> = {}): Answerer {
   let gate = 0;
   return (label, prompt) => {
     if (more[label.kind]) return more[label.kind]!(label, prompt);
@@ -44,11 +44,11 @@ function scripted(gates: { green: boolean; moved: boolean; fixable?: boolean }[]
 const finding = (id: string, node: string, agent: string, repo = 'all'): Handed =>
   ({ id, node, agent, repo, severity: 'high', where: 'a.rb:1', what: `${id} is wrong` });
 
-const RED = { green: false, moved: true, fixable: true };
-const STILL = { green: false, moved: false, fixable: true };
-const GREEN = { green: true, moved: true, fixable: false };
+const RED = { green: false, moved: true, fixable: true, notNeeded: [] };
+const STILL = { green: false, moved: false, fixable: true, notNeeded: [] };
+const GREEN = { green: true, moved: true, fixable: false, notNeeded: [] };
 /** Red only on steps red on the base too: nothing of the change's to fix. */
-const BASE_RED = { green: false, moved: true, fixable: false };
+const BASE_RED = { green: false, moved: true, fixable: false, notNeeded: [] };
 
 describe('the order of a run', () => {
   test('the workflow plans, implements, gates, checks, verifies, then fixes', async () => {
@@ -86,7 +86,7 @@ describe('the order of a run', () => {
     const steps = [{ ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }, { ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }];
     const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }];
     const played = runtime(scripted());
-    await run(argsFor({ leg: 'build', nodes: ['implement'], repos, plan: { summary: 'four', steps }, owed: { steps: [0, 1, 2, 3], gate: false, checks: [], verify: [] } }), played.rt);
+    await run(argsFor({ leg: 'build', nodes: ['implement'], repos, plan: { summary: 'four', steps }, remaining: { steps: [0, 1, 2, 3], gate: false, checks: [], verify: [] } }), played.rt);
     const at = (event: string) => played.timeline.indexOf(event);
 
     expect(at('end implement:0:implementer:api')).toBeLessThan(at('start implement:2:implementer:api'));
@@ -126,9 +126,9 @@ describe('a refused plan', () => {
 });
 
 describe('the gate\'s rounds', () => {
-  const gated = async (gates: { green: boolean; moved: boolean; fixable?: boolean }[], rounds = 2, verify = 0) => {
+  const gated = async (gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[], rounds = 2, verify = 0) => {
     const played = runtime(scripted(gates));
-    await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, owed: { steps: [], gate: true, checks: [], verify: [] }, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0 }, progressed: PROGRESSED } }), played.rt);
+    await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, remaining: { steps: [], gate: true, checks: [], verify: [] }, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0 }, last: NO_ROUNDS } }), played.rt);
     return labels(played.calls);
   };
 
@@ -141,11 +141,11 @@ describe('the gate\'s rounds', () => {
     expect(await gated([RED, RED, RED, RED])).toEqual(['gate:5', 'fix:verify:1', 'gate:6', 'fix:verify:2', 'gate:7']);
 
     const played = runtime(scripted([STILL, STILL, STILL]));
-    const counters = { gateRound: 4, rounds: { verify: 0, review: 0, judge: 0, prove: 0 }, progressed: PROGRESSED };
-    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, fixable: true, stalled: false } }), played.rt);
+    const counters = { gateRound: 4, rounds: { verify: 0, review: 0, judge: 0, prove: 0 }, last: NO_ROUNDS };
+    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, redOnChange: true } }), played.rt);
     expect(labels(played.calls)).toEqual(['fix:verify:1', 'gate:5']);
     const onBase = runtime(scripted());
-    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, fixable: false, stalled: false } }), onBase.rt);
+    await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, redOnChange: false } }), onBase.rt);
     expect(labels(onBase.calls)).toEqual([]);
   });
 
@@ -162,14 +162,37 @@ describe('across launches', () => {
   const stillOpen: Answerer = (_, prompt) => ({ answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: 'open' })) });
   const reviewed: Answerer = (label) => ({ findings: label.parts.agent === 'reviewer' ? [FINDING] : [], notes: [] });
 
-  test('a gate whose fix round moved nothing gets no fix round in a later leg', async () => {
-    const r = started({ straight: true });
+  /** A run whose gate's fix round moved nothing in the build leg, with one finding of the reviewer's left to fix. */
+  const stalledGate = async (r: ReturnType<typeof started>) => {
     await leg(r, world(r));
     const breaks: Answerer = () => (write(r.worktree, { broken: 'x', 'a.rb': 'total = 99\n' }), { summary: 'done' });
     await leg(r, world(r, { implement: breaks, fix: () => ({ summary: 'tried' }), check: reviewed }));
+  };
+
+  test('a gate whose fix round moved nothing gets no fix round in a later leg while nothing else moves the code', async () => {
+    const r = started({ straight: true, rounds: 3 });
+    await stalledGate(r);
+    const fix = await leg(r, world(r, { fix: () => ({ summary: 'tried' }) }));
+    expect(fix.printed.counters).toMatchObject({ last: { verify: { moved: false } } });
+    expect(labels(fix.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:review:1']);
+  });
+
+  test('a gate whose fix round moved nothing gets its next round once another loop\'s round moved the code', async () => {
+    const r = started({ straight: true, rounds: 2 });
+    await stalledGate(r);
     const fix = await leg(r, world(r));
-    expect(fix.printed.gate).toMatchObject({ green: false, stalled: true });
-    expect(labels(fix.calls).filter((l) => l.startsWith('fix:verify'))).toEqual([]);
+    expect(labels(fix.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:review:1', 'fix:verify:2']);
+    expect(view(r.record).roundFacts('verify')).toMatchObject({ spent: 2, moved: true });
+  });
+
+  test('a stalled gate that another loop\'s round gave new code still gets its round when the leg stops before it', async () => {
+    const r = started({ straight: true, rounds: 3 });
+    await stalledGate(r);
+    const gateFixerDies: Answerer = (label) => (label.parts.node === 'verify' ? null : (write(r.worktree, { 'a.rb': 'total = 98\n' }), { summary: 'fixed' }));
+    const cut = await leg(r, world(r, { fix: gateFixerDies }));
+    expect(cut.result.stopped).toBe('fix:verify:2 gave no answer');
+    expect(view(r.record).roundFacts('verify')).toMatchObject({ spent: 1, moved: null });
+    expect(view(r.record).gateToFix).toBe(true);
   });
 
   test('a gate red only on the base does not stop a leg from fixing a break its own fixer causes', async () => {
@@ -189,7 +212,7 @@ describe('across launches', () => {
       return { summary: 'fixed' };
     };
     const fix = await leg(r, world(r, { fix: breaksOnce }));
-    expect(fix.printed.gate).toMatchObject({ green: false, fixable: false, stalled: false });
+    expect(fix.printed.gate).toMatchObject({ green: false, redOnChange: false });
     expect(labels(fix.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:review:1', 'fix:verify:1']);
   });
 
@@ -267,6 +290,16 @@ describe('across launches', () => {
     expect(state(r.record)).toBe('finished');
   });
 
+  test('a fix round that changed nothing has shown no progress, even cut short before its recheck', async () => {
+    const r = started({ straight: true, rounds: 3 });
+    await leg(r, world(r));
+    await leg(r, world(r, { check: reviewed }));
+    const cut = await leg(r, world(r, { fix: () => ({ summary: 'tried' }), recheck: () => null }));
+    expect(cut.result.stopped).toBe('the rechecks did not all finish');
+    expect(view(r.record).nextLeg).toBeNull();
+    expect(view(r.record).stop('review')).toBe('no-progress');
+  });
+
   test('a node whose last fix round fixed none gets no round in a later fix leg', async () => {
     const r = started({ straight: true, rounds: 3 });
     await leg(r, world(r));
@@ -274,13 +307,31 @@ describe('across launches', () => {
     const provedAgain: Answerer = (label) => ({ findings: label.parts.agent === 'prover' ? [{ severity: 'high', where: 'b.rb:1', what: 'new' }] : [] });
     await leg(r, world(r, { recheck: stillOpen, check: provedAgain }));
     const next = await leg(r, world(r, { recheck: stillOpen }));
-    expect(next.printed.counters).toMatchObject({ progressed: { review: false, prove: true } });
+    expect(next.printed.counters).toMatchObject({ last: { review: { progress: false }, prove: { progress: null } } });
     expect(labels(next.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:prove:1']);
   });
 });
 
 describe('the checks', () => {
-  test('every due check starts at once, and the verifier sees only new high and medium findings', async () => {
+  test('a change to tests and docs alone sends out no security check, and the run finishes without one', async () => {
+    const r = started({ straight: true });
+    await leg(r, world(r));
+    const docs: Answerer = () => (write(r.worktree, { 'docs/total.md': 'the total\n', 'spec/total_spec.rb': 'it adds\n' }), { summary: 'wrote docs/total.md and spec/total_spec.rb' });
+    const build = await leg(r, world(r, { implement: docs }));
+    expect(labels(build.calls).filter((l) => l.startsWith('check:')).sort()).toEqual(['check:judge:judge:all', 'check:prove:prover:all', 'check:review:reviewer:api', 'check:review:rules:all']);
+    expect(build.ingested.refused).toEqual([]);
+    expect(view(r.record).finished('review')).toBe(true);
+    expect(state(r.record)).toBe('finished');
+  });
+
+  test('a change to code that ships sends out the security check', async () => {
+    const r = started({ straight: true });
+    await leg(r, world(r));
+    const build = await leg(r, world(r));
+    expect(labels(build.calls)).toContain('check:review:security:all');
+  });
+
+  test('every needed check starts at once, and the verifier sees only new high and medium findings', async () => {
     const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }];
     const reported: Answerer = (label) => ({
       findings: label.parts.agent === 'reviewer' && label.parts.repo === 'api'
@@ -289,7 +340,7 @@ describe('the checks', () => {
     });
     const played = runtime(scripted([], { check: reported }));
     const old = finding('F1', 'review', 'reviewer', 'api');
-    await run(argsFor({ leg: 'build', nodes: ['review', 'judge', 'prove'], repos, plan: PLANNED, findings: [old], owed: { steps: [], gate: false, verify: [], checks: ['check:review:reviewer:api', 'check:review:reviewer:web', 'check:review:rules:all', 'check:review:security:all', 'check:judge:judge:all', 'check:prove:prover:all'] } }), played.rt);
+    await run(argsFor({ leg: 'build', nodes: ['review', 'judge', 'prove'], repos, plan: PLANNED, findings: [old], remaining: { steps: [], gate: false, verify: [], checks: ['check:review:reviewer:api', 'check:review:reviewer:web', 'check:review:rules:all', 'check:review:security:all', 'check:judge:judge:all', 'check:prove:prover:all'] } }), played.rt);
 
     const checks = played.timeline.filter((e) => e.includes(' check:'));
     expect(checks.slice(0, 6).every((e) => e.startsWith('start'))).toBe(true);
@@ -337,10 +388,10 @@ describe('the checks', () => {
 });
 
 describe('the fix rounds', () => {
-  const fixing = (findings: Handed[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean; fixable?: boolean }[] = [], rounds = 3, counted = 0) => {
+  const fixing = (findings: Handed[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[] = [], rounds = 3, counted = 0) => {
     const played = runtime(scripted(gates, more));
-    const counters = { gateRound: 2, rounds: { verify: 0, review: counted, judge: 0, prove: 0 }, progressed: PROGRESSED };
-    return run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, findings, rounds, counters, gate: { round: 2, green: true, fixable: false, stalled: false } }), played.rt).then(() => played.calls);
+    const counters = { gateRound: 2, rounds: { verify: 0, review: counted, judge: 0, prove: 0 }, last: NO_ROUNDS };
+    return run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, findings, rounds, counters, gate: { round: 2, green: true, redOnChange: false } }), played.rt).then(() => played.calls);
   };
 
   test('a finding is rechecked by its node\'s rechecker, else by the agent that reported it', async () => {
@@ -363,7 +414,7 @@ describe('the fix rounds', () => {
 
     expect(fixes(await fixing(two))).toEqual(['fix:review:1']);
     expect(fixes(await fixing(two, { recheck: none }))).toEqual(['fix:review:1']);
-    expect(fixes(await fixing(two, {}, [{ green: true, moved: false, fixable: false }]))).toEqual(['fix:review:1']);
+    expect(fixes(await fixing(two, {}, [{ green: true, moved: false, fixable: false, notNeeded: [] }]))).toEqual(['fix:review:1']);
     expect(fixes(await fixing(two, { recheck: onlyF1 }, [], 2))).toEqual(['fix:review:1', 'fix:review:2']);
     expect(fixes(await fixing(two, { recheck: onlyF1 }, [], 2, 1))).toEqual(['fix:review:2']);
   });
@@ -371,7 +422,7 @@ describe('the fix rounds', () => {
   test('the prover proves again only when a round moved HEAD after its proof', async () => {
     const one = [finding('F1', 'review', 'reviewer', 'api')];
     expect(labels(await fixing(one, {}, [GREEN])).at(-1)).toBe('check:prove:prover:all');
-    expect(labels(await fixing(one, {}, [{ green: true, moved: false, fixable: false }]))).not.toContain('check:prove:prover:all');
+    expect(labels(await fixing(one, {}, [{ green: true, moved: false, fixable: false, notNeeded: [] }]))).not.toContain('check:prove:prover:all');
   });
 });
 

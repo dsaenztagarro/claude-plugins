@@ -130,6 +130,31 @@ describe('a round', () => {
     expect(round(r.record).steps.map((s) => s.step)).toEqual(['install']);
   });
 
+  test('a round records the files the change touches and which of them are tests, by the contract\'s subsystems', () => {
+    const contract = { version: 1, steps: { test: 'true' }, subsystems: [{ name: 'total', paths: ['lib/**'], tests: ['checks/**'] }] };
+    const r = run({}, { 'relay.json': JSON.stringify(contract) });
+    write(r.worktree, { 'lib/total.rb': 'x\n', 'checks/total.rb': 'x\n', 'spec/old_spec.rb': 'x\n' });
+    git(r.worktree, 'add', '-A');
+    expect(round(r.record)).toMatchObject({ changed: { api: ['checks/total.rb', 'lib/total.rb', 'spec/old_spec.rb'] }, tests: { api: ['checks/total.rb'] } });
+  });
+
+  test('a round whose contract names no tests takes them by their names, and tells the workflow which checks are not needed', () => {
+    const r = run();
+    write(r.worktree, { 'spec/total_spec.rb': 'x\n', 'docs/total.md': 'x\n' });
+    git(r.worktree, 'add', '-A');
+    expect(round(r.record).tests).toEqual({ api: ['spec/total_spec.rb'] });
+    write(r.worktree, { 'docs/total.md': 'y\n' });
+    let printed = '';
+    const original = process.stdout.write;
+    process.stdout.write = ((text: string) => ((printed += text), true)) as typeof process.stdout.write;
+    try {
+      expect(main(['round', '12'], r.record.folder)).toBe(0);
+    } finally {
+      process.stdout.write = original;
+    }
+    expect(JSON.parse(printed).notNeeded).toEqual(['security']);
+  });
+
   test('the contract is read at the base, so a change cannot edit its own gate', () => {
     const r = run();
     write(r.worktree, { broken: '', 'relay.json': JSON.stringify({ version: 1, steps: { check: 'true' } }) });

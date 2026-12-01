@@ -37,7 +37,9 @@ It needs Node 22.18 or later, and each repository it builds needs a `relay.json`
 
 A plan the run refuses — a step in a repository the ticket does not touch, code before its tests — stops at the plan checkpoint even on a straight run, and the plan launched after it is handed the refusal and your note.
 
-Every push and pull request goes through `run-record.mts publish`, which refuses until the gate ran on HEAD and every check finished. While a run is open below the session, a raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused, whatever repository it names.
+The checks a change calls for are read from the files the gate round found changed: the reviewer, the rules agent, the Judge and the prover check every change, and the security check runs only when the change touches code or configuration that ships, not tests, docs or styles alone. A repository's tests are the files its `relay.json` subsystems name under `tests`, else the files named and placed like tests.
+
+Every push and pull request goes through `run-record.mts publish`, which refuses until the gate ran on HEAD and every check finished. A gate still red once its fix rounds are spent, or red only by steps red on the base too, publishes its pull request as a draft, with each red step named under Still open. While a run is open below the session, a raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused, whatever repository it names.
 
 ## Every way to call it
 
