@@ -9,7 +9,7 @@ import { ingest, type Ingested } from '../scripts/run/ingest.mts';
 import { args } from '../scripts/run/lifecycle.mts';
 import { CHECK_NODES, PLUGIN, WORKFLOW, labelOf, placeOf } from '../scripts/run/model.mts';
 import { start, type RunRecord, type Start } from '../scripts/run/record.mts';
-import { dueIn, notDue, triageOf } from '../scripts/run/rules/due.mts';
+import { dispatches, notNeeded, triageOf } from '../scripts/run/rules/triage.mts';
 
 export const folder = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'relay-run-')));
 
@@ -74,7 +74,7 @@ export function planLeg(r: Run): Ingested {
 export interface Reported { severity: string; where: string; what: string }
 
 /**
- * The build leg, whole: the step done, one gate round on a change to `a.rb`, every due check answered, and the
+ * The build leg, whole: the step done, one gate round on a change to `a.rb`, every needed check answered, and the
  * reviewer's findings upheld by the verifier unless `verdicts` says otherwise.
  */
 export function buildLeg(r: Run, reported: Reported[] = [], verdicts?: Record<string, unknown>): Ingested {
@@ -82,10 +82,10 @@ export function buildLeg(r: Run, reported: Reported[] = [], verdicts?: Record<st
   answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
   write(r.worktree, { 'a.rb': 'total = 2\n' });
   const gate = round(r.record);
-  answer(r, launch, labelOf('gate', { round: gate.round }), 'gate', { green: gate.green, moved: gate.moved, fixable: gate.problems.length > 0, notDue: notDue(triageOf(gate)) });
+  answer(r, launch, labelOf('gate', { round: gate.round }), 'gate', { green: gate.green, moved: gate.moved, fixable: gate.problems.length > 0, notNeeded: notNeeded(triageOf(gate)) });
   for (const node of CHECK_NODES) {
-    for (const due of dueIn(node, ['api'])) {
-      answer(r, launch, labelOf('check', { node, ...due }), due.agent, { findings: due.agent === 'reviewer' ? reported : [], notes: [] });
+    for (const d of dispatches(node, ['api'])) {
+      answer(r, launch, labelOf('check', { node, ...d }), d.agent, { findings: d.agent === 'reviewer' ? reported : [], notes: [] });
     }
   }
   const ids = Object.fromEntries(reported.map((_, index) => [placeOf({ node: 'review', agent: 'reviewer', repo: 'api', index }), {}]));

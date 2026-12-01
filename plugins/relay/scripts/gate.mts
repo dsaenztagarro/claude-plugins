@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { CONTRACT_FILE, STARTER, matches, plan, read, type Contract, type Planned } from './gate/contract.mts';
 import { GitFailure, git } from './run/git.mts';
 import { FormatRefused, baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
-import { byConvention, notDue, triageOf } from './run/rules/due.mts';
+import { byConvention, notNeeded, triageOf } from './run/rules/triage.mts';
 import { sideOf } from './run/rules/red.mts';
 import { seal, tree } from './run/seal.mts';
 
@@ -31,7 +31,7 @@ export interface Round {
   /** Whether any worktree's content differs from the round before. */
   moved: boolean;
   left: string[];
-  /** Per repository, the files the change touches, which decide the checks due. */
+  /** Per repository, the files the change touches, which decide the checks needed. */
   changed: Record<string, string[]>;
   /** Per repository, the changed files that are tests: those its contract's subsystems name, else by their name. */
   tests: Record<string, string[]>;
@@ -158,7 +158,7 @@ export function main(argv: string[], cwd = process.cwd()): number {
       }
       const result = round(record);
       const { round: number, green, problems, environment, moved, left } = result;
-      out(JSON.stringify({ round: number, green, moved, left, notDue: notDue(triageOf(result)), problems: problems.map(brief), environment: environment.map(brief) }));
+      out(JSON.stringify({ round: number, green, moved, left, notNeeded: notNeeded(triageOf(result)), problems: problems.map(brief), environment: environment.map(brief) }));
       return 0;
     } catch (error) {
       if (!(error instanceof GitFailure) && !(error instanceof FormatRefused)) throw error;

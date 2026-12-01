@@ -1,18 +1,18 @@
-// Which checking agents a change makes due, from the kinds of file it touches:
+// Which checking agents a change needs, from the kinds of file it touches:
 // an agent with nothing to check does no work. The gate round records the
 // files the change touches and which of them are tests, and the triage is read
-// from the latest round. An agent no triage answers for is due, so a missing
+// from the latest round. An agent no triage answers for is needed, so a missing
 // triage errs towards running the check. The workflow is bundled from it, so
 // it imports nothing but the run's vocabulary.
 
 import { ALL_REPOSITORIES, NODE_AGENTS, PER_REPOSITORY, type CheckNode } from '../model.mts';
 
-export interface Due { due: boolean; why: string }
-export type Triage = Record<string, Due>;
+export interface Need { needed: boolean; why: string }
+export type Triage = Record<string, Need>;
 export type Kind = 'test' | 'docs' | 'ui' | 'style' | 'config' | 'source';
 
-/** Whether `agent` is due by `triage`: unless the triage says it is not. */
-export const isDue = (triage: Triage | null | undefined, agent: string): boolean => triage?.[agent]?.due !== false;
+/** Whether `agent` is needed by `triage`: unless the triage says it is not. */
+export const isNeeded = (triage: Triage | null | undefined, agent: string): boolean => triage?.[agent]?.needed !== false;
 
 const DOCS = /(^|\/)docs?\/|\.(md|mdx|txt|adoc|rst)$/i;
 const STYLE = /\.(css|scss|sass|less)$/;
@@ -35,18 +35,18 @@ export function kindOf(file: string, isTest: (file: string) => boolean = byConve
   return 'source';
 }
 
-/** Each checking agent, due or not for a change of these kinds, with why. The reviewer, the Judge and the prover check
+/** Each checking agent, needed or not for a change of these kinds, with why. The reviewer, the Judge and the prover check
  *  every change; the rules agent answers for itself whether a repository rule applies. */
-export function dueFor(kinds: Set<Kind>): Triage {
+export function neededFor(kinds: Set<Kind>): Triage {
   const has = (...k: Kind[]) => k.some((x) => kinds.has(x));
   const decided: Triage = {
-    reviewer: { due: true, why: 'every change' },
-    rules: { due: true, why: 'it answers for itself whether a repository rule applies' },
-    security: has('source', 'ui', 'config') ? { due: true, why: 'it changes code or configuration that ships' } : { due: false, why: 'it changes only tests, docs or styles' },
-    judge: { due: true, why: 'every change' },
-    prover: { due: true, why: 'every change' },
+    reviewer: { needed: true, why: 'every change' },
+    rules: { needed: true, why: 'it answers for itself whether a repository rule applies' },
+    security: has('source', 'ui', 'config') ? { needed: true, why: 'it changes code or configuration that ships' } : { needed: false, why: 'it changes only tests, docs or styles' },
+    judge: { needed: true, why: 'every change' },
+    prover: { needed: true, why: 'every change' },
   };
-  return Object.fromEntries(Object.values(NODE_AGENTS).flat().map((agent) => [agent, decided[agent] ?? { due: true, why: 'every change' }]));
+  return Object.fromEntries(Object.values(NODE_AGENTS).flat().map((agent) => [agent, decided[agent] ?? { needed: true, why: 'every change' }]));
 }
 
 /** The triage of a gate round: the files it found changed in each repository, and those its contract names as tests. */
@@ -56,19 +56,19 @@ export function triageOf(round: { changed?: Record<string, string[]>; tests?: Re
     const tests = new Set(round.tests?.[repo] ?? []);
     return files.map((file) => kindOf(file, (f) => tests.has(f)));
   });
-  return dueFor(new Set(kinds));
+  return neededFor(new Set(kinds));
 }
 
-/** The agents due in a checking node by `triage`, each with the repository it is dispatched for. */
-export function dueIn(node: CheckNode, repos: string[], triage?: Triage): { agent: string; repo: string }[] {
-  return NODE_AGENTS[node].filter((agent) => isDue(triage, agent)).flatMap((agent) =>
+/** The agents of a checking node that `triage` says are needed, each with the repository it is dispatched for. */
+export function dispatches(node: CheckNode, repos: string[], triage?: Triage): { agent: string; repo: string }[] {
+  return NODE_AGENTS[node].filter((agent) => isNeeded(triage, agent)).flatMap((agent) =>
     (PER_REPOSITORY.includes(agent) ? repos : [ALL_REPOSITORIES]).map((repo) => ({ agent, repo })));
 }
 
-/** The agents a triage says are not due: what a gate round tells the workflow, which reads no file. */
-export const notDue = (triage: Triage | undefined): string[] => Object.entries(triage ?? {}).filter(([, d]) => !d.due).map(([agent]) => agent);
+/** The agents a triage says are not needed: what a gate round tells the workflow, which reads no file. */
+export const notNeeded = (triage: Triage | undefined): string[] => Object.entries(triage ?? {}).filter(([, d]) => !d.needed).map(([agent]) => agent);
 
-/** The triage a workflow takes from the agents a gate round said are not due. The record reads the round's own file, so
+/** The triage a workflow takes from the agents a gate round said are not needed. The record reads the round's own file, so
  *  a gate agent that misreports costs a launch, never a check. */
-export const triageFrom = (notDueAgents: readonly string[]): Triage =>
-  Object.fromEntries(notDueAgents.map((agent) => [agent, { due: false, why: 'the gate round found nothing for it to check' }]));
+export const triageFrom = (notNeededAgents: readonly string[]): Triage =>
+  Object.fromEntries(notNeededAgents.map((agent) => [agent, { needed: false, why: 'the gate round found nothing for it to check' }]));

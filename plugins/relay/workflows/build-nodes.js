@@ -104,8 +104,8 @@ var ANSWERS = {
     green: { type: "boolean", description: "Whether the round the gate printed is green." },
     moved: { type: "boolean", description: "Whether the round the gate printed moved any worktree's content." },
     fixable: { type: "boolean", description: "Whether a step of the round is red on the change and green on its base: one a fixer can mend." },
-    notDue: { type: "array", items: { type: "string" }, description: "The checking agents the round printed as not due for the change." }
-  }, ["green", "moved", "fixable", "notDue"]),
+    notNeeded: { type: "array", items: { type: "string" }, description: "The checking agents the round printed as not needed for the change." }
+  }, ["green", "moved", "fixable", "notNeeded"]),
   fix: answer({ summary }),
   check: answer({
     findings: {
@@ -189,12 +189,12 @@ function conforms(schema, value, at = "the answer") {
 var BLOCKING = ["high", "medium"];
 var blocking = (f) => BLOCKING.includes(f.severity);
 
-// ../../scripts/run/rules/due.mts
-var isDue = (triage, agent2) => triage?.[agent2]?.due !== false;
-function dueIn(node, repos, triage) {
-  return NODE_AGENTS[node].filter((agent2) => isDue(triage, agent2)).flatMap((agent2) => (PER_REPOSITORY.includes(agent2) ? repos : [ALL_REPOSITORIES]).map((repo) => ({ agent: agent2, repo })));
+// ../../scripts/run/rules/triage.mts
+var isNeeded = (triage, agent2) => triage?.[agent2]?.needed !== false;
+function dispatches(node, repos, triage) {
+  return NODE_AGENTS[node].filter((agent2) => isNeeded(triage, agent2)).flatMap((agent2) => (PER_REPOSITORY.includes(agent2) ? repos : [ALL_REPOSITORIES]).map((repo) => ({ agent: agent2, repo })));
 }
-var triageFrom = (notDueAgents) => Object.fromEntries(notDueAgents.map((agent2) => [agent2, { due: false, why: "the gate round found nothing for it to check" }]));
+var triageFrom = (notNeededAgents) => Object.fromEntries(notNeededAgents.map((agent2) => [agent2, { needed: false, why: "the gate round found nothing for it to check" }]));
 
 // ../../scripts/run/rules/prove.mts
 var proofStale = (askedAt, movedAt) => askedAt !== null && [...movedAt].some((at) => at > askedAt);
@@ -291,7 +291,7 @@ var gate = (args2, label, round) => lines(
   header(args2, label),
   `Run the gate's round ${round}, with the Bash tool's longest timeout (600000): cd "${args2.folder}" && node "${args2.scripts}/gate.mts" round ${shellWord(args2.key)}`,
   "If the call is moved to the background, run the same command again: it waits for the round already running. Answer only from the JSON a round printed.",
-  `Answer green, moved and notDue as the JSON it prints says them, and fixable as whether its problems list is not empty. If it printed a round other than ${round}, say so in the summary.`
+  `Answer green, moved and notNeeded as the JSON it prints says them, and fixable as whether its problems list is not empty. If it printed a round other than ${round}, say so in the summary.`
 );
 var fixGate = (args2, label, round) => lines(
   header(args2, label),
@@ -343,7 +343,7 @@ var Conductor = class {
   gateRound;
   /** Whether the latest gate round is red by a step of the change's own. */
   redOnChange;
-  /** The checks the latest gate round of this launch makes due; undefined before one ran, when the record's owed checks
+  /** The checks the latest gate round of this launch finds needed; undefined before one ran, when the record's owed checks
    *  are already triaged. */
   triage = void 0;
   /** Each loop's rounds spent and how its last one ended, from the record's facts on and this leg's answers. */
@@ -390,7 +390,7 @@ var Conductor = class {
     const round = ++this.gateRound;
     const answer2 = await this.ask("gate", { round }, (label) => gate(this.args, label, round), "Gate");
     this.redOnChange = answer2.fixable;
-    this.triage = triageFrom(answer2.notDue);
+    this.triage = triageFrom(answer2.notNeeded);
     return answer2;
   }
   /** The gate's fix rounds, each the fixer then the gate, while the rules give it one. */
@@ -403,9 +403,9 @@ var Conductor = class {
     }
   }
   /** The given checks at once; the blocking findings they report, each at its place. */
-  async checks(due) {
-    const answers = await this.all(due.map((d) => () => this.ask("check", d, (label) => check(this.args, label, d.node, d.repo), "Check")), "the checks");
-    return due.flatMap((d, k) => (answers[k].findings ?? []).flatMap((f, index) => blocking(f) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
+  async checks(dispatched) {
+    const answers = await this.all(dispatched.map((d) => () => this.ask("check", d, (label) => check(this.args, label, d.node, d.repo), "Check")), "the checks");
+    return dispatched.flatMap((d, k) => (answers[k].findings ?? []).flatMap((f, index) => blocking(f) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
   }
   /** One verifier on the new high and medium findings, when there are any. */
   async verify(fresh, pass) {
@@ -441,8 +441,8 @@ async function buildLeg(c) {
     await c.gate();
     await c.gateRounds();
   }
-  const due = owed.checks.map((label) => parseLabel(label).parts).map((p) => ({ node: p.node, agent: p.agent, repo: p.repo })).filter((d) => isDue(c.triage, d.agent));
-  const fresh = await c.checks(due);
+  const dispatched = owed.checks.map((label) => parseLabel(label).parts).map((p) => ({ node: p.node, agent: p.agent, repo: p.repo })).filter((d) => isNeeded(c.triage, d.agent));
+  const fresh = await c.checks(dispatched);
   const verdictOwed = owed.verify.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
   await c.verify([...fresh, ...verdictOwed], 1);
 }
@@ -462,7 +462,7 @@ async function fixLeg(c) {
     }
   }
   await c.gateRounds();
-  if (proofStale(PROVED_BEFORE_LAUNCH, c.movedAt)) await c.verify(await c.checks(dueIn("prove", c.repos).map((d) => ({ node: "prove", ...d }))), 2);
+  if (proofStale(PROVED_BEFORE_LAUNCH, c.movedAt)) await c.verify(await c.checks(dispatches("prove", c.repos).map((d) => ({ node: "prove", ...d }))), 2);
 }
 async function recheck2(c, node, round, handed2) {
   const groups = /* @__PURE__ */ new Map();

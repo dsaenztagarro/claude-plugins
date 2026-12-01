@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { CHECKPOINT_AFTER, CHECK_NODES, isCheckNode, labelOf, type Checkpoint, type Kind, type Leg } from './model.mts';
 import { roundFile, type Event, type Repo, type RunRecord } from './record.mts';
 import { fixable as isFixable } from './rules/blocking.mts';
-import { dueIn, triageOf, type Triage } from './rules/due.mts';
+import { dispatches, triageOf, type Triage } from './rules/triage.mts';
 import { complete as legComplete, gateOwed, owedNodes, owedOf, triageFor, type Owed as OwedOf } from './rules/owed.mts';
 import { proofStale } from './rules/prove.mts';
 import { redOnChange } from './rules/red.mts';
@@ -101,7 +101,7 @@ export interface View {
   roundFacts(loop: string): RoundFacts;
   /** Why a loop with something still open stopped, or null. */
   stop(loop: string): 'limit' | 'no-progress' | null;
-  /** Which checks the change makes due, from the latest gate round; undefined while every check is due. */
+  /** Which checks the change needs, from the latest gate round; undefined while every check is needed. */
   triage: Triage | undefined;
   nextLeg: Leg | null;
   waitingAt: Checkpoint | null;
@@ -194,13 +194,13 @@ export function view(record: RunRecord): View {
     if (node === 'plan') return plan !== null;
     if (node === 'implement') return implemented;
     if (node === 'verify') return gated;
-    if (isCheckNode(node)) return dueIn(node, repoNames, triage).every((due) => checked.some((e) => e.node === node && e.agent === due.agent && e.repo === due.repo));
+    if (isCheckNode(node)) return dispatches(node, repoNames, triage).every((d) => checked.some((e) => e.node === node && e.agent === d.agent && e.repo === d.repo));
     return false;
   };
   const owed = owedOf({
     steps,
     gatedSinceChange: gated,
-    due: CHECK_NODES.flatMap((node) => dueIn(node, repoNames, triage).map((d) => labelOf('check', { node, ...d }))),
+    needed: CHECK_NODES.flatMap((node) => dispatches(node, repoNames, triage).map((d) => labelOf('check', { node, ...d }))),
     answered: new Set(checked.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }))),
     findings,
   });

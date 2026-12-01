@@ -1,6 +1,6 @@
 // The run's rules, each stated by its tests, one block per module of
 // scripts/run/rules/: when a loop gets a fix round, what is red on the change,
-// what blocks the work, which checks are due, when the proof is taken again,
+// what blocks the work, which checks are needed, when the proof is taken again,
 // what a build leg owes and how the run publishes. Each rule is a pure
 // function of its facts, so its test needs no run; the record and the workflow
 // meeting it over whole legs are stated in record.test.mts and
@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { blocking, fixable, owesVerdict } from '../scripts/run/rules/blocking.mts';
-import { dueFor, dueIn, isDue, kindOf, triageOf } from '../scripts/run/rules/due.mts';
+import { neededFor, dispatches, isNeeded, kindOf, triageOf } from '../scripts/run/rules/triage.mts';
 import { complete, owedNodes, owedOf, triageFor } from '../scripts/run/rules/owed.mts';
 import { proofStale } from '../scripts/run/rules/prove.mts';
 import { publication } from '../scripts/run/rules/publish.mts';
@@ -107,21 +107,21 @@ describe('blocking.mts', () => {
   });
 });
 
-describe('due.mts', () => {
-  const dueAgents = (triage: Record<string, { due: boolean }>) => Object.entries(triage).filter(([, d]) => d.due).map(([agent]) => agent).sort();
+describe('triage.mts', () => {
+  const neededAgents = (triage: Record<string, { needed: boolean }>) => Object.entries(triage).filter(([, d]) => d.needed).map(([agent]) => agent).sort();
 
-  test('an agent the triage says nothing of is due, so a missing triage runs every check', () => {
-    expect(isDue(undefined, 'security')).toBe(true);
-    expect(isDue({ reviewer: { due: true, why: '' } }, 'security')).toBe(true);
-    expect(isDue({ security: { due: false, why: '' } }, 'security')).toBe(false);
+  test('an agent the triage says nothing of is needed, so a missing triage runs every check', () => {
+    expect(isNeeded(undefined, 'security')).toBe(true);
+    expect(isNeeded({ reviewer: { needed: true, why: '' } }, 'security')).toBe(true);
+    expect(isNeeded({ security: { needed: false, why: '' } }, 'security')).toBe(false);
   });
 
   test('a change to tests and docs alone calls for no security check', () => {
-    expect(dueAgents(dueFor(new Set(['test', 'docs'])))).toEqual(['judge', 'prover', 'reviewer', 'rules']);
+    expect(neededAgents(neededFor(new Set(['test', 'docs'])))).toEqual(['judge', 'prover', 'reviewer', 'rules']);
   });
 
   test('a change to code, a view or configuration that ships calls for the security check', () => {
-    for (const kind of ['source', 'ui', 'config'] as const) expect(dueFor(new Set([kind])).security!.due, kind).toBe(true);
+    for (const kind of ['source', 'ui', 'config'] as const) expect(neededFor(new Set([kind])).security!.needed, kind).toBe(true);
   });
 
   test('a file is a test by the repository\'s own rule first, then a doc, a stylesheet, a view, configuration or source', () => {
@@ -132,8 +132,8 @@ describe('due.mts', () => {
 
   test('the triage is read from the files a gate round found changed, with the tests its contract named', () => {
     const triage = triageOf({ changed: { api: ['checks/total.rb', 'README.md'] }, tests: { api: ['checks/total.rb'] } });
-    expect(triage!.security!.due).toBe(false);
-    expect(triageOf({ changed: { api: ['checks/total.rb'] }, tests: { api: [] } })!.security!.due).toBe(true);
+    expect(triage!.security!.needed).toBe(false);
+    expect(triageOf({ changed: { api: ['checks/total.rb'] }, tests: { api: [] } })!.security!.needed).toBe(true);
   });
 
   test('a round that recorded no changed files gives no triage', () => {
@@ -141,10 +141,10 @@ describe('due.mts', () => {
     expect(triageOf(null)).toBeUndefined();
   });
 
-  test('a node dispatches only its agents due, each per repository or once for the whole change', () => {
-    const triage = dueFor(new Set(['docs']));
-    expect(dueIn('review', ['api', 'web'], triage)).toEqual([{ agent: 'reviewer', repo: 'api' }, { agent: 'reviewer', repo: 'web' }, { agent: 'rules', repo: 'all' }]);
-    expect(dueIn('review', ['api'])).toEqual([{ agent: 'reviewer', repo: 'api' }, { agent: 'rules', repo: 'all' }, { agent: 'security', repo: 'all' }]);
+  test('a node dispatches only the agents the change needs, each per repository or once for the whole change', () => {
+    const triage = neededFor(new Set(['docs']));
+    expect(dispatches('review', ['api', 'web'], triage)).toEqual([{ agent: 'reviewer', repo: 'api' }, { agent: 'reviewer', repo: 'web' }, { agent: 'rules', repo: 'all' }]);
+    expect(dispatches('review', ['api'])).toEqual([{ agent: 'reviewer', repo: 'api' }, { agent: 'rules', repo: 'all' }, { agent: 'security', repo: 'all' }]);
   });
 });
 
@@ -161,26 +161,26 @@ describe('prove.mts', () => {
 });
 
 describe('owed.mts', () => {
-  const due = ['check:review:reviewer:api', 'check:judge:judge:all'];
+  const needed = ['check:review:reviewer:api', 'check:judge:judge:all'];
   const finding = { open: true, severity: 'high' };
 
-  test('steps still to land owe a gate round and every due check, whatever answered before', () => {
-    expect(owedOf({ steps: [1], gatedSinceChange: false, due, answered: new Set(due), findings: [] })).toEqual({ steps: [1], gate: true, checks: due, verify: [] });
+  test('steps still to land owe a gate round and every needed check, whatever answered before', () => {
+    expect(owedOf({ steps: [1], gatedSinceChange: false, needed, answered: new Set(needed), findings: [] })).toEqual({ steps: [1], gate: true, checks: needed, verify: [] });
   });
 
   test('once the steps landed, a leg owes a gate round until one ran, and only the checks that have not answered since', () => {
-    const owed = owedOf({ steps: [], gatedSinceChange: true, due, answered: new Set([due[0]!]), findings: [] });
-    expect(owed).toEqual({ steps: [], gate: false, checks: [due[1]], verify: [] });
-    expect(owedOf({ steps: [], gatedSinceChange: false, due, answered: new Set(due), findings: [] }).gate).toBe(true);
+    const owed = owedOf({ steps: [], gatedSinceChange: true, needed, answered: new Set([needed[0]!]), findings: [] });
+    expect(owed).toEqual({ steps: [], gate: false, checks: [needed[1]], verify: [] });
+    expect(owedOf({ steps: [], gatedSinceChange: false, needed, answered: new Set(needed), findings: [] }).gate).toBe(true);
   });
 
   test('a blocking finding no verifier answered is owed a verdict', () => {
-    const owed = owedOf({ steps: [], gatedSinceChange: true, due: [], answered: new Set(), findings: [finding, { ...finding, verdict: 'holds' }] });
+    const owed = owedOf({ steps: [], gatedSinceChange: true, needed: [], answered: new Set(), findings: [finding, { ...finding, verdict: 'holds' }] });
     expect(owed.verify).toEqual([finding]);
   });
 
-  test('while a gate round is owed its triage is not taken, so every check is due', () => {
-    const triage = dueFor(new Set(['docs']));
+  test('while a gate round is owed its triage is not taken, so every check is needed', () => {
+    const triage = neededFor(new Set(['docs']));
     expect(triageFor(true, triage)).toBeUndefined();
     expect(triageFor(false, triage)).toBe(triage);
   });
@@ -233,8 +233,8 @@ describe('each rule has one module', () => {
     expect(outside('blocking.mts', /\[\s*'high',\s*'medium'\s*\]|verdict\s*===\s*'holds'/)).toEqual([]);
   });
 
-  test('only the due rule reads whether an agent is due', () => {
-    expect(outside('due.mts', /\.due\s*[!=]==/)).toEqual([]);
+  test('only the triage rule reads whether an agent is needed', () => {
+    expect(outside('triage.mts', /\.needed\s*[!=]==/)).toEqual([]);
   });
 
   test('only the red rule decides which side a red step is kept on, or that a round is red on the change', () => {

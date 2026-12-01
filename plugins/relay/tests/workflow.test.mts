@@ -19,7 +19,7 @@ const STEP = { agent: 'implementer', repo: 'api', step: 'add the total' };
 const PLANNED = { summary: 'one step', steps: [STEP] };
 
 /** Answers for a run that is not on disk: the gate as `gates` says, round by round. */
-function scripted(gates: { green: boolean; moved: boolean; fixable?: boolean; notDue?: string[] }[] = [], more: Partial<Record<string, Answerer>> = {}): Answerer {
+function scripted(gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[] = [], more: Partial<Record<string, Answerer>> = {}): Answerer {
   let gate = 0;
   return (label, prompt) => {
     if (more[label.kind]) return more[label.kind]!(label, prompt);
@@ -44,11 +44,11 @@ function scripted(gates: { green: boolean; moved: boolean; fixable?: boolean; no
 const finding = (id: string, node: string, agent: string, repo = 'all'): Handed =>
   ({ id, node, agent, repo, severity: 'high', where: 'a.rb:1', what: `${id} is wrong` });
 
-const RED = { green: false, moved: true, fixable: true, notDue: [] };
-const STILL = { green: false, moved: false, fixable: true, notDue: [] };
-const GREEN = { green: true, moved: true, fixable: false, notDue: [] };
+const RED = { green: false, moved: true, fixable: true, notNeeded: [] };
+const STILL = { green: false, moved: false, fixable: true, notNeeded: [] };
+const GREEN = { green: true, moved: true, fixable: false, notNeeded: [] };
 /** Red only on steps red on the base too: nothing of the change's to fix. */
-const BASE_RED = { green: false, moved: true, fixable: false, notDue: [] };
+const BASE_RED = { green: false, moved: true, fixable: false, notNeeded: [] };
 
 describe('the order of a run', () => {
   test('the workflow plans, implements, gates, checks, verifies, then fixes', async () => {
@@ -126,7 +126,7 @@ describe('a refused plan', () => {
 });
 
 describe('the gate\'s rounds', () => {
-  const gated = async (gates: { green: boolean; moved: boolean; fixable?: boolean; notDue?: string[] }[], rounds = 2, verify = 0) => {
+  const gated = async (gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[], rounds = 2, verify = 0) => {
     const played = runtime(scripted(gates));
     await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, owed: { steps: [], gate: true, checks: [], verify: [] }, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0 }, last: NO_ROUNDS } }), played.rt);
     return labels(played.calls);
@@ -331,7 +331,7 @@ describe('the checks', () => {
     expect(labels(build.calls)).toContain('check:review:security:all');
   });
 
-  test('every due check starts at once, and the verifier sees only new high and medium findings', async () => {
+  test('every needed check starts at once, and the verifier sees only new high and medium findings', async () => {
     const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }];
     const reported: Answerer = (label) => ({
       findings: label.parts.agent === 'reviewer' && label.parts.repo === 'api'
@@ -388,7 +388,7 @@ describe('the checks', () => {
 });
 
 describe('the fix rounds', () => {
-  const fixing = (findings: Handed[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean; fixable?: boolean; notDue?: string[] }[] = [], rounds = 3, counted = 0) => {
+  const fixing = (findings: Handed[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[] = [], rounds = 3, counted = 0) => {
     const played = runtime(scripted(gates, more));
     const counters = { gateRound: 2, rounds: { verify: 0, review: counted, judge: 0, prove: 0 }, last: NO_ROUNDS };
     return run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, findings, rounds, counters, gate: { round: 2, green: true, redOnChange: false } }), played.rt).then(() => played.calls);
@@ -414,7 +414,7 @@ describe('the fix rounds', () => {
 
     expect(fixes(await fixing(two))).toEqual(['fix:review:1']);
     expect(fixes(await fixing(two, { recheck: none }))).toEqual(['fix:review:1']);
-    expect(fixes(await fixing(two, {}, [{ green: true, moved: false, fixable: false, notDue: [] }]))).toEqual(['fix:review:1']);
+    expect(fixes(await fixing(two, {}, [{ green: true, moved: false, fixable: false, notNeeded: [] }]))).toEqual(['fix:review:1']);
     expect(fixes(await fixing(two, { recheck: onlyF1 }, [], 2))).toEqual(['fix:review:1', 'fix:review:2']);
     expect(fixes(await fixing(two, { recheck: onlyF1 }, [], 2, 1))).toEqual(['fix:review:2']);
   });
@@ -422,7 +422,7 @@ describe('the fix rounds', () => {
   test('the prover proves again only when a round moved HEAD after its proof', async () => {
     const one = [finding('F1', 'review', 'reviewer', 'api')];
     expect(labels(await fixing(one, {}, [GREEN])).at(-1)).toBe('check:prove:prover:all');
-    expect(labels(await fixing(one, {}, [{ green: true, moved: false, fixable: false, notDue: [] }]))).not.toContain('check:prove:prover:all');
+    expect(labels(await fixing(one, {}, [{ green: true, moved: false, fixable: false, notNeeded: [] }]))).not.toContain('check:prove:prover:all');
   });
 });
 

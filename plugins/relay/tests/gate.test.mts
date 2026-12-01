@@ -138,7 +138,7 @@ describe('a round', () => {
     expect(round(r.record)).toMatchObject({ changed: { api: ['checks/total.rb', 'lib/total.rb', 'spec/old_spec.rb'] }, tests: { api: ['checks/total.rb'] } });
   });
 
-  test('a round whose contract names no tests takes them by their names, and tells the workflow which checks are not due', () => {
+  test('a round whose contract names no tests takes them by their names, and tells the workflow which checks are not needed', () => {
     const r = run();
     write(r.worktree, { 'spec/total_spec.rb': 'x\n', 'docs/total.md': 'x\n' });
     git(r.worktree, 'add', '-A');
@@ -152,7 +152,7 @@ describe('a round', () => {
     } finally {
       process.stdout.write = original;
     }
-    expect(JSON.parse(printed).notDue).toEqual(['security']);
+    expect(JSON.parse(printed).notNeeded).toEqual(['security']);
   });
 
   test('the contract is read at the base, so a change cannot edit its own gate', () => {

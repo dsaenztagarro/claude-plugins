@@ -23,7 +23,7 @@ Only the plugin's scripts write the record and the gate's results; the hooks ref
 
 ### Every rule of a run has one module, which the record and the workflow both ask
 
-When a loop gets another fix round, what is red on the change, which findings block, which checks are due, when the proof is taken again, what a leg owes and how the run publishes each live in one module of `scripts/run/rules/`, stated in its header and by its tests.
+When a loop gets another fix round, what is red on the change, which findings block, which checks are needed, when the proof is taken again, what a leg owes and how the run publishes each live in one module of `scripts/run/rules/`, stated in its header and by its tests.
 The record's view and the workflow both hand a rule facts and take its answer; neither restates it, and a test on the source refuses any other file that decides it.
 Two copies of a rule drift: the record then sends a leg the workflow would not run, or the workflow stops a run the record still means to fix.
 
@@ -55,8 +55,8 @@ The gate runs what is declared, at the change's blast radius, reads the contract
 A gate that records its result against HEAD is what lets the record refuse a push before the gate ran on it.
 The contract is JSON, not YAML: Node parses it with nothing installed, and an install of the plugin carries no package.
 
-A round also records the files the change touches and which of them are tests — those its subsystems name, else those named and placed like tests — and the checks a change calls for are read from that: the security check is not due for a change to tests, docs or styles alone.
-The gate's agent hands the workflow the checks that are not due, since the workflow reads no file; the record reads the round's own file, so a misreport costs a launch, never a check.
+A round also records the files the change touches and which of them are tests — those its subsystems name, else those named and placed like tests — and the checks a change calls for are read from that: the security check is not needed for a change to tests, docs or styles alone.
+The gate's agent hands the workflow the checks that are not needed, since the workflow reads no file; the record reads the round's own file, so a misreport costs a launch, never a check.
 
 ### A run's work leaves the machine through the record
 

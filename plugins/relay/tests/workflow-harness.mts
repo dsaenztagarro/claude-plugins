@@ -7,7 +7,7 @@ import { decide } from '../scripts/guard.mts';
 import { args } from '../scripts/run/lifecycle.mts';
 import { PLUGIN, WORKFLOW, parseLabel, type Label } from '../scripts/run/model.mts';
 import { RunRecord } from '../scripts/run/record.mts';
-import { notDue, triageOf } from '../scripts/run/rules/due.mts';
+import { notNeeded, triageOf } from '../scripts/run/rules/triage.mts';
 import { NO_ROUND } from '../scripts/run/rules/rounds.mts';
 import type { Args } from '../workflows/src/args.mts';
 import { run as conduct, type Result } from '../workflows/src/legs.mts';
@@ -74,7 +74,7 @@ export function world(r: Run, overrides: Partial<Record<Label['kind'], Answerer>
     implement: () => (change(), { summary: 'done' }),
     gate: () => {
       const g = round(r.record);
-      return { summary: g.green ? 'green' : 'red', green: g.green, moved: g.moved, fixable: g.problems.length > 0, notDue: notDue(triageOf(g)) };
+      return { summary: g.green ? 'green' : 'red', green: g.green, moved: g.moved, fixable: g.problems.length > 0, notNeeded: notNeeded(triageOf(g)) };
     },
     check: () => ({ findings: [], notes: [] }),
     verdict: (_, prompt) => ({ verdicts: Object.fromEntries(places(prompt).map((place) => [place, {}])) }),
