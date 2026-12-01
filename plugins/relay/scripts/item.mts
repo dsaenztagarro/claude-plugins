@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 
-// What a skill takes from the user, checked before anything starts.
+// What a skill takes from the user, checked before anything starts. An item
+// is what the user names: an issue or a pull request, by key, reference or
+// URL. Only a ticket resolves, and from there on the run calls it one; a pull
+// request is refused with the tickets it closes.
 //
 //   node item.mts resolve --for build|design <arg> [--brief <file>]
 //   node item.mts check <owner/repo>...

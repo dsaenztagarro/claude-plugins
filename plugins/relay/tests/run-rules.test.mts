@@ -237,16 +237,18 @@ describe('each rule has one module', () => {
     expect(outside('triage.mts', /\.needed\s*[!=]==/)).toEqual([]);
   });
 
-  test('only the red rule decides which side a red step is kept on, or that a round is red on the change', () => {
+  test('only the fault rule decides which side a red step is kept on, or that a round is red on the change', () => {
     expect(outside('fault.mts', /\.(?:environment|problems)\.push\(|\.problems\.length\s*>/)).toEqual([]);
   });
 
   test('the record and the workflow ask the same rules whether a loop gets a round and whether the proof is taken again', () => {
-    for (const side of [path.join('scripts', 'run', 'view.mts'), path.join('workflows', 'src', 'legs.mts')]) {
-      expect(read(side), side).toMatch(/\bgateMayFix\(/);
-      expect(read(side), side).toMatch(/\bnodeMayFix\(/);
-      expect(read(side), side).toMatch(/\bproofStale\(/);
-      expect(read(side), side).toMatch(/\bafterMoved\(/);
+    const workflow = sources.filter((file) => file.startsWith(path.join('workflows', 'src'))).map(read).join('\n');
+    const sides = { record: read(path.join('scripts', 'run', 'view.mts')), workflow };
+    for (const [side, text] of Object.entries(sides)) {
+      expect(text, side).toMatch(/\bgateMayFix\(/);
+      expect(text, side).toMatch(/\bnodeMayFix\(/);
+      expect(text, side).toMatch(/\bproofStale\(/);
+      expect(text, side).toMatch(/\bafterMoved\(/);
     }
   });
 });

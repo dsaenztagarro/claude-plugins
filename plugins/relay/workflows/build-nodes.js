@@ -36,6 +36,9 @@ var NODE_RECHECKER = { review: "reviewer", judge: "judge", prove: "prover" };
 var PER_REPOSITORY = ["reviewer"];
 var ALL_REPOSITORIES = "all";
 var SEVERITIES = ["high", "medium", "low"];
+var isCheckNode = (node) => CHECK_NODES.includes(node);
+
+// ../../scripts/run/labels.mts
 var LABEL_PARTS = {
   plan: [],
   replan: [],
@@ -61,133 +64,6 @@ function agentTypeOf(label) {
   return `${PLUGIN}:${label.parts.agent ?? KIND_AGENT[label.kind]}`;
 }
 var placeOf = (parts) => [parts.node, parts.agent, parts.repo, parts.index].join(":");
-var isCheckNode = (node) => CHECK_NODES.includes(node);
-
-// ../../scripts/run/answers.mts
-var text = (description) => ({ type: "string", description });
-var summary = text("What was done, in a sentence or two.");
-var answer = (properties = {}, required = []) => ({
-  type: "object",
-  properties: { label: text("The label this answer was asked for, verbatim."), launch: text("The launch id this answer was asked for, verbatim."), ...properties },
-  required: ["label", "launch", ...required]
-});
-var reported = (properties, required) => ({
-  type: "object",
-  properties: { where: text("The file and line, as path:line."), what: text("What is wrong, and what a user meets because of it."), ...properties },
-  required: ["where", "what", ...required]
-});
-var plan = answer({
-  summary: text("The plan in a sentence or two, for the developer at the plan checkpoint."),
-  why: text("What changed since the last plan, when this replans."),
-  steps: {
-    type: "array",
-    minItems: 1,
-    description: "The steps in the order they land: per repository and module, the tests first.",
-    items: {
-      type: "object",
-      properties: {
-        agent: { type: "string", enum: ["test-author", "implementer"], description: "The agent that takes the step." },
-        repo: text("The repository the step changes."),
-        module: text("The module within it."),
-        step: text("What the step does.")
-      },
-      required: ["agent", "repo", "step"]
-    }
-  }
-}, ["summary", "steps"]);
-var ANSWERS = {
-  plan,
-  replan: plan,
-  implement: answer({ summary }),
-  gate: answer({
-    summary,
-    green: { type: "boolean", description: "Whether the round the gate printed is green." },
-    moved: { type: "boolean", description: "Whether the round the gate printed moved any worktree's content." },
-    fixable: { type: "boolean", description: "Whether a step of the round is red on the change and green on its base: one a fixer can mend." },
-    notNeeded: { type: "array", items: { type: "string" }, description: "The checking agents the round printed as not needed for the change." }
-  }, ["green", "moved", "fixable", "notNeeded"]),
-  fix: answer({ summary }),
-  check: answer({
-    findings: {
-      type: "array",
-      description: "What the change breaks; a high or medium finding blocks, a low one is a note.",
-      items: reported({ severity: { type: "string", enum: SEVERITIES } }, ["severity"])
-    },
-    notes: { type: "array", description: "What a reader of the pull request should know, blocking nothing.", items: reported({}, []) },
-    notRun: text("Why the check did not apply to this change, when it did not.")
-  }),
-  verdict: answer({
-    verdicts: {
-      type: "object",
-      description: "Per finding, by its id or its place: empty when it holds.",
-      additionalProperties: {
-        type: "object",
-        properties: {
-          refutedBy: text("The path:line of the code that makes the finding false."),
-          needsDesign: text("The question only the developer can answer.")
-        }
-      }
-    }
-  }, ["verdicts"]),
-  recheck: answer({
-    answers: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: { id: text("The finding's id."), status: { type: "string", enum: ["fixed", "open"] } },
-        required: ["id", "status"]
-      }
-    }
-  }, ["answers"])
-};
-function planProblems(steps2, repos) {
-  const problems = [];
-  const coded = /* @__PURE__ */ new Set();
-  steps2.forEach((s, i) => {
-    if (!repos.includes(s.repo)) problems.push(`step ${i} changes ${s.repo}, which is not one of the run's repositories (${repos.join(", ")})`);
-    const where = `${s.repo}/${s.module ?? ""}`;
-    if (s.agent === "implementer") coded.add(where);
-    else if (coded.has(where)) problems.push(`step ${i} writes tests for ${where} after code for it already landed: the tests come first`);
-  });
-  return problems;
-}
-var NAMES = { object: "an object", array: "a list", string: "a text", boolean: "true or false", integer: "a whole number" };
-var kindOf = (value) => Array.isArray(value) ? "array" : value === null ? "null" : Number.isInteger(value) ? "integer" : typeof value;
-var either = (values) => values.join(", ").replace(/, (?=[^,]*$)/, " or ");
-function conforms(schema, value, at = "the answer") {
-  if (kindOf(value) !== schema.type) return `${at} is not ${NAMES[schema.type]}`;
-  const child = (key) => typeof key === "number" ? `${at}[${key}]` : at === "the answer" ? key : `${at}.${key}`;
-  switch (schema.type) {
-    case "string":
-      return schema.enum && !schema.enum.includes(value) ? `${at} is ${either(schema.enum)}, not ${value}` : null;
-    case "array": {
-      const list2 = value;
-      if (list2.length < (schema.minItems ?? 0)) return `${at} is empty`;
-      for (const [index, item] of list2.entries()) {
-        const wrong = conforms(schema.items, item, child(index));
-        if (wrong) return wrong;
-      }
-      return null;
-    }
-    case "object": {
-      const object2 = value;
-      const missing = (schema.required ?? []).find((key) => object2[key] === void 0);
-      if (missing) return `${child(missing)} is missing`;
-      for (const [key, item] of Object.entries(object2)) {
-        const rule = schema.properties?.[key] ?? schema.additionalProperties;
-        const wrong = rule && item !== void 0 ? conforms(rule, item, child(key)) : null;
-        if (wrong) return wrong;
-      }
-      return null;
-    }
-    default:
-      return null;
-  }
-}
-
-// ../../scripts/run/rules/blocking.mts
-var BLOCKING = ["high", "medium"];
-var blocking = (f) => BLOCKING.includes(f.severity);
 
 // ../../scripts/run/rules/triage.mts
 var isNeeded = (triage, agent2) => triage?.[agent2]?.needed !== false;
@@ -195,9 +71,6 @@ function dispatches(node, repos, triage) {
   return NODE_AGENTS[node].filter((agent2) => isNeeded(triage, agent2)).flatMap((agent2) => (PER_REPOSITORY.includes(agent2) ? repos : [ALL_REPOSITORIES]).map((repo) => ({ agent: agent2, repo })));
 }
 var triageFrom = (notNeededAgents) => Object.fromEntries(notNeededAgents.map((agent2) => [agent2, { needed: false, why: "the gate round found nothing for it to check" }]));
-
-// ../../scripts/run/rules/proof.mts
-var proofStale = (askedAt, movedAt) => askedAt !== null && [...movedAt].some((at) => at > askedAt);
 
 // ../../scripts/run/rules/rounds.mts
 var NO_ROUND = { moved: null, progress: null };
@@ -219,23 +92,23 @@ function progressOf(round) {
 
 // args.mts
 var object = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var text2 = (value) => typeof value === "string" && value.length > 0;
+var text = (value) => typeof value === "string" && value.length > 0;
 var count = (value) => Number.isInteger(value) && value >= 0;
 var handed = (value) => Array.isArray(value) && value.every((f) => object(f) && ["id", "node", "agent", "repo", "severity", "where", "what"].every((k) => typeof f[k] === "string"));
 var texts = (value) => Array.isArray(value) && value.every((v) => typeof v === "string");
 var known = (value) => value === null || typeof value === "boolean";
 var LOOPS = [GATE_LOOP, ...CHECK_NODES];
 var CHECKS = {
-  key: text2,
-  launch: text2,
+  key: text,
+  launch: text,
   leg: (v) => LEGS.includes(v),
   nodes: texts,
-  kind: text2,
+  kind: text,
   rounds: (v) => count(v) && v <= ROUNDS_CAP,
-  folder: text2,
-  scripts: text2,
-  repos: (v) => Array.isArray(v) && v.length > 0 && v.every((r) => object(r) && text2(r.name) && text2(r.worktree) && text2(r.base)),
-  paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text2(v[k])),
+  folder: text,
+  scripts: text,
+  repos: (v) => Array.isArray(v) && v.length > 0 && v.every((r) => object(r) && text(r.name) && text(r.worktree) && text(r.base)),
+  paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text(v[k])),
   plan: (v, all) => v === null ? all.leg === "plan" : object(v) && Array.isArray(v.steps),
   findings: (v) => handed(v),
   remaining: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === "boolean" && texts(v.checks) && handed(v.verify),
@@ -248,17 +121,21 @@ function validate(raw) {
   if (!object(raw)) throw new Error("relay:build-nodes is started with the arguments `run-record.mts args <key>` prints, and it was given none");
   const missing = Object.keys(CHECKS).filter((key) => !(key in raw));
   const unknown = Object.keys(raw).filter((key) => !(key in CHECKS));
-  const wrong = Object.entries(CHECKS).filter(([key, check2]) => key in raw && !check2(raw[key], raw)).map(([key]) => key);
+  const wrong = Object.entries(CHECKS).filter(([key, check3]) => key in raw && !check3(raw[key], raw)).map(([key]) => key);
   const problems = [
     ...missing.length ? [`missing ${missing.join(", ")}`] : [],
     ...unknown.length ? [`unknown ${unknown.join(", ")}`] : [],
     ...wrong.length ? [`not as the record prints ${wrong.join(", ")}`] : []
   ];
   if (problems.length) {
-    throw new Error(`relay:build-nodes refused its arguments (${problems.join("; ")}): start it with exactly what \`run-record.mts args ${text2(raw.key) ? raw.key : "<key>"}\` prints`);
+    throw new Error(`relay:build-nodes refused its arguments (${problems.join("; ")}): start it with exactly what \`run-record.mts args ${text(raw.key) ? raw.key : "<key>"}\` prints`);
   }
   return raw;
 }
+
+// ../../scripts/run/rules/blocking.mts
+var BLOCKING = ["high", "medium"];
+var blocking = (f) => BLOCKING.includes(f.severity);
 
 // prompts.mts
 var lines = (...parts) => parts.filter((p) => typeof p === "string").join("\n");
@@ -268,7 +145,7 @@ var worktrees = (args2) => `Worktrees, each measured from its base commit:
 ${list(args2.repos.map((r) => `${r.name}: ${r.worktree} (base ${r.base})`))}`;
 var steps = (all) => list(all.map((s, i) => `${i}. ${s.agent} in ${s.repo}${s.module ? `/${s.module}` : ""}: ${s.step}`));
 var findings = (handed2) => list(handed2.map((f) => `${f.id} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}`));
-var plan2 = (args2, label, problems) => lines(
+var plan = (args2, label, problems) => lines(
   header(args2, label),
   `The ticket and its signed-off design: ${args2.paths.brief}.`,
   worktrees(args2),
@@ -329,16 +206,199 @@ var recheck = (args2, label, node, handed2) => lines(
 ${findings(handed2)}`
 );
 
-// legs.mts
+// check.mts
+var recheckerOf = (finding) => (isCheckNode(finding.node) ? NODE_RECHECKER[finding.node] : void 0) ?? finding.agent;
+async function check2(l, dispatched) {
+  const answers = await l.all(dispatched.map((d) => () => l.ask("check", d, (label) => check(l.args, label, d.node, d.repo), "Check")), "the checks");
+  return dispatched.flatMap((d, k) => (answers[k].findings ?? []).flatMap((f, index) => blocking(f) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
+}
+async function verdicts(l, fresh, pass) {
+  if (!fresh.length) return;
+  await l.ask("verdict", { pass }, (label) => verdict(l.args, label, fresh), "Verify");
+}
+async function recheck2(l, node, round, handed2) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const f of handed2) {
+    const key = `${recheckerOf(f)}:${f.repo}`;
+    groups.set(key, [...groups.get(key) ?? [], f]);
+  }
+  const answers = await l.all([...groups.values()].map((group) => () => l.ask("recheck", { node, agent: recheckerOf(group[0]), repo: group[0].repo, round }, (label) => recheck(l.args, label, node, group), "Fix")), "the rechecks");
+  const ids = new Set(handed2.map((f) => f.id));
+  return new Set(answers.flatMap((a) => a.answers.filter((x) => x.status === "fixed" && ids.has(x.id)).map((x) => x.id)));
+}
+
+// ../../scripts/run/rules/proof.mts
+var proofStale = (askedAt, movedAt) => askedAt !== null && [...movedAt].some((at) => at > askedAt);
+
+// verify.mts
+async function gate2(l) {
+  const round = ++l.gateRound;
+  const answer2 = await l.ask("gate", { round }, (label) => gate(l.args, label, round), "Gate");
+  l.redOnChange = answer2.fixable;
+  l.triage = triageFrom(answer2.notNeeded);
+  return answer2;
+}
+async function gateRounds(l) {
+  while (gateMayFix(l.redOnChange, l.facts(GATE_LOOP), l.args.rounds)) {
+    const round = ++l.spent[GATE_LOOP];
+    const red = l.gateRound;
+    await l.ask("fix", { node: GATE_LOOP, round }, (label) => fixGate(l.args, label, red), "Gate");
+    l.moved(GATE_LOOP, (await gate2(l)).moved);
+  }
+}
+
+// fix.mts
+var PROVED_BEFORE_LAUNCH = -1;
+async function fixRounds(l) {
+  for (const node of CHECK_NODES) {
+    let open = l.args.findings.filter((f) => f.node === node);
+    while (nodeMayFix(open.length > 0, l.facts(node), l.args.rounds)) {
+      const round = ++l.spent[node];
+      const handed2 = open;
+      await l.ask("fix", { node, round }, (label) => fix(l.args, label, node, handed2), "Fix");
+      const { moved } = await gate2(l);
+      l.moved(node, moved);
+      const fixed = await recheck2(l, node, round, handed2);
+      open = handed2.filter((f) => !fixed.has(f.id));
+      l.last = { ...l.last, [node]: { ...l.last[node], progress: progressOf({ moved, answered: true, fixed: fixed.size > 0 }) } };
+    }
+  }
+}
+async function proveAgain(l) {
+  if (!proofStale(PROVED_BEFORE_LAUNCH, l.movedAt)) return;
+  await verdicts(l, await check2(l, dispatches("prove", l.repos).map((d) => ({ node: "prove", ...d }))), 2);
+}
+
+// ../../scripts/run/answer-contract.mts
+var text2 = (description) => ({ type: "string", description });
+var summary = text2("What was done, in a sentence or two.");
+var answer = (properties = {}, required = []) => ({
+  type: "object",
+  properties: { label: text2("The label this answer was asked for, verbatim."), launch: text2("The launch id this answer was asked for, verbatim."), ...properties },
+  required: ["label", "launch", ...required]
+});
+var reported = (properties, required) => ({
+  type: "object",
+  properties: { where: text2("The file and line, as path:line."), what: text2("What is wrong, and what a user meets because of it."), ...properties },
+  required: ["where", "what", ...required]
+});
+var plan2 = answer({
+  summary: text2("The plan in a sentence or two, for the developer at the plan checkpoint."),
+  why: text2("What changed since the last plan, when this replans."),
+  steps: {
+    type: "array",
+    minItems: 1,
+    description: "The steps in the order they land: per repository and module, the tests first.",
+    items: {
+      type: "object",
+      properties: {
+        agent: { type: "string", enum: ["test-author", "implementer"], description: "The agent that takes the step." },
+        repo: text2("The repository the step changes."),
+        module: text2("The module within it."),
+        step: text2("What the step does.")
+      },
+      required: ["agent", "repo", "step"]
+    }
+  }
+}, ["summary", "steps"]);
+var SCHEMAS = {
+  plan: plan2,
+  replan: plan2,
+  implement: answer({ summary }),
+  gate: answer({
+    summary,
+    green: { type: "boolean", description: "Whether the round the gate printed is green." },
+    moved: { type: "boolean", description: "Whether the round the gate printed moved any worktree's content." },
+    fixable: { type: "boolean", description: "Whether a step of the round is red on the change and green on its base: one a fixer can mend." },
+    notNeeded: { type: "array", items: { type: "string" }, description: "The checking agents the round printed as not needed for the change." }
+  }, ["green", "moved", "fixable", "notNeeded"]),
+  fix: answer({ summary }),
+  check: answer({
+    findings: {
+      type: "array",
+      description: "What the change breaks; a high or medium finding blocks, a low one is a note.",
+      items: reported({ severity: { type: "string", enum: SEVERITIES } }, ["severity"])
+    },
+    notes: { type: "array", description: "What a reader of the pull request should know, blocking nothing.", items: reported({}, []) },
+    notRun: text2("Why the check did not apply to this change, when it did not.")
+  }),
+  verdict: answer({
+    verdicts: {
+      type: "object",
+      description: "Per finding, by its id or its place: empty when it holds.",
+      additionalProperties: {
+        type: "object",
+        properties: {
+          refutedBy: text2("The path:line of the code that makes the finding false."),
+          needsDesign: text2("The question only the developer can answer.")
+        }
+      }
+    }
+  }, ["verdicts"]),
+  recheck: answer({
+    answers: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { id: text2("The finding's id."), status: { type: "string", enum: ["fixed", "open"] } },
+        required: ["id", "status"]
+      }
+    }
+  }, ["answers"])
+};
+function planProblems(steps2, repos) {
+  const problems = [];
+  const coded = /* @__PURE__ */ new Set();
+  steps2.forEach((s, i) => {
+    if (!repos.includes(s.repo)) problems.push(`step ${i} changes ${s.repo}, which is not one of the run's repositories (${repos.join(", ")})`);
+    const where = `${s.repo}/${s.module ?? ""}`;
+    if (s.agent === "implementer") coded.add(where);
+    else if (coded.has(where)) problems.push(`step ${i} writes tests for ${where} after code for it already landed: the tests come first`);
+  });
+  return problems;
+}
+var NAMES = { object: "an object", array: "a list", string: "a text", boolean: "true or false", integer: "a whole number" };
+var kindOf = (value) => Array.isArray(value) ? "array" : value === null ? "null" : Number.isInteger(value) ? "integer" : typeof value;
+var either = (values) => values.join(", ").replace(/, (?=[^,]*$)/, " or ");
+function conforms(schema, value, at = "the answer") {
+  if (kindOf(value) !== schema.type) return `${at} is not ${NAMES[schema.type]}`;
+  const child = (key) => typeof key === "number" ? `${at}[${key}]` : at === "the answer" ? key : `${at}.${key}`;
+  switch (schema.type) {
+    case "string":
+      return schema.enum && !schema.enum.includes(value) ? `${at} is ${either(schema.enum)}, not ${value}` : null;
+    case "array": {
+      const list2 = value;
+      if (list2.length < (schema.minItems ?? 0)) return `${at} is empty`;
+      for (const [index, item] of list2.entries()) {
+        const wrong = conforms(schema.items, item, child(index));
+        if (wrong) return wrong;
+      }
+      return null;
+    }
+    case "object": {
+      const object2 = value;
+      const missing = (schema.required ?? []).find((key) => object2[key] === void 0);
+      if (missing) return `${child(missing)} is missing`;
+      for (const [key, item] of Object.entries(object2)) {
+        const rule = schema.properties?.[key] ?? schema.additionalProperties;
+        const wrong = rule && item !== void 0 ? conforms(rule, item, child(key)) : null;
+        if (wrong) return wrong;
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+// launch.mts
 var Stopped = class extends Error {
 };
 function pinned(kind, label, launch) {
-  const schema = ANSWERS[kind];
+  const schema = SCHEMAS[kind];
   return { ...schema, properties: { ...schema.properties, label: { type: "string", const: label }, launch: { type: "string", const: launch } } };
 }
-var recheckerOf = (finding) => (isCheckNode(finding.node) ? NODE_RECHECKER[finding.node] : void 0) ?? finding.agent;
-var PROVED_BEFORE_LAUNCH = -1;
-var Conductor = class {
+var Launch = class {
   asked = [];
   gateRound;
   /** Whether the latest gate round is red by a step of the change's own. */
@@ -386,101 +446,58 @@ var Conductor = class {
     if (results.some((r) => r === null)) throw new Stopped(`${what} did not all finish`);
     return results;
   }
-  async gate() {
-    const round = ++this.gateRound;
-    const answer2 = await this.ask("gate", { round }, (label) => gate(this.args, label, round), "Gate");
-    this.redOnChange = answer2.fixable;
-    this.triage = triageFrom(answer2.notNeeded);
-    return answer2;
-  }
-  /** The gate's fix rounds, each the fixer then the gate, while the rules give it one. */
-  async gateRounds() {
-    while (gateMayFix(this.redOnChange, this.facts(GATE_LOOP), this.args.rounds)) {
-      const round = ++this.spent[GATE_LOOP];
-      const red = this.gateRound;
-      await this.ask("fix", { node: GATE_LOOP, round }, (label) => fixGate(this.args, label, red), "Gate");
-      this.moved(GATE_LOOP, (await this.gate()).moved);
-    }
-  }
-  /** The given checks at once; the blocking findings they report, each at its place. */
-  async checks(dispatched) {
-    const answers = await this.all(dispatched.map((d) => () => this.ask("check", d, (label) => check(this.args, label, d.node, d.repo), "Check")), "the checks");
-    return dispatched.flatMap((d, k) => (answers[k].findings ?? []).flatMap((f, index) => blocking(f) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
-  }
-  /** One verifier on the new high and medium findings, when there are any. */
-  async verify(fresh, pass) {
-    if (!fresh.length) return;
-    await this.ask("verdict", { pass }, (label) => verdict(this.args, label, fresh), "Verify");
-  }
 };
-async function planLeg(c) {
-  const kind = c.args.plan ? "replan" : "plan";
-  let problems = [...c.args.refusal];
+
+// plan.mts
+async function plan3(l) {
+  const kind = l.args.plan ? "replan" : "plan";
+  let problems = [...l.args.refusal];
   for (let attempt = 0; attempt < 2; attempt++) {
-    const answer2 = await c.ask(kind, {}, (label) => plan2(c.args, label, problems), "Plan");
-    const shape = conforms(ANSWERS[kind], answer2);
-    problems = shape ? [shape] : planProblems(answer2.steps, c.repos);
+    const answer2 = await l.ask(kind, {}, (label) => plan(l.args, label, problems), "Plan");
+    const shape = conforms(SCHEMAS[kind], answer2);
+    problems = shape ? [shape] : planProblems(answer2.steps, l.repos);
     if (!problems.length) return;
   }
   throw new Stopped(`the plan broke the run's rules twice: ${problems.join("; ")}`);
 }
-async function buildLeg(c) {
-  const { remaining } = c.args;
-  if (remaining.steps.length) {
-    const steps2 = c.args.plan.steps;
-    await c.all(c.repos.map((repo) => async () => {
-      for (const index of remaining.steps) {
-        const step = steps2[index];
-        if (step.repo !== repo) continue;
-        await c.ask("implement", { step: index, agent: step.agent, repo }, (label) => implement(c.args, label, index), "Implement");
-      }
-      return true;
-    }), "the repositories' steps");
-  }
-  if (remaining.gate) {
-    await c.gate();
-    await c.gateRounds();
-  }
-  const dispatched = remaining.checks.map((label) => parseLabel(label).parts).map((p) => ({ node: p.node, agent: p.agent, repo: p.repo })).filter((d) => isNeeded(c.triage, d.agent));
-  const fresh = await c.checks(dispatched);
-  const verdictsAwaited = remaining.verify.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
-  await c.verify([...fresh, ...verdictsAwaited], 1);
-}
-async function fixLeg(c) {
-  await c.gateRounds();
-  for (const node of CHECK_NODES) {
-    let open = c.args.findings.filter((f) => f.node === node);
-    while (nodeMayFix(open.length > 0, c.facts(node), c.args.rounds)) {
-      const round = ++c.spent[node];
-      const handed2 = open;
-      await c.ask("fix", { node, round }, (label) => fix(c.args, label, node, handed2), "Fix");
-      const { moved } = await c.gate();
-      c.moved(node, moved);
-      const fixed = await recheck2(c, node, round, handed2);
-      open = handed2.filter((f) => !fixed.has(f.id));
-      c.last = { ...c.last, [node]: { ...c.last[node], progress: progressOf({ moved, answered: true, fixed: fixed.size > 0 }) } };
+async function implement2(l, indexes) {
+  const steps2 = l.args.plan.steps;
+  await l.all(l.repos.map((repo) => async () => {
+    for (const index of indexes) {
+      const step = steps2[index];
+      if (step.repo !== repo) continue;
+      await l.ask("implement", { step: index, agent: step.agent, repo }, (label) => implement(l.args, label, index), "Implement");
     }
-  }
-  await c.gateRounds();
-  if (proofStale(PROVED_BEFORE_LAUNCH, c.movedAt)) await c.verify(await c.checks(dispatches("prove", c.repos).map((d) => ({ node: "prove", ...d }))), 2);
+    return true;
+  }), "the repositories' steps");
 }
-async function recheck2(c, node, round, handed2) {
-  const groups = /* @__PURE__ */ new Map();
-  for (const f of handed2) {
-    const key = `${recheckerOf(f)}:${f.repo}`;
-    groups.set(key, [...groups.get(key) ?? [], f]);
+
+// legs.mts
+async function buildLeg(l) {
+  const { remaining } = l.args;
+  if (remaining.steps.length) await implement2(l, remaining.steps);
+  if (remaining.gate) {
+    await gate2(l);
+    await gateRounds(l);
   }
-  const answers = await c.all([...groups.values()].map((group) => () => c.ask("recheck", { node, agent: recheckerOf(group[0]), repo: group[0].repo, round }, (label) => recheck(c.args, label, node, group), "Fix")), "the rechecks");
-  const ids = new Set(handed2.map((f) => f.id));
-  return new Set(answers.flatMap((a) => a.answers.filter((x) => x.status === "fixed" && ids.has(x.id)).map((x) => x.id)));
+  const dispatched = remaining.checks.map((label) => parseLabel(label).parts).map((p) => ({ node: p.node, agent: p.agent, repo: p.repo })).filter((d) => isNeeded(l.triage, d.agent));
+  const fresh = await check2(l, dispatched);
+  const verdictsAwaited = remaining.verify.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
+  await verdicts(l, [...fresh, ...verdictsAwaited], 1);
 }
-var LEGS2 = { plan: planLeg, build: buildLeg, fix: fixLeg };
+async function fixLeg(l) {
+  await gateRounds(l);
+  await fixRounds(l);
+  await gateRounds(l);
+  await proveAgain(l);
+}
+var LEGS2 = { plan: plan3, build: buildLeg, fix: fixLeg };
 async function run(raw, rt) {
   const args2 = validate(raw);
-  const c = new Conductor(args2, rt);
-  const result = { key: args2.key, launch: args2.launch, leg: args2.leg, asked: c.asked };
+  const l = new Launch(args2, rt);
+  const result = { key: args2.key, launch: args2.launch, leg: args2.leg, asked: l.asked };
   try {
-    await LEGS2[args2.leg](c);
+    await LEGS2[args2.leg](l);
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
     result.stopped = error.message;

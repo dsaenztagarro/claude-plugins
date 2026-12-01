@@ -9,7 +9,8 @@
 // What each judgement is, the rules under rules/ say; the view hands them the
 // facts.
 import fs from 'node:fs';
-import { CHECKPOINT_AFTER, CHECK_NODES, isCheckNode, labelOf, type Checkpoint, type Kind, type Leg } from './model.mts';
+import { CHECKPOINT_AFTER, CHECK_NODES, isCheckNode, type Checkpoint, type Kind, type Leg } from './model.mts';
+import { labelOf } from './labels.mts';
 import { roundFile, type Event, type Repo, type RunRecord } from './record.mts';
 import { fixable as isFixable } from './rules/blocking.mts';
 import { dispatches, triageOf, type Triage } from './rules/triage.mts';

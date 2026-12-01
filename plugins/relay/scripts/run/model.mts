@@ -1,8 +1,8 @@
 // The vocabulary of a run: its nodes and their order, the legs a workflow runs
-// them in, which agent answers for which node, and the grammar of the label
-// each agent's answer carries. The record and the workflow both read it here,
-// so neither keeps a copy. The workflow is bundled from it and runs where no
-// Node module loads, so it imports nothing.
+// them in, and which agent answers for which node; the grammar of the labels
+// its agents' answers carry is labels.mts's. The record and the workflow both
+// read it here, so neither keeps a copy. The workflow is bundled from it and
+// runs where no Node module loads, so it imports nothing.
 
 export const PLUGIN = 'relay';
 export const RUNS = '.relay/runs';
@@ -53,43 +53,5 @@ export const NODE_RECHECKER: Record<CheckNode, string> = { review: 'reviewer', j
 export const PER_REPOSITORY: readonly string[] = ['reviewer'];
 export const ALL_REPOSITORIES = 'all';
 export const SEVERITIES = ['high', 'medium', 'low'] as const;
-
-export const LABEL_PARTS = {
-  plan: [],
-  replan: [],
-  implement: ['step', 'agent', 'repo'],
-  gate: ['round'],
-  fix: ['node', 'round'],
-  check: ['node', 'agent', 'repo'],
-  recheck: ['node', 'agent', 'repo', 'round'],
-  verdict: ['pass'],
-} as const;
-export type LabelKind = keyof typeof LABEL_PARTS;
-/** The agent that answers a label of a kind whose label does not name one. */
-const KIND_AGENT: Partial<Record<LabelKind, string>> = { plan: 'planner', replan: 'planner', gate: 'gate', fix: 'fixer', verdict: 'verifier' };
-
-export interface Label { kind: LabelKind; parts: Record<string, string> }
-
-export function labelOf(kind: LabelKind, parts: Record<string, string | number> = {}): string {
-  return [kind, ...LABEL_PARTS[kind].map((part) => String(parts[part]))].join(':');
-}
-
-/** The label's kind and parts, or null when it follows no grammar here. */
-export function parseLabel(label: string): Label | null {
-  const [kind, ...values] = label.split(':');
-  if (!kind || !(kind in LABEL_PARTS)) return null;
-  const names = LABEL_PARTS[kind as LabelKind];
-  if (values.length !== names.length || values.some((value) => !value)) return null;
-  return { kind: kind as LabelKind, parts: Object.fromEntries(names.map((name, i) => [name, values[i]!])) };
-}
-
-/** The agent type whose answer a label takes: the one it names, else its kind's. */
-export function agentTypeOf(label: Label): string {
-  return `${PLUGIN}:${label.parts.agent ?? KIND_AGENT[label.kind]}`;
-}
-
-/** A finding's place in the check that reported it: how a verdict names it before ingest has given it an id. */
-export const placeOf = (parts: { node: string; agent: string; repo: string; index: number }) =>
-  [parts.node, parts.agent, parts.repo, parts.index].join(':');
 
 export const isCheckNode = (node: string): node is CheckNode => (CHECK_NODES as readonly string[]).includes(node);

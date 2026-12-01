@@ -1,6 +1,6 @@
 // The brief each agent is handed: the data of this launch only. How an agent
 // works, and what it must never do, is in its file under agents/.
-import type { PlanStep } from '../../scripts/run/answers.mts';
+import type { PlanStep } from '../../scripts/run/answer-contract.mts';
 import { shellWord } from '../../scripts/run/model.mts';
 import type { Args, Handed } from './args.mts';
 

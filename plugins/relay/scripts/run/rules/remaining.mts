@@ -15,7 +15,8 @@
 // A build leg is complete when nothing remains of it, and a build launch is
 // handed exactly what remains.
 
-import { CHECK_NODES, parseLabel, type Leg } from '../model.mts';
+import { CHECK_NODES, type Leg } from '../model.mts';
+import { parseLabel } from '../labels.mts';
 import { awaitsVerdict } from './blocking.mts';
 import type { Triage } from './triage.mts';
 

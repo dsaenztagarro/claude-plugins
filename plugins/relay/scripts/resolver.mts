@@ -28,7 +28,7 @@ export type Mode = 'checkout' | 'workspace';
 export type Purpose = 'build' | 'design' | 'any';
 export interface Ports { trackers: Tracker[]; forge: Forge }
 
-export interface Item {
+export interface ResolvedTicket {
   /** The tracker's name. */
   tracker: string;
   /** The tracker's own id for the ticket or pull request. */
@@ -198,7 +198,7 @@ function projectRepo(cwd: string, tracker: Tracker, project: string, forge: Forg
   return { repo: repoOf(folder, forge), folder };
 }
 
-export async function resolve(arg: string, options: { cwd: string; for?: Purpose } & Ports): Promise<Item> {
+export async function resolve(arg: string, options: { cwd: string; for?: Purpose } & Ports): Promise<ResolvedTicket> {
   const { cwd, forge } = options;
   const ports: Ports = { trackers: options.trackers, forge };
   const { tracker, id } = await identify(arg, cwd, ports);
@@ -209,13 +209,13 @@ export async function resolve(arg: string, options: { cwd: string; for?: Purpose
   const ticket = await tracker.lookup(id);
   if (!ticket) throw new Error(place ? `${place.repo} has no issue or pull request ${place.number}` : `${tracker.name} has no ticket ${id}`);
   const ref = refOf(cwd, id, ports, home.folder);
-  const item: Item = {
+  const resolved: ResolvedTicket = {
     tracker: tracker.name, id, ref, kind: ticket.kind, state: ticket.state, folder: home.folder,
     repositories: repositories(home.repo, ticket.body), design: design(ticket.body), body: ticket.body,
   };
 
   const command = options.for === 'design' ? '/relay:design' : '/relay:build';
-  if (item.kind === 'pr') {
+  if (resolved.kind === 'pr') {
     const closes = (await forge.closes(place!)).map((closed) => refOf(cwd, closed, ports));
     const tickets = closes.map((closed) => `${command} ${closed}`).join(' or ');
     throw new Error(`${ref} is a pull request, and relay works on a ticket${tickets ? `: ${tickets}` : ''}`);
@@ -224,11 +224,11 @@ export async function resolve(arg: string, options: { cwd: string; for?: Purpose
   if (children.length) {
     throw new Error(`${ref} is an epic, and relay takes one ticket at a time: ${children.map((child) => `${command} ${child}`).join(', ')}`);
   }
-  if (item.state === 'closed') throw new Error(`${ref} is closed: nothing to ${options.for === 'design' ? 'design' : 'build'}`);
-  if (options.for === 'build' && item.design.signedOff === null) {
+  if (resolved.state === 'closed') throw new Error(`${ref} is closed: nothing to ${options.for === 'design' ? 'design' : 'build'}`);
+  if (options.for === 'build' && resolved.design.signedOff === null) {
     throw new Error(`${ref} has no signed-off design: /relay:design ${ref} writes one, and a person signs it off`);
   }
-  return item;
+  return resolved;
 }
 
 /** Whether the session's folder holds every repository a ticket touches; throws with where to start instead. */

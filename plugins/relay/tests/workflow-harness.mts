@@ -5,7 +5,8 @@
 import { round } from '../scripts/gate.mts';
 import { decide } from '../scripts/guard.mts';
 import { args } from '../scripts/run/lifecycle.mts';
-import { PLUGIN, WORKFLOW, parseLabel, type Label } from '../scripts/run/model.mts';
+import { PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
+import { parseLabel, type Label } from '../scripts/run/labels.mts';
 import { RunRecord } from '../scripts/run/record.mts';
 import { notNeeded, triageOf } from '../scripts/run/rules/triage.mts';
 import { NO_ROUND } from '../scripts/run/rules/rounds.mts';

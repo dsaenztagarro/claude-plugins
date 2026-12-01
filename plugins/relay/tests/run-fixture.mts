@@ -7,7 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { round } from '../scripts/gate.mts';
 import { ingest, type Ingested } from '../scripts/run/ingest.mts';
 import { args } from '../scripts/run/lifecycle.mts';
-import { CHECK_NODES, PLUGIN, WORKFLOW, labelOf, placeOf } from '../scripts/run/model.mts';
+import { CHECK_NODES, PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
+import { labelOf, placeOf } from '../scripts/run/labels.mts';
 import { start, type RunRecord, type Start } from '../scripts/run/record.mts';
 import { dispatches, notNeeded, triageOf } from '../scripts/run/rules/triage.mts';
 

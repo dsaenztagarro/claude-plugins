@@ -1,4 +1,4 @@
-// The record of one run: `record.jsonl` in `.relay/runs/<item>/` below the
+// The record of one run: `record.jsonl` in `.relay/runs/<ticket>/` below the
 // folder the session started in, beside the run's worktrees. Lines are only
 // ever appended. A `start` opens a pass, and everything after it belongs to
 // that pass; a start on a pass that finished nothing carries it on instead.
@@ -66,7 +66,7 @@ export class RunRecord {
     }
   }
 
-  /** The item as the run was started with it; the folder's name is only where it lives. */
+  /** The ticket's id as the run was started with it; the folder's name is only where it lives. */
   get key(): string {
     return this.events.findLast((e) => e.event === 'start')?.key ?? path.basename(this.folder);
   }

@@ -5,23 +5,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { ANSWERS, conforms } from '../scripts/run/answers.mts';
-import { LABEL_PARTS } from '../scripts/run/model.mts';
+import { SCHEMAS, conforms } from '../scripts/run/answer-contract.mts';
+import { LABEL_PARTS } from '../scripts/run/labels.mts';
 
 test('every label of a run has one answer shape in the contract', () => {
-  expect(Object.keys(ANSWERS).sort()).toEqual(Object.keys(LABEL_PARTS).sort());
+  expect(Object.keys(SCHEMAS).sort()).toEqual(Object.keys(LABEL_PARTS).sort());
 });
 
 test('every answer carries the label and the launch it was asked for', () => {
-  for (const schema of Object.values(ANSWERS)) expect(schema).toMatchObject({ type: 'object', required: expect.arrayContaining(['label', 'launch']) });
+  for (const schema of Object.values(SCHEMAS)) expect(schema).toMatchObject({ type: 'object', required: expect.arrayContaining(['label', 'launch']) });
 });
 
 test('the contract is plain JSON a workflow can hand an agent as its schema', () => {
-  expect(JSON.parse(JSON.stringify(ANSWERS))).toEqual(ANSWERS);
+  expect(JSON.parse(JSON.stringify(SCHEMAS))).toEqual(SCHEMAS);
 });
 
 test('an answer that breaks its shape is told where, in words', () => {
-  const check = ANSWERS.check;
+  const check = SCHEMAS.check;
   const envelope = { label: 'check:judge:judge:all', launch: 'a1' };
   expect(conforms(check, { ...envelope, findings: [] })).toBeNull();
   expect(conforms(check, { ...envelope, findings: {} })).toBe('findings is not a list');
@@ -32,6 +32,6 @@ test('an answer that breaks its shape is told where, in words', () => {
 
 test('ingest reads an answer\'s shape from the contract alone', () => {
   const source = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'scripts', 'run', 'ingest.mts'), 'utf-8');
-  expect(source).toMatch(/conforms\(ANSWERS\[kind\], out\)/);
+  expect(source).toMatch(/conforms\(SCHEMAS\[kind\], out\)/);
   expect(source).not.toMatch(/typeof out\b|Array\.isArray\(out/);
 });
