@@ -22,8 +22,8 @@ export interface Args {
   paths: { brief: string; plan: string; gate: string; ws: string };
   plan: { summary: string; steps: PlanStep[]; why?: string } | null;
   findings: Handed[];
-  /** What the build leg still owes, as the record computed it. */
-  owed: { steps: number[]; gate: boolean; checks: string[]; verify: Handed[] };
+  /** What remains of the build leg, as the record computed it. */
+  remaining: { steps: number[]; gate: boolean; checks: string[]; verify: Handed[] };
   gate: { round: number; green: boolean; redOnChange: boolean } | null;
   /** The gate rounds the pass ran, and each loop's rounds spent and how its last round ended. */
   counters: { gateRound: number; rounds: Record<string, number>; last: Record<string, LastRound> };
@@ -54,7 +54,7 @@ const CHECKS: Record<keyof Args, (value: any, all: Record<string, any>) => boole
   paths: (v) => object(v) && ['brief', 'plan', 'gate', 'ws'].every((k) => text(v[k])),
   plan: (v, all) => (v === null ? all.leg === 'plan' : object(v) && Array.isArray(v.steps)),
   findings: (v) => handed(v),
-  owed: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === 'boolean' && texts(v.checks) && handed(v.verify),
+  remaining: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === 'boolean' && texts(v.checks) && handed(v.verify),
   gate: (v) => v === null || (object(v) && count(v.round) && typeof v.green === 'boolean' && typeof v.redOnChange === 'boolean'),
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && LOOPS.every((n) => count(v.rounds[n]))
     && object(v.last) && LOOPS.every((n) => object(v.last[n]) && known(v.last[n].moved) && known(v.last[n].progress)),

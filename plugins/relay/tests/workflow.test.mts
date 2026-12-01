@@ -86,7 +86,7 @@ describe('the order of a run', () => {
     const steps = [{ ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }, { ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }];
     const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }];
     const played = runtime(scripted());
-    await run(argsFor({ leg: 'build', nodes: ['implement'], repos, plan: { summary: 'four', steps }, owed: { steps: [0, 1, 2, 3], gate: false, checks: [], verify: [] } }), played.rt);
+    await run(argsFor({ leg: 'build', nodes: ['implement'], repos, plan: { summary: 'four', steps }, remaining: { steps: [0, 1, 2, 3], gate: false, checks: [], verify: [] } }), played.rt);
     const at = (event: string) => played.timeline.indexOf(event);
 
     expect(at('end implement:0:implementer:api')).toBeLessThan(at('start implement:2:implementer:api'));
@@ -128,7 +128,7 @@ describe('a refused plan', () => {
 describe('the gate\'s rounds', () => {
   const gated = async (gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[], rounds = 2, verify = 0) => {
     const played = runtime(scripted(gates));
-    await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, owed: { steps: [], gate: true, checks: [], verify: [] }, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0 }, last: NO_ROUNDS } }), played.rt);
+    await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, remaining: { steps: [], gate: true, checks: [], verify: [] }, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0 }, last: NO_ROUNDS } }), played.rt);
     return labels(played.calls);
   };
 
@@ -185,7 +185,7 @@ describe('across launches', () => {
     expect(view(r.record).roundFacts('verify')).toMatchObject({ spent: 2, moved: true });
   });
 
-  test('a stalled gate that another loop\'s round gave new code is still owed its round when the leg stops before it', async () => {
+  test('a stalled gate that another loop\'s round gave new code still gets its round when the leg stops before it', async () => {
     const r = started({ straight: true, rounds: 3 });
     await stalledGate(r);
     const gateFixerDies: Answerer = (label) => (label.parts.node === 'verify' ? null : (write(r.worktree, { 'a.rb': 'total = 98\n' }), { summary: 'fixed' }));
@@ -340,7 +340,7 @@ describe('the checks', () => {
     });
     const played = runtime(scripted([], { check: reported }));
     const old = finding('F1', 'review', 'reviewer', 'api');
-    await run(argsFor({ leg: 'build', nodes: ['review', 'judge', 'prove'], repos, plan: PLANNED, findings: [old], owed: { steps: [], gate: false, verify: [], checks: ['check:review:reviewer:api', 'check:review:reviewer:web', 'check:review:rules:all', 'check:review:security:all', 'check:judge:judge:all', 'check:prove:prover:all'] } }), played.rt);
+    await run(argsFor({ leg: 'build', nodes: ['review', 'judge', 'prove'], repos, plan: PLANNED, findings: [old], remaining: { steps: [], gate: false, verify: [], checks: ['check:review:reviewer:api', 'check:review:reviewer:web', 'check:review:rules:all', 'check:review:security:all', 'check:judge:judge:all', 'check:prove:prover:all'] } }), played.rt);
 
     const checks = played.timeline.filter((e) => e.includes(' check:'));
     expect(checks.slice(0, 6).every((e) => e.startsWith('start'))).toBe(true);

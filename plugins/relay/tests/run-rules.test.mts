@@ -1,7 +1,7 @@
 // The run's rules, each stated by its tests, one block per module of
 // scripts/run/rules/: when a loop gets a fix round, what is red on the change,
 // what blocks the work, which checks are needed, when the proof is taken again,
-// what a build leg owes and how the run publishes. Each rule is a pure
+// what remains of a build leg and how the run publishes. Each rule is a pure
 // function of its facts, so its test needs no run; the record and the workflow
 // meeting it over whole legs are stated in record.test.mts and
 // workflow.test.mts.
@@ -13,12 +13,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { blocking, fixable, owesVerdict } from '../scripts/run/rules/blocking.mts';
+import { blocking, fixable, awaitsVerdict } from '../scripts/run/rules/blocking.mts';
 import { neededFor, dispatches, isNeeded, kindOf, triageOf } from '../scripts/run/rules/triage.mts';
-import { complete, owedNodes, owedOf, triageFor } from '../scripts/run/rules/owed.mts';
-import { proofStale } from '../scripts/run/rules/prove.mts';
-import { publication } from '../scripts/run/rules/publish.mts';
-import { redOnChange, sideOf } from '../scripts/run/rules/red.mts';
+import { complete, remainingNodes, remainingOf, triageFor } from '../scripts/run/rules/remaining.mts';
+import { proofStale } from '../scripts/run/rules/proof.mts';
+import { publication } from '../scripts/run/rules/publication.mts';
+import { redOnChange, sideOf } from '../scripts/run/rules/fault.mts';
 import { afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type RoundFacts } from '../scripts/run/rules/rounds.mts';
 
 const facts = (over: Partial<RoundFacts> = {}): RoundFacts => ({ spent: 0, moved: null, progress: null, ...over });
@@ -68,7 +68,7 @@ describe('rounds.mts', () => {
   });
 });
 
-describe('red.mts', () => {
+describe('fault.mts', () => {
   test('a repository with no contract at its base is red by the environment, and its steps are never run on the base', () => {
     expect(sideOf({ contract: false })).toBe('environment');
   });
@@ -100,10 +100,10 @@ describe('blocking.mts', () => {
     expect(fixable({ ...finding, open: false })).toBe(false);
   });
 
-  test('a blocking finding no verifier answered owes a verdict, and one answered owes none', () => {
-    expect(owesVerdict({ ...finding, verdict: undefined })).toBe(true);
-    expect(owesVerdict(finding)).toBe(false);
-    expect(owesVerdict({ ...finding, verdict: undefined, severity: 'low' })).toBe(false);
+  test('a blocking finding no verifier answered awaits a verdict, and one answered awaits none', () => {
+    expect(awaitsVerdict({ ...finding, verdict: undefined })).toBe(true);
+    expect(awaitsVerdict(finding)).toBe(false);
+    expect(awaitsVerdict({ ...finding, verdict: undefined, severity: 'low' })).toBe(false);
   });
 });
 
@@ -148,54 +148,54 @@ describe('triage.mts', () => {
   });
 });
 
-describe('prove.mts', () => {
+describe('proof.mts', () => {
   test('the proof is taken again once a fix round moved the code after the prover was last asked', () => {
     expect(proofStale(3, [2, 5])).toBe(true);
     expect(proofStale(3, [1, 2])).toBe(false);
     expect(proofStale(3, [])).toBe(false);
   });
 
-  test('a prover never asked owes no proof taken again', () => {
+  test('a prover never asked needs no proof taken again', () => {
     expect(proofStale(null, [1, 2])).toBe(false);
   });
 });
 
-describe('owed.mts', () => {
+describe('remaining.mts', () => {
   const needed = ['check:review:reviewer:api', 'check:judge:judge:all'];
   const finding = { open: true, severity: 'high' };
 
-  test('steps still to land owe a gate round and every needed check, whatever answered before', () => {
-    expect(owedOf({ steps: [1], gatedSinceChange: false, needed, answered: new Set(needed), findings: [] })).toEqual({ steps: [1], gate: true, checks: needed, verify: [] });
+  test('steps still to land leave a gate round and every needed check, whatever answered before', () => {
+    expect(remainingOf({ steps: [1], gatedSinceChange: false, needed, answered: new Set(needed), findings: [] })).toEqual({ steps: [1], gate: true, checks: needed, verify: [] });
   });
 
-  test('once the steps landed, a leg owes a gate round until one ran, and only the checks that have not answered since', () => {
-    const owed = owedOf({ steps: [], gatedSinceChange: true, needed, answered: new Set([needed[0]!]), findings: [] });
-    expect(owed).toEqual({ steps: [], gate: false, checks: [needed[1]], verify: [] });
-    expect(owedOf({ steps: [], gatedSinceChange: false, needed, answered: new Set(needed), findings: [] }).gate).toBe(true);
+  test('once the steps landed, a gate round remains until one ran, and only the checks that have not answered since', () => {
+    const remaining = remainingOf({ steps: [], gatedSinceChange: true, needed, answered: new Set([needed[0]!]), findings: [] });
+    expect(remaining).toEqual({ steps: [], gate: false, checks: [needed[1]], verify: [] });
+    expect(remainingOf({ steps: [], gatedSinceChange: false, needed, answered: new Set(needed), findings: [] }).gate).toBe(true);
   });
 
-  test('a blocking finding no verifier answered is owed a verdict', () => {
-    const owed = owedOf({ steps: [], gatedSinceChange: true, needed: [], answered: new Set(), findings: [finding, { ...finding, verdict: 'holds' }] });
-    expect(owed.verify).toEqual([finding]);
+  test('a blocking finding no verifier answered awaits a verdict', () => {
+    const remaining = remainingOf({ steps: [], gatedSinceChange: true, needed: [], answered: new Set(), findings: [finding, { ...finding, verdict: 'holds' }] });
+    expect(remaining.verify).toEqual([finding]);
   });
 
-  test('while a gate round is owed its triage is not taken, so every check is needed', () => {
+  test('while a gate round remains, its triage is not taken, so every check is needed', () => {
     const triage = neededFor(new Set(['docs']));
     expect(triageFor(true, triage)).toBeUndefined();
     expect(triageFor(false, triage)).toBe(triage);
   });
 
-  test('a build leg owes its nodes in their order, and is complete once it owes nothing', () => {
-    const owed = { steps: [0], gate: true, checks: ['check:prove:prover:all', 'check:review:reviewer:api'], verify: [finding] };
-    expect(owedNodes(owed)).toEqual(['implement', 'verify', 'review', 'prove', 'verdicts']);
-    expect(complete('build', true, owed)).toBe(false);
+  test('what remains of a build leg is named by its nodes in their order, and the leg is complete once nothing remains', () => {
+    const remaining = { steps: [0], gate: true, checks: ['check:prove:prover:all', 'check:review:reviewer:api'], verify: [finding] };
+    expect(remainingNodes(remaining)).toEqual(['implement', 'verify', 'review', 'prove', 'verdicts']);
+    expect(complete('build', true, remaining)).toBe(false);
     expect(complete('build', true, { steps: [], gate: false, checks: [], verify: [] })).toBe(true);
-    expect(complete('plan', false, owed)).toBe(false);
-    expect(complete('fix', false, owed)).toBe(true);
+    expect(complete('plan', false, remaining)).toBe(false);
+    expect(complete('fix', false, remaining)).toBe(true);
   });
 });
 
-describe('publish.mts', () => {
+describe('publication.mts', () => {
   const gate = (over: Partial<{ onHead: boolean; green: boolean; redOnChange: boolean }> = {}) => ({ onHead: true, green: false, redOnChange: true, ...over });
 
   test('a gate green on HEAD publishes', () => {
@@ -238,7 +238,7 @@ describe('each rule has one module', () => {
   });
 
   test('only the red rule decides which side a red step is kept on, or that a round is red on the change', () => {
-    expect(outside('red.mts', /\.(?:environment|problems)\.push\(|\.problems\.length\s*>/)).toEqual([]);
+    expect(outside('fault.mts', /\.(?:environment|problems)\.push\(|\.problems\.length\s*>/)).toEqual([]);
   });
 
   test('the record and the workflow ask the same rules whether a loop gets a round and whether the proof is taken again', () => {

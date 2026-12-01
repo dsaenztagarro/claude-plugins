@@ -14,7 +14,7 @@ import { CONTRACT_FILE, STARTER, matches, plan, read, type Contract, type Planne
 import { GitFailure, git } from './run/git.mts';
 import { FormatRefused, baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
 import { byConvention, notNeeded, triageOf } from './run/rules/triage.mts';
-import { sideOf } from './run/rules/red.mts';
+import { sideOf } from './run/rules/fault.mts';
 import { seal, tree } from './run/seal.mts';
 
 export interface StepResult { repo: string; step: string; subsystem?: string; command: string; exit: number; seconds: number; log: string }

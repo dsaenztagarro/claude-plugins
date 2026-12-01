@@ -196,7 +196,7 @@ function dispatches(node, repos, triage) {
 }
 var triageFrom = (notNeededAgents) => Object.fromEntries(notNeededAgents.map((agent2) => [agent2, { needed: false, why: "the gate round found nothing for it to check" }]));
 
-// ../../scripts/run/rules/prove.mts
+// ../../scripts/run/rules/proof.mts
 var proofStale = (askedAt, movedAt) => askedAt !== null && [...movedAt].some((at) => at > askedAt);
 
 // ../../scripts/run/rules/rounds.mts
@@ -238,7 +238,7 @@ var CHECKS = {
   paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text2(v[k])),
   plan: (v, all) => v === null ? all.leg === "plan" : object(v) && Array.isArray(v.steps),
   findings: (v) => handed(v),
-  owed: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === "boolean" && texts(v.checks) && handed(v.verify),
+  remaining: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === "boolean" && texts(v.checks) && handed(v.verify),
   gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.redOnChange === "boolean",
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && LOOPS.every((n) => count(v.rounds[n])) && object(v.last) && LOOPS.every((n) => object(v.last[n]) && known(v.last[n].moved) && known(v.last[n].progress)),
   notes: (v) => object(v) && texts(v.plan) && texts(v.fix),
@@ -343,7 +343,7 @@ var Conductor = class {
   gateRound;
   /** Whether the latest gate round is red by a step of the change's own. */
   redOnChange;
-  /** The checks the latest gate round of this launch finds needed; undefined before one ran, when the record's owed checks
+  /** The checks the latest gate round of this launch finds needed; undefined before one ran, when the record's remaining checks
    *  are already triaged. */
   triage = void 0;
   /** Each loop's rounds spent and how its last one ended, from the record's facts on and this leg's answers. */
@@ -425,11 +425,11 @@ async function planLeg(c) {
   throw new Stopped(`the plan broke the run's rules twice: ${problems.join("; ")}`);
 }
 async function buildLeg(c) {
-  const { owed } = c.args;
-  if (owed.steps.length) {
+  const { remaining } = c.args;
+  if (remaining.steps.length) {
     const steps2 = c.args.plan.steps;
     await c.all(c.repos.map((repo) => async () => {
-      for (const index of owed.steps) {
+      for (const index of remaining.steps) {
         const step = steps2[index];
         if (step.repo !== repo) continue;
         await c.ask("implement", { step: index, agent: step.agent, repo }, (label) => implement(c.args, label, index), "Implement");
@@ -437,14 +437,14 @@ async function buildLeg(c) {
       return true;
     }), "the repositories' steps");
   }
-  if (owed.gate) {
+  if (remaining.gate) {
     await c.gate();
     await c.gateRounds();
   }
-  const dispatched = owed.checks.map((label) => parseLabel(label).parts).map((p) => ({ node: p.node, agent: p.agent, repo: p.repo })).filter((d) => isNeeded(c.triage, d.agent));
+  const dispatched = remaining.checks.map((label) => parseLabel(label).parts).map((p) => ({ node: p.node, agent: p.agent, repo: p.repo })).filter((d) => isNeeded(c.triage, d.agent));
   const fresh = await c.checks(dispatched);
-  const verdictOwed = owed.verify.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
-  await c.verify([...fresh, ...verdictOwed], 1);
+  const verdictsAwaited = remaining.verify.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
+  await c.verify([...fresh, ...verdictsAwaited], 1);
 }
 async function fixLeg(c) {
   await c.gateRounds();

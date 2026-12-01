@@ -10,9 +10,9 @@ import crypto from 'node:crypto';
 import { stillOpen } from './findings.mts';
 import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWord, type Checkpoint, type Leg } from './model.mts';
 import type { RunRecord } from './record.mts';
-import { publication, type Publication } from './rules/publish.mts';
+import { publication, type Publication } from './rules/publication.mts';
 import { GATE_LOOP, NO_ROUND, roundsLeftOf } from './rules/rounds.mts';
-import { owedNodes, view, type Finding, type GateRound, type State } from './view.mts';
+import { remainingNodes, view, type Finding, type GateRound, type State } from './view.mts';
 
 export type { State };
 
@@ -68,8 +68,8 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
   if (!v.repos.length) throw new Refused(`no worktree is recorded: \`run-record.mts cloned ${shellWord(record.key)} <repo>=<base>...\` first`);
   const id = crypto.randomBytes(6).toString('hex');
   // The plan leg always plans: a replan is asked for after the first plan finished its node.
-  const owed = leg === 'build' ? v.owed : { steps: [], gate: false, checks: [], verify: [] };
-  const nodes = leg === 'build' ? owedNodes(owed).filter((node) => node !== 'verdicts') : [...LEG_NODES[leg]];
+  const remaining = leg === 'build' ? v.remaining : { steps: [], gate: false, checks: [], verify: [] };
+  const nodes = leg === 'build' ? remainingNodes(remaining).filter((node) => node !== 'verdicts') : [...LEG_NODES[leg]];
   const built: Record<string, unknown> = {
     key: record.key,
     launch: id,
@@ -82,7 +82,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     repos: v.repos,
     paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws },
     plan: v.plan,
-    owed: { steps: owed.steps, gate: owed.gate, checks: owed.checks, verify: owed.verify.map(handed) },
+    remaining: { steps: remaining.steps, gate: remaining.gate, checks: remaining.checks, verify: remaining.verify.map(handed) },
     findings: v.fixable().map(handed),
     gate: v.latest ? { round: v.latest.round, green: v.latest.green, redOnChange: v.redOnChange } : null,
     counters: {

@@ -13,12 +13,12 @@ import { CHECKPOINT_AFTER, CHECK_NODES, isCheckNode, labelOf, type Checkpoint, t
 import { roundFile, type Event, type Repo, type RunRecord } from './record.mts';
 import { fixable as isFixable } from './rules/blocking.mts';
 import { dispatches, triageOf, type Triage } from './rules/triage.mts';
-import { complete as legComplete, gateOwed, owedNodes, owedOf, triageFor, type Owed as OwedOf } from './rules/owed.mts';
-import { proofStale } from './rules/prove.mts';
-import { redOnChange } from './rules/red.mts';
+import { complete as legComplete, gateRemains, remainingNodes, remainingOf, triageFor, type Remaining as RemainingOf } from './rules/remaining.mts';
+import { proofStale } from './rules/proof.mts';
+import { redOnChange } from './rules/fault.mts';
 import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type LastRound, type RoundFacts } from './rules/rounds.mts';
 
-export { owedNodes };
+export { remainingNodes };
 
 export type State = 'open' | 'waiting' | 'finished' | 'closed' | 'abandoned';
 
@@ -48,8 +48,8 @@ export interface GateRound {
  */
 export interface FixRound { node: string; round: number; moved: boolean | null }
 
-/** What a build leg still owes, as rules/owed.mts reads it. */
-export type Owed = OwedOf<Finding>;
+/** What remains of a build leg, as rules/remaining.mts reads it. */
+export type Remaining = RemainingOf<Finding>;
 
 /** The latest launch, and where in the pass it was printed. */
 export interface Launch {
@@ -68,8 +68,8 @@ export interface View {
   repos: Repo[];
   ended: 'closed' | 'abandoned' | null;
   plan: { summary: string; steps: unknown[]; why?: string } | null;
-  /** What the build leg still owes. */
-  owed: Owed;
+  /** What remains of the build leg. */
+  remaining: Remaining;
   launch: Launch | null;
   /** Every launch of the pass, in order, with when it was printed, started and ingested. */
   launches: LaunchTimes[];
@@ -187,7 +187,7 @@ export function view(record: RunRecord): View {
   const steps: number[] = plan ? plan.steps.map((_: unknown, i: number) => i).filter((i: number) => !done.has(i)) : [];
   const implemented = plan !== null && plan.steps.length > 0 && steps.length === 0;
   const gated = implemented && rounds.some((r) => r.at > changed);
-  const triage = triageFor(gateOwed(steps, gated), triageOf(latest));
+  const triage = triageFor(gateRemains(steps, gated), triageOf(latest));
   const repoNames = repos.map((r) => r.name);
   const finished = (node: string): boolean => {
     if (node === 'clone') return last('cloned') !== undefined;
@@ -197,14 +197,14 @@ export function view(record: RunRecord): View {
     if (isCheckNode(node)) return dispatches(node, repoNames, triage).every((d) => checked.some((e) => e.node === node && e.agent === d.agent && e.repo === d.repo));
     return false;
   };
-  const owed = owedOf({
+  const remaining = remainingOf({
     steps,
     gatedSinceChange: gated,
     needed: CHECK_NODES.flatMap((node) => dispatches(node, repoNames, triage).map((d) => labelOf('check', { node, ...d }))),
     answered: new Set(checked.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }))),
     findings,
   });
-  const complete = (leg: Leg) => legComplete(leg, plan !== null, owed);
+  const complete = (leg: Leg) => legComplete(leg, plan !== null, remaining);
 
   const red = redOnChange(latest);
   const gateToFix = latest !== null && gateMayFix(red, roundFacts(GATE_LOOP), terms.rounds);
@@ -263,7 +263,7 @@ export function view(record: RunRecord): View {
   for (const e of of('developer-note')) developerNotes[e.checkpoint as Checkpoint].push(e.text);
 
   return {
-    key: record.key, terms, repos, ended, plan, owed, launch, launches, planRefusal, latest, fixRounds, findings,
+    key: record.key, terms, repos, ended, plan, remaining, launch, launches, planRefusal, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
     developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
     nextLeg, waitingAt, checkpointDue, state,

@@ -1,5 +1,5 @@
 // Which findings block the work: high or medium severity. A low one is a note
-// for the pull request. A blocking finding owes the verifier's verdict, and
+// for the pull request. A blocking finding awaits the verifier's verdict, and
 // once upheld it is the fix rounds' to fix. The workflow is bundled from it,
 // so it imports nothing.
 
@@ -14,4 +14,4 @@ export const blocking = (f: { severity: string }): boolean => BLOCKING.includes(
 export const fixable = (f: Judged): boolean => f.open && f.verdict === 'holds' && blocking(f);
 
 /** Open, blocking, and not yet answered by the verifier. */
-export const owesVerdict = (f: Judged): boolean => f.open && f.verdict === undefined && blocking(f);
+export const awaitsVerdict = (f: Judged): boolean => f.open && f.verdict === undefined && blocking(f);

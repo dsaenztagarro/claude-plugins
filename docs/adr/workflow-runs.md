@@ -23,7 +23,7 @@ Only the plugin's scripts write the record and the gate's results; the hooks ref
 
 ### Every rule of a run has one module, which the record and the workflow both ask
 
-When a loop gets another fix round, what is red on the change, which findings block, which checks are needed, when the proof is taken again, what a leg owes and how the run publishes each live in one module of `scripts/run/rules/`, stated in its header and by its tests.
+When a loop gets another fix round, what is red on the change, which findings block, which checks are needed, when the proof is taken again, what remains of a leg and how the run publishes each live in one module of `scripts/run/rules/`, stated in its header and by its tests.
 The record's view and the workflow both hand a rule facts and take its answer; neither restates it, and a test on the source refuses any other file that decides it.
 Two copies of a rule drift: the record then sends a leg the workflow would not run, or the workflow stops a run the record still means to fix.
 
@@ -32,13 +32,13 @@ A round that changed nothing showed no progress, whether or not a recheck answer
 
 ### Three legs, with a person's checkpoint between them
 
-A run is three Workflow launches: the plan; the implementation, the gate's rounds, the checks and the verifier; the fix rounds.
+A leg is the stretch of a run a Workflow launch conducts between two checkpoints for a person, and a run has three: the plan leg; the build leg, which runs the implementation, the gate's rounds, the checks and the verifier; and the fix leg, which runs the fix rounds.
 After the first two the session stops for the developer: at the plan checkpoint to approve the plan or note what to change, at the findings checkpoint to dismiss a finding or note what the fixer should know.
 `--straight` runs the legs without stopping.
 A first plan that ingest refuses opens the plan checkpoint, on a straight run too, since the same launch would be refused again; the plan launched after it is handed the refusal and the developer's note.
 
 The record draws every launch's arguments, with a fresh launch id, and the workflow refuses to start on anything else.
-A leg that stopped before it finished is a new launch drawn from the record as it stands, owing only what no agent has answered, and never a Workflow resume: a resume runs only in the session that started the launch, and it replays the cached answers of a launch the record may have refused.
+A leg that stopped before it finished is a new launch drawn from the record as it stands, handed only what no agent has answered, and never a Workflow resume: a resume runs only in the session that started the launch, and it replays the cached answers of a launch the record may have refused.
 
 ### Hooks record the answers, and ingest decides what counts
 
@@ -46,7 +46,7 @@ Each agent answers with structured output that carries its label and the launch 
 Nothing counts until `ingest` has vouched for the launch — the workflow the plugin ships, started with the arguments the record printed — and read its answers back: an answer counts only under its launch, from the agent type its label names, and in the shape the answer contract gives its kind, the same schema the workflow handed the agent.
 
 Ingest trusts an agent for what only it can say: a plan, a finding, a verdict with the line that refutes it, a recheck's answer by id.
-What an agent could misreport, the record recomputes: whether content moved from the worktrees' content hash, a gate round's result from the gate's own file, which checks are owed from the code as it stands.
+What an agent could misreport, the record recomputes: whether content moved from the worktrees' content hash, a gate round's result from the gate's own file, which checks remain from the code as it stands.
 
 ### Each repository declares its gate in `relay.json`
 

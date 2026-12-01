@@ -10,7 +10,7 @@ import { ANSWERS, conforms, planProblems, type PlanStep } from '../../scripts/ru
 import { CHECK_NODES, NODE_RECHECKER, agentTypeOf, isCheckNode, labelOf, parseLabel, placeOf, type CheckNode, type LabelKind } from '../../scripts/run/model.mts';
 import { blocking } from '../../scripts/run/rules/blocking.mts';
 import { dispatches, isNeeded, triageFrom, type Triage } from '../../scripts/run/rules/triage.mts';
-import { proofStale } from '../../scripts/run/rules/prove.mts';
+import { proofStale } from '../../scripts/run/rules/proof.mts';
 import { GATE_LOOP, afterMoved, gateMayFix, nodeMayFix, progressOf, type LastRound, type RoundFacts } from '../../scripts/run/rules/rounds.mts';
 import { validate, type Args, type Handed } from './args.mts';
 import * as brief from './prompts.mts';
@@ -44,7 +44,7 @@ class Conductor {
   gateRound: number;
   /** Whether the latest gate round is red by a step of the change's own. */
   redOnChange: boolean;
-  /** The checks the latest gate round of this launch finds needed; undefined before one ran, when the record's owed checks
+  /** The checks the latest gate round of this launch finds needed; undefined before one ran, when the record's remaining checks
    *  are already triaged. */
   triage: Triage | undefined = undefined;
   /** Each loop's rounds spent and how its last one ended, from the record's facts on and this leg's answers. */
@@ -140,13 +140,13 @@ async function planLeg(c: Conductor): Promise<void> {
   throw new Stopped(`the plan broke the run's rules twice: ${problems.join('; ')}`);
 }
 
-/** A build leg runs what the record says it owes, and nothing else. */
+/** A build leg runs what the record says remains of it, and nothing else. */
 async function buildLeg(c: Conductor): Promise<void> {
-  const { owed } = c.args;
-  if (owed.steps.length) {
+  const { remaining } = c.args;
+  if (remaining.steps.length) {
     const steps = c.args.plan!.steps;
     await c.all(c.repos.map((repo) => async () => {
-      for (const index of owed.steps) {
+      for (const index of remaining.steps) {
         const step = steps[index]!;
         if (step.repo !== repo) continue;
         await c.ask('implement', { step: index, agent: step.agent, repo }, (label) => brief.implement(c.args, label, index), 'Implement');
@@ -154,15 +154,15 @@ async function buildLeg(c: Conductor): Promise<void> {
       return true;
     }), 'the repositories\' steps');
   }
-  if (owed.gate) {
+  if (remaining.gate) {
     await c.gate();
     await c.gateRounds();
   }
-  const dispatched = owed.checks.map((label) => parseLabel(label)!.parts).map((p) => ({ node: p.node as CheckNode, agent: p.agent!, repo: p.repo! }))
+  const dispatched = remaining.checks.map((label) => parseLabel(label)!.parts).map((p) => ({ node: p.node as CheckNode, agent: p.agent!, repo: p.repo! }))
     .filter((d) => isNeeded(c.triage, d.agent));
   const fresh = await c.checks(dispatched);
-  const verdictOwed = owed.verify.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
-  await c.verify([...fresh, ...verdictOwed], 1);
+  const verdictsAwaited = remaining.verify.map((f) => ({ place: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what }));
+  await c.verify([...fresh, ...verdictsAwaited], 1);
 }
 
 async function fixLeg(c: Conductor): Promise<void> {
