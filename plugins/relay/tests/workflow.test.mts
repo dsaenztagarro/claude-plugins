@@ -10,7 +10,8 @@ import { describe, expect, test } from 'vitest';
 import { args, checkpoint, checkpointDue, next, note, state } from '../scripts/run/lifecycle.mts';
 import { view } from '../scripts/run/view.mts';
 import type { Handed } from '../workflows/src/args.mts';
-import { recheckerOf, run } from '../workflows/src/legs.mts';
+import { recheckerOf } from '../workflows/src/check.mts';
+import { run } from '../workflows/src/legs.mts';
 import { FINDING, run as started, write } from './run-fixture.mts';
 import { NO_ROUNDS, argsFor, kinds, labels, leg, runtime, world, type Answerer } from './workflow-harness.mts';
 

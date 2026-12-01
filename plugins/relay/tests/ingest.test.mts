@@ -10,7 +10,7 @@ import { describe, expect, test } from 'vitest';
 import { round } from '../scripts/gate.mts';
 import { findings, fixable, notes, open } from '../scripts/run/findings.mts';
 import { gate } from '../scripts/run/lifecycle.mts';
-import { labelOf } from '../scripts/run/model.mts';
+import { labelOf } from '../scripts/run/labels.mts';
 import { roundFile } from '../scripts/run/record.mts';
 import { args } from '../scripts/run/lifecycle.mts';
 import { scriptHash } from '../scripts/run/ingest.mts';

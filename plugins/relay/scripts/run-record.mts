@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { PlanStep } from './run/answers.mts';
+import type { PlanStep } from './run/answer-contract.mts';
 import { notes, stillOpen } from './run/findings.mts';
 import { GitFailure, head } from './run/git.mts';
 import { ingest } from './run/ingest.mts';

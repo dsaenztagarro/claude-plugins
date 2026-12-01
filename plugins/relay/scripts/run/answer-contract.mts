@@ -4,7 +4,8 @@
 // before it records any of it. One table serves both ends: an answer shape
 // kept in the workflow and again in ingest would drift, and an answer the
 // agent was allowed to give would be refused, or one it was not, taken.
-import { SEVERITIES, type LabelKind } from './model.mts';
+import { SEVERITIES } from './model.mts';
+import { type LabelKind } from './labels.mts';
 
 /** The part of JSON Schema the contract uses, and all that `conforms` checks. */
 export type Schema =
@@ -49,7 +50,7 @@ const plan = answer({
   },
 }, ['summary', 'steps']);
 
-export const ANSWERS: Record<LabelKind, Schema> = {
+export const SCHEMAS: Record<LabelKind, Schema> = {
   plan,
   replan: plan,
   implement: answer({ summary }),

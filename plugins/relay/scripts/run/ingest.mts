@@ -11,10 +11,11 @@
 // the pass's view to read from the gate round that followed the fix.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { ANSWERS, conforms, planProblems } from './answers.mts';
+import { SCHEMAS, conforms, planProblems } from './answer-contract.mts';
 import { LOCATION } from './findings.mts';
 import { Refused } from './lifecycle.mts';
-import { MAX_NOTES, NODE_RECHECKER, PLUGIN, WORKFLOW, agentTypeOf, isCheckNode, parseLabel, placeOf, type Label } from './model.mts';
+import { MAX_NOTES, NODE_RECHECKER, PLUGIN, WORKFLOW, isCheckNode } from './model.mts';
+import { agentTypeOf, parseLabel, placeOf, type Label } from './labels.mts';
 import type { Event, RunRecord } from './record.mts';
 import { blocking } from './rules/blocking.mts';
 import { gateResult, remainingNodes, view } from './view.mts';
@@ -79,7 +80,7 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
   for (const answer of taken) {
     const { kind, parts } = answer.label;
     const out = answer.output;
-    const wrong = conforms(ANSWERS[kind], out);
+    const wrong = conforms(SCHEMAS[kind], out);
     if (wrong) {
       refused.push(`${answer.text}: ${wrong}`);
       if (kind === 'plan' || kind === 'replan') record.append('plan-refused', { launch: launch.id, problems: [wrong] });

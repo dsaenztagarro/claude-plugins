@@ -3,7 +3,7 @@
 // the launch was not started with what the record printed, and the record
 // would refuse its answers at ingest after every agent had run.
 import { CHECK_NODES, LEGS, ROUNDS_CAP, type Leg } from '../../scripts/run/model.mts';
-import type { PlanStep } from '../../scripts/run/answers.mts';
+import type { PlanStep } from '../../scripts/run/answer-contract.mts';
 import { GATE_LOOP, type LastRound } from '../../scripts/run/rules/rounds.mts';
 
 export interface Repo { name: string; worktree: string; base: string }
