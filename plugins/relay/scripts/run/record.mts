@@ -43,7 +43,13 @@ export const baseWorktree = (folder: string, round: number, repo: string) => pat
 /** A record this plugin's version cannot read; its pass is refused, never guessed at. */
 export class FormatRefused extends Error {}
 
-export interface Start { kind: Kind; rounds?: number; straight?: boolean }
+export interface Start {
+  kind: Kind;
+  rounds?: number;
+  straight?: boolean;
+  /** Per repository, the checkout its worktree is cut from. */
+  sources?: Record<string, string>;
+}
 
 export class RunRecord {
   readonly folder: string;
@@ -112,6 +118,11 @@ export class RunRecord {
   get terms(): { kind: Kind; rounds: number; straight: boolean } {
     const start = this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')!;
     return { kind: start.kind, rounds: start.rounds, straight: start.straight === true };
+  }
+
+  /** Per repository, the checkout its worktree is cut from, as the pass's start recorded it. */
+  get sources(): Record<string, string> {
+    return this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')?.sources ?? {};
   }
 
   /** The run's repositories, each with its worktree and the commit the change is measured from. */
@@ -200,7 +211,7 @@ export function find(cwd: string, key: string): RunRecord | null {
 export function start(cwd: string, key: string, terms: Start): RunRecord {
   const base = root(cwd) ?? toplevel(cwd);
   const folder = path.join(base, RUNS, folderOf(key));
-  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true };
+  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true, sources: terms.sources ?? {} };
   const existing = fs.existsSync(layout(folder).record) ? readable(folder) : null;
   if (existing && existing.ended() === null && existing.last('cloned') === undefined) {
     existing.append('carried', stated);

@@ -45,25 +45,17 @@ Say what the run costs before it starts: a planner, a test-author or implementer
 
 ## 2. Start the record
 
-- `run-record.mts start <key> --kind <design.kind> [--straight] [--rounds N]`, with the ticket's `id` as the key; it prints the run's folder and the branch its worktrees are cut on, one per pass.
+- `run-record.mts start <key> --kind <design.kind> [--straight] [--rounds N] --source <name>=<checkout>...`, with the ticket's `id` as the key and one `--source` per repository, `<name>` being the repository's name without its owner and `<checkout>` its checkout in the session's folder; it prints the run's folder and the branch its worktrees are cut on, one per pass.
 - `item.mts resolve --for build <argument> --brief <run folder>/brief.md`: the ticket as the run read it, its design included, which every agent is handed.
 
 ## 3. The worktrees
 
-For each repository, in its checkout:
-
-```
-git -C <checkout> fetch origin
-git -C <checkout> worktree add -b <branch> <run folder>/ws/<name> origin/<default branch>
-```
-
-`<branch>` is the one `start` printed, `<name>` is the repository's name without its owner, and `<default branch>` is what `gh repo view <owner/repo> --json defaultBranchRef -q .defaultBranchRef.name` prints.
+`run-record.mts worktrees <key>` cuts one worktree per repository, from the source `start` recorded, on the branch `start` printed.
+It fetches each checkout, reads the default branch from git, cuts the worktree into `<run folder>/ws/<name>`, and records `cloned` with each worktree's `HEAD`; the session spells no git command for it.
 A worktree already at `ws/<name>` is one of two things:
 
-- **This pass's**, on `<branch>`, when `next` said no worktree is recorded: a session died after cutting it and before `cloned`. Keep it, and record its `HEAD` as the base.
-- **An earlier pass's**, on another branch: its commits stay on that branch, so the folder alone goes. Show the developer its `git status`, and remove it with `git -C <checkout> worktree remove <run folder>/ws/<name>`, adding `--force` only on their word when it holds changes no commit has.
-
-Then `run-record.mts cloned <key> <name>=<base commit>...`, with each worktree's `git rev-parse HEAD`.
+- **This pass's**, on the branch `start` printed, when `next` said no worktree is recorded: a session died after cutting it and before `cloned`. It is kept, and its `HEAD` is recorded as the base.
+- **An earlier pass's**, on another branch: its commits stay on that branch, so the folder alone goes. One holding uncommitted changes is refused with its `git status`: show it to the developer, and run `run-record.mts worktrees <key> --force` only on their word.
 
 ## 4. Each leg
 

@@ -65,7 +65,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
   if (v.checkpointDue) throw new Refused(`the ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} ${v.checkpointDue}\`, and stop for the developer`);
   const leg = v.nextLeg;
   if (leg === null) throw new Refused(`nothing is left for the workflow: publish, then \`run-record.mts close ${shellWord(record.key)}\``);
-  if (!v.repos.length) throw new Refused(`no worktree is recorded: \`run-record.mts cloned ${shellWord(record.key)} <repo>=<base>...\` first`);
+  if (!v.repos.length) throw new Refused(`no worktree is recorded: \`run-record.mts worktrees ${shellWord(record.key)}\` first`);
   const id = crypto.randomBytes(6).toString('hex');
   // The plan leg always plans: a replan is asked for after the first plan finished its node.
   const remaining = leg === 'build' ? v.remaining : { steps: [], gate: false, checks: [], verify: [] };
@@ -168,7 +168,7 @@ export function next(record: RunRecord): string {
   if (last && !last.ingested) return `Launch ${last.event.id} (${last.event.leg}) is not ingested: \`run-record.mts ingest ${shellWord(record.key)}\`.`;
   if (v.checkpointDue && refused) return `${refused} The plan checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} plan\`, then stop for the developer.`;
   if (last && !v.complete(last.event.leg)) return `The ${last.event.leg} leg stopped before it finished: launch it again, starting ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`;
-  if (!v.repos.length) return `No worktree is recorded: add one per repository, on branch ${record.branch}, then \`run-record.mts cloned ${shellWord(record.key)} <repo>=<base>...\`.`;
+  if (!v.repos.length) return `No worktree is recorded: \`run-record.mts worktrees ${shellWord(record.key)}\` cuts one per repository, on branch ${record.branch}.`;
   if (v.checkpointDue) return `The ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} ${v.checkpointDue}\`, then stop for the developer.`;
   return v.nextLeg
     ? `Launch the ${v.nextLeg} leg: start ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`

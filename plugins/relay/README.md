@@ -97,7 +97,7 @@ To compare them, build like tickets with each and read the status `relay` posts 
 |---|---|
 | `item.mts` | resolves the argument to one ticket and its repositories, and refuses one it cannot use |
 | `gate.mts` | `preflight` checks each repository's `relay.json`; `round` runs a gate round |
-| `run-record.mts` | the run's record: `start`, `cloned`, `args`, `ingest`, `checkpoint`, `plan`, `note`, `dismiss`, `next`, `still-open`, `notes`, `status`, `publish`, `close`, `abandon` |
+| `run-record.mts` | the run's record: `start`, `worktrees`, `cloned`, `args`, `ingest`, `checkpoint`, `plan`, `note`, `dismiss`, `next`, `still-open`, `notes`, `status`, `publish`, `close`, `abandon` |
 
 The agents — planner, test-author, implementer, gate, reviewer, rules, security, judge, prover, verifier, fixer — are dispatched by the `build-nodes` workflow only.
 

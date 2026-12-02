@@ -8,18 +8,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PlanStep } from './run/answer-contract.mts';
 import { notes, stillOpen } from './run/findings.mts';
-import { GitFailure, head } from './run/git.mts';
+import { GitFailure, defaultBranch, fetch, head } from './run/git.mts';
 import { ingest } from './run/ingest.mts';
 import { Refused, args, checkpoint, closeProblems, dismiss, next, note, state } from './run/lifecycle.mts';
-import { KINDS, ROUNDS_CAP, WORKFLOW, type Kind } from './run/model.mts';
+import { KINDS, ROUNDS_CAP, WORKFLOW, shellWord, type Kind } from './run/model.mts';
 import { publish } from './run/publish.mts';
 import { FormatRefused, find, start, type RunRecord } from './run/record.mts';
 import { seal } from './run/seal.mts';
 import { status } from './run/status.mts';
 import { view } from './run/view.mts';
+import { cut } from './run/workspace.mts';
 
 const USAGE = `usage: run-record.mts <command> <key> ...
-  start <key> --kind story|bug [--rounds N] [--straight]
+  start <key> --kind story|bug [--rounds N] [--straight] [--source <repo>=<checkout>]...
+  worktrees <key> [--force]
   cloned <key> <repo>=<base commit>...
   args <key> | ingest <key> | seal <key>
   checkpoint <key> plan|findings | note <key> <text> | dismiss <key> <id> <why>
@@ -58,7 +60,14 @@ export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): nu
       if (rounds !== undefined && !(Number.isInteger(Number(rounds)) && Number(rounds) >= 0 && Number(rounds) <= ROUNDS_CAP)) {
         return fail(`--rounds is a whole number from 0 to ${ROUNDS_CAP}`, 2);
       }
-      const record = start(cwd, key, { kind: kind as Kind, straight: rest.includes('--straight'), ...(rounds === undefined ? {} : { rounds: Number(rounds) }) });
+      const sources: Record<string, string> = {};
+      for (const [i, word] of rest.entries()) {
+        if (word !== '--source') continue;
+        const pair = /^([^=]+)=(.+)$/.exec(rest[i + 1] ?? '');
+        if (!pair) return fail('--source is <repo>=<checkout>', 2);
+        sources[pair[1]!] = path.resolve(cwd, pair[2]!);
+      }
+      const record = start(cwd, key, { kind: kind as Kind, straight: rest.includes('--straight'), sources, ...(rounds === undefined ? {} : { rounds: Number(rounds) }) });
       out(`Run ${record.key} recorded in ${record.folder}; its worktrees are cut on branch ${record.branch}`);
       return 0;
     }
@@ -70,6 +79,20 @@ export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): nu
         if (!rest.length || Object.entries(bases).some(([name, base]) => !name || !base)) break;
         record.append('cloned', { bases });
         out(`${Object.keys(bases).join(', ')} recorded.`);
+        return 0;
+      }
+      case 'worktrees': {
+        const sources = Object.entries(record.sources);
+        if (!sources.length) return fail(`${record.key} recorded no source: start it with --source <repo>=<checkout> for each repository`, 2);
+        if (view(record).repos.length) return fail(`${record.key} has its worktrees already: \`run-record.mts next ${shellWord(record.key)}\` names what is due`);
+        const bases: Record<string, string> = {};
+        for (const [name, source] of sources) {
+          fetch(source);
+          const cutAt = cut(source, record.branch, `origin/${defaultBranch(source)}`, path.join(record.paths.ws, name), rest.includes('--force'));
+          bases[name] = cutAt.head;
+          out(`${name}: ${cutAt.adopted ? 'adopted' : 'cut'} ${path.join(record.paths.ws, name)} at ${cutAt.head}`);
+        }
+        record.append('cloned', { bases });
         return 0;
       }
       case 'args':

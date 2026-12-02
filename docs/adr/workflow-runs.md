@@ -58,6 +58,12 @@ The contract is JSON, not YAML: Node parses it with nothing installed, and an in
 A round also records the files the change touches and which of them are tests — those its subsystems name, else those named and placed like tests — and the checks a change calls for are read from that: the security check is not needed for a change to tests, docs or styles alone.
 The gate's agent hands the workflow the checks that are not needed, since the workflow reads no file; the record reads the round's own file, so a misreport costs a launch, never a check.
 
+### A run's worktrees are cut by one seam from the source its start recorded
+
+`run-record.mts start --source <repo>=<checkout>` records each repository's source, and `worktrees` fetches it, reads the default branch with `git ls-remote --symref`, cuts the worktree on the pass's branch and records `cloned`; the build skill spells no worktree command.
+A worktree an earlier pass left holding uncommitted changes is refused with its status, and removed only by `worktrees --force`, which the skill passes on the developer's word alone.
+One module owns each kind of IO: `run/workspace.mts` every worktree command, `run/forge-write.mts` opening and finding a pull request, `run/git.mts` the push of a branch; a source test refuses any other file that spells them, the guard excepted, since it names them to refuse them.
+
 ### A run's work leaves the machine through the record
 
 `run-record.mts publish` pushes each worktree's branch and opens one pull request per repository, once the gate ran on HEAD and every check before publishing finished.

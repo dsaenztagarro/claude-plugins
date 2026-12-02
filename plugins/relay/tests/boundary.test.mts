@@ -63,3 +63,32 @@ test('only one module spells the names of a run folder\'s files', () => {
   });
   expect(spelled).toEqual([]);
 });
+
+// Each kind of IO that more than one caller needs has one module that spells it. A command spelled in the shell
+// form (`git worktree`) or as an argument list (`'worktree'`) anywhere else is a second writer of the same act;
+// the guard names these commands only to refuse them.
+function spelledOutside(owner: string, patterns: RegExp[]): string[] {
+  const roots = [path.join(plugin, 'scripts'), path.join(plugin, 'workflows', 'src')];
+  return roots.flatMap((root) => files(root)).filter((file) => file.endsWith('.mts') && file !== owner && path.basename(file) !== 'guard.mts')
+    .filter((file) => patterns.some((pattern) => pattern.test(fs.readFileSync(file, 'utf-8'))))
+    .map((file) => path.relative(plugin, file));
+}
+
+const quoted = (word: string) => `['"\`]${word}['"\`]`;
+
+test('only the workspace seam spells a worktree command', () => {
+  const owner = path.join(plugin, 'scripts', 'run', 'workspace.mts');
+  expect(fs.existsSync(owner)).toBe(true);
+  expect(spelledOutside(owner, [/\bgit\s+(?:-\S+\s+\S+\s+)*worktree\b/, new RegExp(quoted('worktree'))])).toEqual([]);
+});
+
+test('only the forge seam spells a pull request command', () => {
+  const owner = path.join(plugin, 'scripts', 'run', 'forge-write.mts');
+  expect(fs.existsSync(owner)).toBe(true);
+  expect(spelledOutside(owner, [/\bgh\s+pr\s+(?:create|merge)\b/, new RegExp(`${quoted('pr')},\\s*${quoted('(?:create|merge)')}`)])).toEqual([]);
+});
+
+test('only the git seam spells a push to a branch', () => {
+  const owner = path.join(plugin, 'scripts', 'run', 'git.mts');
+  expect(spelledOutside(owner, [/\bgit\s+(?:-\S+\s+\S+\s+)*push\b/, new RegExp(quoted('push')), /refs\/heads\//])).toEqual([]);
+});

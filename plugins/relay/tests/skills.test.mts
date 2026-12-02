@@ -47,7 +47,13 @@ test('a skill names no agent the session may not dispatch', () => {
 test('a skill names no branch of a run itself: it cuts the one the record prints', () => {
   const spelled = skills.flatMap(({ name, text }) => [...text.matchAll(new RegExp(`(?<![\\w./])${PLUGIN}/[<\\w]`, 'g'))].map((m) => `${name}: ${m[0]}`));
   expect(spelled).toEqual([]);
-  expect(skills.find((s) => s.name === 'build')!.text).toMatch(/worktree add -b <branch>/);
+  expect(skills.find((s) => s.name === 'build')!.text).toMatch(/run-record\.mts worktrees <key>/);
+});
+
+test('the build skill cuts its worktrees through the record and spells no git worktree command', () => {
+  const build = skills.find((s) => s.name === 'build')!.text;
+  expect(build).toMatch(/run-record\.mts worktrees <key>/);
+  expect(build).not.toMatch(/\bgit\b[^\n]*\bworktree\s+(?:add|remove|prune)|\bcloned <key>/);
 });
 
 test('the build skill\'s legs are the record\'s', () => {
