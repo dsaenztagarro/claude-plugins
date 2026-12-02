@@ -43,6 +43,13 @@ export const baseWorktree = (folder: string, round: number, repo: string) => pat
 /** A record this plugin's version cannot read; its pass is refused, never guessed at. */
 export class FormatRefused extends Error {}
 
+/** A repository name is one plain folder name: it is joined under the run's folders, so it may not climb out of them. */
+export function checkRepoName(name: string): void {
+  if (!/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(name) || name === '.' || name === '..') {
+    throw new FormatRefused(`a repository name is letters, digits, \`.\`, \`_\` and \`-\`, not a path: ${JSON.stringify(name)}`);
+  }
+}
+
 export interface Start {
   kind: Kind;
   rounds?: number;
@@ -209,6 +216,7 @@ export function find(cwd: string, key: string): RunRecord | null {
  * after a failed preflight or a plugin update does not strand its worktrees under a pass nobody can reach.
  */
 export function start(cwd: string, key: string, terms: Start): RunRecord {
+  Object.keys(terms.sources ?? {}).forEach(checkRepoName);
   const base = root(cwd) ?? toplevel(cwd);
   const folder = path.join(base, RUNS, folderOf(key));
   const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true, sources: terms.sources ?? {} };

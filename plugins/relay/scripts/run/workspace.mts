@@ -56,6 +56,9 @@ export function cut(source: string, branch: string, base: string, dest: string, 
       throw new Refused(`${dest} holds uncommitted changes of an earlier pass:\n${status}\n`
         + 'Show them to the developer; only on their word, run `worktrees` again with --force, which discards them.');
     }
+    if (fs.realpathSync(sourceOf(dest)) !== fs.realpathSync(sourceOf(source))) {
+      throw new Refused(`${dest} is not a worktree of ${source}, and is left where it is`);
+    }
     remove(dest, true);
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });

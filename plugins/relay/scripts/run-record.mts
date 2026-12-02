@@ -13,7 +13,7 @@ import { ingest } from './run/ingest.mts';
 import { Refused, args, checkpoint, closeProblems, dismiss, next, note, state } from './run/lifecycle.mts';
 import { KINDS, ROUNDS_CAP, WORKFLOW, shellWord, type Kind } from './run/model.mts';
 import { publish } from './run/publish.mts';
-import { FormatRefused, find, start, type RunRecord } from './run/record.mts';
+import { FormatRefused, checkRepoName, find, start, type RunRecord } from './run/record.mts';
 import { seal } from './run/seal.mts';
 import { status } from './run/status.mts';
 import { view } from './run/view.mts';
@@ -77,6 +77,7 @@ export function main(argv: string[], cwd = process.cwd(), shipped = SHIPPED): nu
       case 'cloned': {
         const bases = Object.fromEntries(rest.map((pair) => pair.split('=')));
         if (!rest.length || Object.entries(bases).some(([name, base]) => !name || !base)) break;
+        Object.keys(bases).forEach(checkRepoName);
         record.append('cloned', { bases });
         out(`${Object.keys(bases).join(', ')} recorded.`);
         return 0;

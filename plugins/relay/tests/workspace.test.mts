@@ -99,6 +99,29 @@ test('an earlier pass\'s worktree holding uncommitted changes is removed only wi
   expect(fs.readFileSync(path.join(worktree, 'a.rb'), 'utf-8')).toBe('total = 1\n');
 });
 
+test('a repository name that is not one plain folder name is refused at start and at cloned', () => {
+  const err = captured();
+  const { checkout } = remote();
+  const cwd = folder();
+  for (const name of ['..', '.', '../x', 'a/b', '-x']) {
+    expect(main(['start', 'acme/api#12', '--kind', 'story', '--source', `${name}=${checkout}`], cwd), name).not.toBe(0);
+  }
+  expect(find(cwd, 'acme/api#12')).toBeNull();
+  expect(begin(cwd, checkout)).toBe(0);
+  expect(main(['cloned', 'acme/api#12', '../x=abc'], cwd)).not.toBe(0);
+  expect(err.join('')).toContain('a repository name');
+});
+
+test('a folder that is a worktree of another repository is never removed in place of this source\'s', () => {
+  captured();
+  const one = remote();
+  const other = remote();
+  const stranger = path.join(one.dir, 'stranger');
+  git(other.checkout, 'worktree', 'add', '-q', '-b', 'elsewhere', stranger);
+  expect(() => cut(one.checkout, 'run', `origin/${one.branch}`, stranger, true)).toThrow(/not a worktree of/);
+  expect(fs.existsSync(stranger)).toBe(true);
+});
+
 test('a bare clone fetches the remote\'s branches into origin', () => {
   const { origin } = remote();
   git(origin, 'branch', 'epic');
