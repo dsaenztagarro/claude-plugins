@@ -34,7 +34,8 @@ function fakePorts(remote: Record<string, Remote>, pulls: Pulls): Ports {
     const item = remote[id];
     return item ? { kind: item.kind, state: item.state ?? 'open', body: item.body ?? '' } : null;
   };
-  const children = async (id: string) => (remote[id]?.children ?? []).map((child) => ({ id: child, body: remote[child]?.body ?? '' }));
+  const children = async (id: string) => (remote[id]?.children ?? []).map((child) => ({ id: child, title: '', body: remote[child]?.body ?? '', state: remote[child]?.state ?? 'open' as const, labels: [] }));
+  const blockedBy = async () => [];
   const hub: Tracker & Forge = {
     name: 'Hub',
     forms: ['https://hub.test/owner/repo/12'],
@@ -51,6 +52,7 @@ function fakePorts(remote: Record<string, Remote>, pulls: Pulls): Ports {
     project: () => null,
     lookup,
     children,
+    blockedBy,
     repoOf: (origin) => /[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(origin)?.[1] ?? null,
     closes: async ({ repo, number }) => remote[`${repo}#${number}`]?.closes ?? [],
     pullRequests: async (ticket, repo, state) => (pulls[repo] ?? []).filter((pr) => pr.state === state && pr.carries.includes(ticket)).map((pr) => pr.number),
@@ -64,6 +66,7 @@ function fakePorts(remote: Record<string, Remote>, pulls: Pulls): Ports {
     project: (id) => id.split('-')[0]!,
     lookup,
     children,
+    blockedBy,
   };
   return { trackers: [hub, keys], forge: hub };
 }

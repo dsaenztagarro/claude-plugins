@@ -2,7 +2,7 @@
 // are a tracker, whose ticket id is `owner/repo#12`, and its pull requests are
 // the forge every tracker's tickets are built on.
 import { execFileSync } from 'node:child_process';
-import type { Forge, Place, Ticket, Tracker } from './ports.mts';
+import type { Blocker, Child, Forge, Place, Ticket, Tracker } from './ports.mts';
 
 /** git@github.com:o/r.git, ssh://git@github.com/o/r, https://github.com/o/r[.git] */
 const ORIGIN = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
@@ -35,8 +35,14 @@ const place = (id: string): Place | null => {
   return match ? { repo: match[1]!, number: Number(match[2]) } : null;
 };
 
+interface Listed { number: number; title: string; state: Ticket['state']; body?: string | null; labels?: { name: string }[]; repository_url: string }
+
+const fullId = (item: Listed) => `${item.repository_url.replace(/^.*\/repos\//, '')}#${item.number}`;
+
 export function github(gh: Gh = realGh): Tracker & Forge {
   const json = <T,>(args: string[]) => JSON.parse(gh(args)) as T;
+  /** Every item of a list endpoint: `gh` refuses `--slurp` with `--jq`, so the pages are flattened here. */
+  const listed = (path: string) => json<Listed[][]>(['api', '--paginate', '--slurp', `${path}?per_page=100`]).flat();
   return {
     name: 'GitHub',
     forms: ['https://github.com/owner/repo/issues/12, or /pull/12'],
@@ -66,10 +72,16 @@ export function github(gh: Gh = realGh): Tracker & Forge {
       }
     },
 
-    async children(id) {
+    async children(id): Promise<Child[]> {
       const { repo, number } = place(id)!;
-      const children = json<{ number: number; body?: string | null; repository_url: string }[]>(['api', `repos/${repo}/issues/${number}/sub_issues`]);
-      return children.map((child) => ({ id: `${child.repository_url.replace(/^.*\/repos\//, '')}#${child.number}`, body: child.body ?? '' }));
+      return listed(`repos/${repo}/issues/${number}/sub_issues`).map((child) => ({
+        id: fullId(child), title: child.title, body: child.body ?? '', state: child.state, labels: (child.labels ?? []).map((label) => label.name),
+      }));
+    },
+
+    async blockedBy(id): Promise<Blocker[]> {
+      const { repo, number } = place(id)!;
+      return listed(`repos/${repo}/issues/${number}/dependencies/blocked_by`).map((blocker) => ({ id: fullId(blocker), title: blocker.title, state: blocker.state }));
     },
 
     repoOf(origin) {

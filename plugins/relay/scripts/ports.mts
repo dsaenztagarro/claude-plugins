@@ -6,6 +6,12 @@
 /** A ticket as a tracker holds it. On a forge's own tracker a pull request is one too. */
 export interface Ticket { kind: 'issue' | 'pr'; state: 'open' | 'closed'; body: string }
 
+/** An epic's child as `children` lists it. */
+export interface Child { id: string; title: string; body: string; state: 'open' | 'closed'; labels: string[] }
+
+/** A ticket that blocks another, as `blockedBy` lists it. */
+export interface Blocker { id: string; title: string; state: 'open' | 'closed' }
+
 /** A ticket's place on a forge, when its id says it: GitHub's `owner/repo#12`. */
 export interface Place { repo: string; number: number }
 
@@ -23,8 +29,10 @@ export interface Tracker {
   /** The project a ticket belongs to, for a tracker whose tickets name no repository; null otherwise. */
   project(id: string): string | null;
   lookup(id: string): Promise<Ticket | null>;
-  /** An epic's children, each with its description; a ticket has none. */
-  children(id: string): Promise<{ id: string; body: string }[]>;
+  /** An epic's children in the tracker's order, each with its title, description, state and labels; a ticket has none. */
+  children(id: string): Promise<Child[]>;
+  /** The tickets that block this one, each id in the tracker's full form. */
+  blockedBy(id: string): Promise<Blocker[]>;
 }
 
 export interface Forge {
