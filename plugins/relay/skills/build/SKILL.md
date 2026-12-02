@@ -67,7 +67,7 @@ A worktree already at `ws/<name>` is one of two things:
 When `next` names a checkpoint, take it with `run-record.mts checkpoint <key> plan|findings`, then stop for the developer and ask with `AskUserQuestion`:
 
 - **At `plan`:** show `run-record.mts plan <key>`, or, after a refused plan, the refusal `next` prints. Approved, launch the next leg. A change is `run-record.mts note <key> "<what to change>"`, then the plan is launched again.
-- **At `findings`:** show `run-record.mts still-open <key>`. A finding the developer leaves unfixed is `run-record.mts dismiss <key> <id> "<why>"`; what the fixer should know is a `note`. Then launch the next leg.
+- **At `findings`:** show `run-record.mts still-open <key>`. A finding the developer leaves unfixed is `run-record.mts dismiss <key> <id> "<why>"`; a question under `needs design` is answered with `run-record.mts decide <key> <id> "<decision>"`, which the fixer is handed when a fix round is left; what the fixer should know is a `note`. Then launch the next leg.
 
 Repeat until `next` says nothing is left for the workflow. A refusal from a script is followed, never worked around: it names the step that is due.
 

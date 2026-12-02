@@ -16,7 +16,7 @@ const worktrees = (args: Args) => `Worktrees, each measured from its base commit
 
 const steps = (all: readonly PlanStep[]) => list(all.map((s, i) => `${i}. ${s.agent} in ${s.repo}${s.module ? `/${s.module}` : ''}: ${s.step}`));
 
-const findings = (handed: readonly Handed[]) => list(handed.map((f) => `${f.id} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}`));
+const findings = (handed: readonly Handed[]) => list(handed.map((f) => `${f.id} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}${f.decision === undefined ? '' : ` Decided: ${f.decision}`}`));
 
 export const plan = (args: Args, label: string, problems: string[]) => lines(
   header(args, label),

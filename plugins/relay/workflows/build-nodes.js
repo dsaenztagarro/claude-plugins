@@ -94,7 +94,7 @@ function progressOf(round) {
 var object = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var text = (value) => typeof value === "string" && value.length > 0;
 var count = (value) => Number.isInteger(value) && value >= 0;
-var handed = (value) => Array.isArray(value) && value.every((f) => object(f) && ["id", "node", "agent", "repo", "severity", "where", "what"].every((k) => typeof f[k] === "string"));
+var handed = (value) => Array.isArray(value) && value.every((f) => object(f) && ["id", "node", "agent", "repo", "severity", "where", "what"].every((k) => typeof f[k] === "string") && (f.decision === void 0 || typeof f.decision === "string"));
 var texts = (value) => Array.isArray(value) && value.every((v) => typeof v === "string");
 var known = (value) => value === null || typeof value === "boolean";
 var LOOPS = [GATE_LOOP, ...CHECK_NODES];
@@ -144,7 +144,7 @@ var header = (args2, label) => `Run ${args2.key}, launch ${args2.launch}. Your a
 var worktrees = (args2) => `Worktrees, each measured from its base commit:
 ${list(args2.repos.map((r) => `${r.name}: ${r.worktree} (base ${r.base})`))}`;
 var steps = (all) => list(all.map((s, i) => `${i}. ${s.agent} in ${s.repo}${s.module ? `/${s.module}` : ""}: ${s.step}`));
-var findings = (handed2) => list(handed2.map((f) => `${f.id} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}`));
+var findings = (handed2) => list(handed2.map((f) => `${f.id} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}${f.decision === void 0 ? "" : ` Decided: ${f.decision}`}`));
 var plan = (args2, label, problems) => lines(
   header(args2, label),
   `The ticket and its signed-off design: ${args2.paths.brief}.`,

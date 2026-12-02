@@ -10,15 +10,26 @@ import { describe, expect, test } from 'vitest';
 import { round } from '../scripts/gate.mts';
 import { decide } from '../scripts/guard.mts';
 import { main } from '../scripts/run-record.mts';
-import { open } from '../scripts/run/findings.mts';
-import { Refused, args, checkpoint, checkpointDue, closeProblems, dismiss, namesStep, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
+import { open, stillOpen } from '../scripts/run/findings.mts';
+import { Refused, args, checkpoint, checkpointDue, closeProblems, decide as decideQuestion, dismiss, namesStep, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
 import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
 import { CHECK_NODES } from '../scripts/run/model.mts';
 import { labelOf } from '../scripts/run/labels.mts';
 import { dispatches } from '../scripts/run/rules/triage.mts';
 import { gate as gatePrompt } from '../workflows/src/prompts.mts';
-import { argsFor } from './workflow-harness.mts';
+import { argsFor, leg, world } from './workflow-harness.mts';
 import { FINDING, answer, buildLeg, folder, git, launched, planLeg, run, take, write } from './run-fixture.mts';
+
+
+const quiet = <T,>(fn: () => T): T => {
+  const [out, err] = [process.stdout.write, process.stderr.write];
+  process.stdout.write = process.stderr.write = (() => true) as typeof process.stdout.write;
+  try {
+    return fn();
+  } finally {
+    [process.stdout.write, process.stderr.write] = [out, err];
+  }
+};
 
 const heads = (worktree: string) => ({ api: git(worktree, 'rev-parse', 'HEAD') });
 
@@ -47,6 +58,28 @@ describe('a pass', () => {
     fs.writeFileSync(record.paths.record, `${JSON.stringify({ at: 'then', event: 'start', format: 0, key: '12' })}\n`);
     expect(() => new RunRecord(record.folder)).toThrow(FormatRefused);
     expect(start(base, '12', { kind: 'story' }).passes()).toBe(2);
+  });
+
+  test('a record in format 1 is refused by format 2', () => {
+    const base = folder();
+    const record = start(base, '12', { kind: 'story' });
+    const [started] = fs.readFileSync(record.paths.record, 'utf-8').split('\n');
+    expect(JSON.parse(started!).format).toBe(2);
+    fs.writeFileSync(record.paths.record, `${JSON.stringify({ at: 'then', event: 'start', format: 1, key: '12', kind: 'story', rounds: 2, straight: false })}\n`);
+    expect(() => new RunRecord(record.folder)).toThrow(/in format 1, and this plugin reads 2/);
+    expect(start(base, '12', { kind: 'story' }).passes()).toBe(2);
+  });
+
+  test('a start records its drive and the base branch of each repository, and a carried start restates them', () => {
+    const base = folder();
+    const first = start(base, '12', { kind: 'story', drive: 'roadmap', baseBranches: { api: 'epic/x' } });
+    expect([first.drive, first.baseBranches]).toEqual(['roadmap', { api: 'epic/x' }]);
+    const carried = start(base, '12', { kind: 'story', drive: 'other', baseBranches: { web: 'epic/y' } });
+    expect([carried.passes(), carried.drive, carried.baseBranches]).toEqual([1, 'other', { web: 'epic/y' }]);
+    expect([start(base, '13', { kind: 'story' }).drive, find(base, '13')!.baseBranches]).toEqual([null, {}]);
+    expect(quiet(() => main(['start', 'acme/api#14', '--kind', 'story', '--drive', 'roadmap', '--base', 'api=epic/x', '--base', 'web=epic/y'], base))).toBe(0);
+    expect([find(base, 'acme/api#14')!.drive, find(base, 'acme/api#14')!.baseBranches]).toEqual(['roadmap', { api: 'epic/x', web: 'epic/y' }]);
+    expect(quiet(() => main(['start', 'acme/api#15', '--kind', 'story', '--base', '../x=main'], base))).not.toBe(0);
   });
 
   test('a line that does not parse is skipped and the rest is read', () => {
@@ -128,7 +161,7 @@ describe('the checkpoints', () => {
     planLeg(r);
     checkpoint(r.record, 'plan');
     expect(state(r.record)).toBe('waiting');
-    note(r.record, 'split the step in two');
+    note(r.record, 'split the step in two', 'developer');
     expect(state(r.record)).toBe('waiting');
     const again = launched(r);
     expect(state(r.record)).toBe('open');
@@ -139,7 +172,7 @@ describe('the checkpoints', () => {
 
   test('a note is refused away from a checkpoint', () => {
     const r = run();
-    expect(() => note(r.record, 'faster')).toThrow(Refused);
+    expect(() => note(r.record, 'faster', 'developer')).toThrow(Refused);
   });
 
   test('a finding is dismissed only at the findings checkpoint', () => {
@@ -147,14 +180,94 @@ describe('the checkpoints', () => {
     planLeg(r);
     checkpoint(r.record, 'plan');
     buildLeg(r, [FINDING]);
-    expect(() => dismiss(r.record, 'F1', 'out of scope')).toThrow(/findings checkpoint only/);
+    expect(() => dismiss(r.record, 'F1', 'out of scope', 'developer')).toThrow(/findings checkpoint only/);
     checkpoint(r.record, 'findings');
-    expect(() => dismiss(r.record, 'F9', 'no such finding')).toThrow(/not an open finding/);
-    dismiss(r.record, 'F1', 'out of scope');
+    expect(() => dismiss(r.record, 'F9', 'no such finding', 'developer')).toThrow(/not an open finding/);
+    dismiss(r.record, 'F1', 'out of scope', 'developer');
     expect(open(r.record)).toEqual([]);
     expect(nextLeg(r.record)).toBeNull();
     expect(state(r.record)).toBe('finished');
     expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
+  });
+});
+
+/** A run stopped where its one finding is a question for the developer, the findings checkpoint taken. */
+function questioned(terms: Parameters<typeof run>[0]) {
+  const r = run({ straight: true, ...terms });
+  planLeg(r);
+  buildLeg(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+  return r;
+}
+
+describe('the findings checkpoint and a question', () => {
+  test('under a drive an open question opens the findings checkpoint on a straight run', () => {
+    const r = questioned({ drive: 'roadmap' });
+    expect(nextLeg(r.record)).toBeNull();
+    expect(checkpointDue(r.record)).toBe('findings');
+    expect(state(r.record)).toBe('open');
+    expect(next(r.record)).toMatch(/findings checkpoint is due: `run-record\.mts checkpoint 12 findings`/);
+    checkpoint(r.record, 'findings');
+    expect(next(r.record)).toMatch(/Waiting at the findings checkpoint:[\s\S]*should an empty cart total zero\?[\s\S]*decide 12/);
+    expect(checkpointDue(r.record)).toBeNull();
+  });
+
+  test('a person\'s straight run publishes with its questions under Still open', () => {
+    const r = questioned({});
+    expect(checkpointDue(r.record)).toBeNull();
+    expect(state(r.record)).toBe('finished');
+    expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
+    expect(stillOpen(r.record)).toContain('needs design: should an empty cart total zero?');
+  });
+
+  test('a decided question becomes fixable and its decision reaches the fixer', async () => {
+    const r = questioned({ drive: 'roadmap' });
+    expect(() => decideQuestion(r.record, 'F1', 'zero', 'developer')).toThrow(/findings checkpoint only/);
+    checkpoint(r.record, 'findings');
+    expect(() => decideQuestion(r.record, 'F9', 'zero', 'developer')).toThrow(/not an open question/);
+    decideQuestion(r.record, 'F1', 'an empty cart totals zero', 'developer');
+    expect(nextLeg(r.record)).toBe('fix');
+    expect(r.record.events.findLast((e) => e.event === 'decided')).toMatchObject({ id: 'F1', decision: 'an empty cart totals zero', by: 'developer' });
+
+    const fixing = await leg(r, world(r, { fix: () => (write(r.worktree, { 'a.rb': 'total = 0\n' }), { summary: 'fixed' }) }));
+    expect(fixing.printed.findings).toEqual([expect.objectContaining({ id: 'F1', decision: 'an empty cart totals zero' })]);
+    const fixer = fixing.calls.find((c) => c.label.startsWith('fix:'))!;
+    expect(fixer.prompt).toContain('F1');
+    expect(fixer.prompt).toContain('an empty cart totals zero');
+    expect(open(r.record)).toEqual([]);
+  }, 20_000);
+
+  test('a decided question with no fix round left stays under Still open', () => {
+    const r = questioned({ drive: 'roadmap', rounds: 0 });
+    checkpoint(r.record, 'findings');
+    decideQuestion(r.record, 'F1', 'an empty cart totals zero', 'developer');
+    expect(nextLeg(r.record)).toBeNull();
+    expect(checkpointDue(r.record)).toBeNull();
+    expect(open(r.record).map((f) => f.id)).toEqual(['F1']);
+    expect(stillOpen(r.record)).toContain('F1');
+    expect(stillOpen(r.record)).toContain('decided: an empty cart totals zero');
+  });
+
+  test('a person decides a question at the findings checkpoint, recorded as the developer\'s', () => {
+    const r = questioned({ drive: 'roadmap' });
+    const cwd = r.record.folder;
+    checkpoint(r.record, 'findings');
+    expect(quiet(() => main(['decide', '12', 'F1', 'an', 'empty', 'cart', 'totals', 'zero'], cwd))).toBe(0);
+    expect(new RunRecord(cwd).events.findLast((e) => e.event === 'decided')).toMatchObject({ id: 'F1', decision: 'an empty cart totals zero', by: 'developer' });
+    expect(quiet(() => main(['decide', '12', 'F1'], cwd))).toBe(2);
+  });
+
+  test('the command line cannot record an answer as the decider\'s', () => {
+    const r = questioned({ drive: 'roadmap' });
+    const cwd = r.record.folder;
+    checkpoint(r.record, 'findings');
+    const before = new RunRecord(cwd).events.length;
+    for (const argv of [['note', '12', '--by', 'relay:decider', 'x'], ['dismiss', '12', 'F1', '--by=relay:decider', 'x'], ['decide', '12', 'F1', '--by', 'relay:decider', 'x']]) {
+      expect(quiet(() => main(argv, cwd)), argv.join(' ')).toBe(2);
+    }
+    expect(new RunRecord(cwd).events).toHaveLength(before);
+    expect(quiet(() => main(['note', '12', 'keep to api'], cwd))).toBe(0);
+    expect(quiet(() => main(['dismiss', '12', 'F1', 'out of scope'], cwd))).toBe(0);
+    expect(new RunRecord(cwd).events.slice(before).map((e) => [e.event, e.by])).toEqual([['developer-note', 'developer'], ['dismissed', 'developer']]);
   });
 });
 
@@ -305,15 +418,6 @@ describe('closing', () => {
 describe('a run\'s key', () => {
   test('a run is keyed by its ticket\'s id, never by a reference relative to the folder', () => {
     const cwd = folder();
-    const quiet = <T,>(fn: () => T): T => {
-      const [out, err] = [process.stdout.write, process.stderr.write];
-      process.stdout.write = process.stderr.write = (() => true) as typeof process.stdout.write;
-      try {
-        return fn();
-      } finally {
-        [process.stdout.write, process.stderr.write] = [out, err];
-      }
-    };
     for (const relative of ['12', '#12', 'api#12']) {
       expect(quiet(() => main(['start', relative, '--kind', 'story'], cwd)), relative).toBe(2);
       expect(find(cwd, relative), relative).toBeNull();

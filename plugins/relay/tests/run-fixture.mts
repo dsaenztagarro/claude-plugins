@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { round } from '../scripts/gate.mts';
-import { ingest, type Ingested } from '../scripts/run/ingest.mts';
+import { ingest, type Ingested, type Workflow } from '../scripts/run/ingest.mts';
 import { args } from '../scripts/run/lifecycle.mts';
 import { CHECK_NODES, PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { labelOf, placeOf } from '../scripts/run/labels.mts';
@@ -37,7 +37,7 @@ export function write(dir: string, files: Record<string, string>): void {
   }
 }
 
-export interface Run { record: RunRecord; worktree: string; base: string; shipped: string }
+export interface Run { record: RunRecord; worktree: string; base: string; shipped: string; workflow: Workflow }
 
 /** A started run with one repository, `api`, cloned and recorded. */
 export function run(terms: Partial<Start> = {}, files: Record<string, string> = {}): Run {
@@ -47,7 +47,7 @@ export function run(terms: Partial<Start> = {}, files: Record<string, string> = 
   record.append('cloned', { bases: { api: base } });
   const shipped = path.join(record.folder, '..', `${WORKFLOW}.js`);
   fs.writeFileSync(shipped, 'export const meta = {}\n');
-  return { record, worktree, base, shipped };
+  return { record, worktree, base, shipped, workflow: { name: `${PLUGIN}:${WORKFLOW}`, file: shipped } };
 }
 
 /** Print the next launch's arguments and record that the shipped workflow started with them. */
@@ -62,7 +62,7 @@ export function answer(r: Run, launch: Record<string, any>, label: string, agent
   r.record.append('answer', { agentType: `${PLUGIN}:${agent}`, output: { label, launch: launch.launch, ...output } });
 }
 
-export const take = (r: Run): Ingested => ingest(r.record, r.shipped);
+export const take = (r: Run): Ingested => ingest(r.record, r.workflow);
 
 export const STEP = { repo: 'api', module: 'core', agent: 'implementer', step: 'add the total' };
 

@@ -7,7 +7,9 @@ import type { PlanStep } from '../../scripts/run/answer-contract.mts';
 import { GATE_LOOP, type LastRound } from '../../scripts/run/rules/rounds.mts';
 
 export interface Repo { name: string; worktree: string; base: string }
-export interface Handed { id: string; node: string; agent: string; repo: string; severity: string; where: string; what: string }
+export interface Handed { id: string; node: string; agent: string; repo: string; severity: string; where: string; what: string;
+  /** What was decided of the question the verifier sent back, when this finding was one. */
+  decision?: string }
 
 export interface Args {
   key: string;
@@ -36,7 +38,7 @@ const object = (value: unknown): value is Record<string, any> => typeof value ==
 const text = (value: unknown) => typeof value === 'string' && value.length > 0;
 const count = (value: unknown) => Number.isInteger(value) && (value as number) >= 0;
 const handed = (value: unknown) => Array.isArray(value)
-  && value.every((f) => object(f) && ['id', 'node', 'agent', 'repo', 'severity', 'where', 'what'].every((k) => typeof f[k] === 'string'));
+  && value.every((f) => object(f) && ['id', 'node', 'agent', 'repo', 'severity', 'where', 'what'].every((k) => typeof f[k] === 'string') && (f.decision === undefined || typeof f.decision === 'string'));
 const texts = (value: unknown) => Array.isArray(value) && value.every((v) => typeof v === 'string');
 const known = (value: unknown) => value === null || typeof value === 'boolean';
 const LOOPS = [GATE_LOOP, ...CHECK_NODES];

@@ -8,7 +8,7 @@
 // two, at a checkpoint only a new launch leaves.
 import crypto from 'node:crypto';
 import { stillOpen } from './findings.mts';
-import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWord, type Checkpoint, type Leg } from './model.mts';
+import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWord, type By, type Checkpoint, type Leg } from './model.mts';
 import type { RunRecord } from './record.mts';
 import { publication, type Publication } from './rules/publication.mts';
 import { GATE_LOOP, NO_ROUND, roundsLeftOf } from './rules/rounds.mts';
@@ -34,21 +34,32 @@ export function checkpoint(record: RunRecord, which: Checkpoint): void {
 }
 
 /** The developer's answer at a checkpoint: what the planner or the fixer should do differently. */
-export function note(record: RunRecord, text: string): void {
+export function note(record: RunRecord, text: string, by: By): void {
   const at = view(record).waitingAt;
   if (!at) throw new Refused('a note is the developer\'s answer at a checkpoint, and the run is at none');
-  record.append('developer-note', { checkpoint: at, text });
+  record.append('developer-note', { checkpoint: at, text, by });
 }
 
-/** Leave a finding unfixed on the developer's word; it stays under Still open with the reason. */
-export function dismiss(record: RunRecord, id: string, why: string): void {
+/** Leave a finding unfixed on the answerer's word; it stays under Still open with the reason. */
+export function dismiss(record: RunRecord, id: string, why: string, by: By): void {
   const v = view(record);
   if (v.waitingAt !== 'findings') throw new Refused('a finding is dismissed at the findings checkpoint only, by the developer');
   if (!v.open().some((f) => f.id === id)) throw new Refused(`${id} is not an open finding of ${record.key}`);
-  record.append('dismissed', { id, why });
+  record.append('dismissed', { id, why, by });
 }
 
-const handed = (f: Finding) => ({ id: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what });
+/**
+ * Answer a question the verifier sent back: the finding is then upheld and the fixer is handed the decision. With no fix
+ * round left it stays under Still open, since the rounds are the rounds rule's to give.
+ */
+export function decide(record: RunRecord, id: string, decision: string, by: By): void {
+  const v = view(record);
+  if (v.waitingAt !== 'findings') throw new Refused('a question is decided at the findings checkpoint only');
+  if (!v.questions.some((f) => f.id === id)) throw new Refused(`${id} is not an open question of ${record.key}`);
+  record.append('decided', { id, decision, by });
+}
+
+const handed = (f: Finding) => ({ id: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what, ...(f.decision === undefined ? {} : { decision: f.decision }) });
 
 /**
  * The arguments of the next launch, drawn once: the workflow is started with exactly these, and ingest refuses
@@ -157,11 +168,11 @@ const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1
 export function next(record: RunRecord): string {
   const v = view(record);
   if (v.ended) return `${record.key} is ${v.ended}.`;
-  const at = v.nextLeg === null ? null : v.waitingAt;
+  const at = v.nextLeg === null && v.questions.length === 0 ? null : v.waitingAt;
   const refused = v.planRefusal && `The plan was refused: ${v.planRefusal.join('; ')}.`;
   if (at === 'plan' && refused) return `Waiting at the plan checkpoint. ${refused} With the developer's answer, \`run-record.mts note ${shellWord(record.key)} "<what the planner should do>"\`; then \`run-record.mts args ${shellWord(record.key)}\` and launch the plan again, as a new launch, never a resume of the refused one.`;
   if (at === 'plan') return `Waiting at the plan checkpoint. Approved: \`run-record.mts args ${shellWord(record.key)}\` and launch. Otherwise \`run-record.mts note ${shellWord(record.key)} "<what to change>"\`, then launch the plan again.`;
-  if (at === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${shellWord(record.key)} <id> "<why>"\` or \`note\` for the fixer, then \`run-record.mts args ${shellWord(record.key)}\` and launch.`;
+  if (at === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${shellWord(record.key)} <id> "<why>"\`, \`decide ${shellWord(record.key)} <id> "<decision>"\` for a question, or \`note\` for the fixer, then \`run-record.mts args ${shellWord(record.key)}\` and launch.`;
   const last = v.launch;
   const call = `${PLUGIN}:${WORKFLOW}`;
   if (last && !last.ingested && !last.started) return `Launch ${last.event.id} (${last.event.leg}) was printed and never started: \`run-record.mts args ${shellWord(record.key)}\` prints its arguments again; start ${call} with them.`;

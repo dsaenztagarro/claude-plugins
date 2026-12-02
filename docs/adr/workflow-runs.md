@@ -19,6 +19,7 @@ A run's record is one append-only `record.jsonl` in `.relay/runs/<ticket>/`, bel
 It holds facts only: a launch printed and started, each agent's answer, each seal, each gate round, each checkpoint and note.
 Where the run stands — the next leg, a checkpoint due, the open findings, whether a fix moved anything — is derived from those facts each time it is read, by one view that every reader asks; nothing writes a judgement down, so a later fact never leaves one stale.
 A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it.
+Format 2 adds what a drive needs of a start — the drive it belongs to, the repositories' sources and the base branch each pull request opens against — and who answered at a checkpoint.
 Only the plugin's scripts write the record and the gate's results; the hooks refuse an edit of either.
 
 ### Every rule of a run has one module, which the record and the workflow both ask
@@ -35,15 +36,24 @@ A round that changed nothing showed no progress, whether or not a recheck answer
 A leg is the stretch of a run a Workflow launch conducts between two checkpoints for a person, and a run has three: the plan leg; the build leg, which runs the implementation, the gate's rounds, the checks and the verifier; and the fix leg, which runs the fix rounds.
 After the first two the session stops for the developer: at the plan checkpoint to approve the plan or note what to change, at the findings checkpoint to dismiss a finding or note what the fixer should know.
 `--straight` runs the legs without stopping.
+Under a drive a run also stops at the findings checkpoint, straight or not and with no leg left, whenever a question the verifier sent back is open, so that the drive's decider answers it; a person's run, straight or not, publishes with its questions under Still open.
 A first plan that ingest refuses opens the plan checkpoint, on a straight run too, since the same launch would be refused again; the plan launched after it is handed the refusal and the developer's note.
 
 The record draws every launch's arguments, with a fresh launch id, and the workflow refuses to start on anything else.
 A leg that stopped before it finished is a new launch drawn from the record as it stands, handed only what no agent has answered, and never a Workflow resume: a resume runs only in the session that started the launch, and it replays the cached answers of a launch the record may have refused.
 
+### Whoever answers at a checkpoint is recorded, and a decision makes a question fixable
+
+A note, a dismissal and a decision at a checkpoint carry `by`: `developer` from the command line, which takes no `--by` and refuses one, or `relay:decider` from a drive's ingest alone.
+A decision turns a question — a finding the verifier sent back as `needs-design` — into an upheld one and hands the decision to the fixer.
+The round cap does not move for it: a decided question with no fix round left stays under Still open, where the drive's merge rule refuses its ticket, since a decision that bought a round would be a second place deciding whether a loop gets one.
+A question whose decision is to leave it as it is is dismissed instead, which clears it.
+A pull request opens against the base branch its run recorded, the repository's default branch when none is.
+
 ### Hooks record the answers, and ingest decides what counts
 
 Each agent answers with structured output that carries its label and the launch id; a hook writes it to the record as it arrives, and another writes the launch as the session starts it.
-Nothing counts until `ingest` has vouched for the launch — the workflow the plugin ships, started with the arguments the record printed — and read its answers back: an answer counts only under its launch, from the agent type its label names, and in the shape the answer contract gives its kind, the same schema the workflow handed the agent.
+Nothing counts until `ingest` has vouched for the launch — the workflow it is handed, which the plugin ships, started with the arguments the record printed — and read its answers back: an answer counts only under its launch, from the agent type its label names, and in the shape the answer contract gives its kind, the same schema the workflow handed the agent.
 
 Ingest trusts an agent for what only it can say: a plan, a finding, a verdict with the line that refutes it, a recheck's answer by id.
 What an agent could misreport, the record recomputes: whether content moved from the worktrees' content hash, a gate round's result from the gate's own file, which checks remain from the code as it stands.

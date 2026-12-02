@@ -39,6 +39,8 @@ export const LEG_NODES: Record<Leg, readonly string[]> = {
   fix: ['fix'],
 };
 export type Checkpoint = 'plan' | 'findings';
+/** Who answered at a checkpoint: a person through the command line, or a drive's decider through ingest alone. */
+export type By = 'developer' | 'relay:decider';
 /** The checkpoint a person is stopped at once a leg is in the record. */
 export const CHECKPOINT_AFTER: Partial<Record<Leg, Checkpoint>> = { plan: 'plan', build: 'findings' };
 

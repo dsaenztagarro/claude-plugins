@@ -9,10 +9,11 @@
 // What each judgement is, the rules under rules/ say; the view hands them the
 // facts.
 import fs from 'node:fs';
-import { CHECKPOINT_AFTER, CHECK_NODES, isCheckNode, type Checkpoint, type Kind, type Leg } from './model.mts';
+import { CHECK_NODES, isCheckNode, type Checkpoint, type Kind, type Leg } from './model.mts';
 import { labelOf } from './labels.mts';
 import { roundFile, type Event, type Repo, type RunRecord } from './record.mts';
 import { fixable as isFixable } from './rules/blocking.mts';
+import { checkpointAfter } from './rules/checkpoint.mts';
 import { dispatches, triageOf, type Triage } from './rules/triage.mts';
 import { complete as legComplete, gateRemains, remainingNodes, remainingOf, triageFor, type Remaining as RemainingOf } from './rules/remaining.mts';
 import { proofStale } from './rules/proof.mts';
@@ -31,6 +32,8 @@ export interface Finding {
   /** The verifier's answer, when it gave one. */
   verdict?: 'holds' | 'refuted' | 'needs-design';
   question?: string;
+  /** What the developer or the decider decided of the question; the finding then stands as upheld, and the fixer is handed it. */
+  decision?: string;
   dismissed?: string;
 }
 
@@ -88,8 +91,10 @@ export interface View {
   complete(leg: Leg): boolean;
   rounds(node: string): number;
   open(node?: string): Finding[];
-  /** The open findings a fixer may take: the verifier upheld each, and none is a question for the developer. */
+  /** The open findings a fixer may take: the verifier upheld each, or the question it sent back was decided. */
   fixable(node?: string): Finding[];
+  /** The open findings the verifier sent back as a question for the developer, none of them decided yet. */
+  questions: Finding[];
   /** The latest round is red by a step of the change's own. */
   redOnChange: boolean;
   /** The gate is red by the change's own steps and a fix round for it may still run. */
@@ -147,18 +152,24 @@ export function view(record: RunRecord): View {
   const rechecks = of('recheck');
   const fixed = new Set(rechecks.filter((e) => e.status === 'fixed' && fixMoved(e.node, e.round)).map((e) => e.id as string));
   const dismissed = new Map(of('dismissed').map((e) => [e.id as string, e.why as string]));
+  const decided = new Map(of('decided').map((e) => [e.id as string, e.decision as string]));
   const findings: Finding[] = of('finding').map((e) => {
     const verdict = verdicts.get(e.id);
     const open = !fixed.has(e.id) && !dismissed.has(e.id) && verdict?.verdict !== 'refuted';
+    // A decision answers the question the verifier sent back, so the finding stands as upheld.
+    const decision = verdict?.verdict === 'needs-design' ? decided.get(e.id) : undefined;
+    const upheld = decision === undefined ? verdict?.verdict : 'holds';
     return {
       id: e.id, place: e.place, ...(e.launch ? { launch: e.launch } : {}), node: e.node, agent: e.agent, repo: e.repo, severity: e.severity, where: e.where, what: e.what, open,
-      ...(verdict ? { verdict: verdict.verdict } : {}),
-      ...(open && verdict?.verdict === 'needs-design' ? { question: verdict.question as string } : {}),
+      ...(upheld ? { verdict: upheld } : {}),
+      ...(decision === undefined ? {} : { decision }),
+      ...(open && upheld === 'needs-design' ? { question: verdict!.question as string } : {}),
       ...(dismissed.has(e.id) ? { dismissed: dismissed.get(e.id) } : {}),
     };
   });
   const openOf = (node?: string) => findings.filter((f) => f.open && (node === undefined || f.node === node));
   const fixable = (node?: string) => findings.filter((f) => isFixable(f) && (node === undefined || f.node === node));
+  const questions = findings.filter((f) => f.open && f.verdict === 'needs-design');
   const roundsOf = (node: string) => fixRounds.filter((f) => f.node === node).length;
 
   // Each loop's last round, folded in the order the rounds ran.
@@ -247,8 +258,8 @@ export function view(record: RunRecord): View {
   // A refused plan waits for the developer even on a straight run: launched again, it would be refused again.
   if (launch?.ingested && planRefusal && refusedPlan!.launch === launch.event.id) {
     checkpointDue = taken('plan') ? null : 'plan';
-  } else if (!terms.straight && launch?.ingested && complete(launch.event.leg) && nextLeg !== null) {
-    const due = CHECKPOINT_AFTER[launch.event.leg as Leg];
+  } else if (launch?.ingested && complete(launch.event.leg)) {
+    const due = checkpointAfter({ leg: launch.event.leg, straight: terms.straight, drive: record.drive !== null, questions: questions.length > 0, nextLeg });
     checkpointDue = due && !taken(due) ? due : null;
   }
 
@@ -258,7 +269,7 @@ export function view(record: RunRecord): View {
   // A checkpoint with nothing left to launch is over: every finding it showed was dismissed.
   else if (waitingAt && nextLeg !== null) state = 'waiting';
   else if (launch && (!launch.ingested || !complete(launch.event.leg))) state = 'open';
-  else state = planned && nextLeg === null ? 'finished' : 'open';
+  else state = planned && nextLeg === null && checkpointDue === null ? 'finished' : 'open';
 
   const developerNotes = { plan: [] as string[], findings: [] as string[] };
   for (const e of of('developer-note')) developerNotes[e.checkpoint as Checkpoint].push(e.text);
@@ -266,7 +277,7 @@ export function view(record: RunRecord): View {
   return {
     key: record.key, terms, repos, ended, plan, remaining, launch, launches, planRefusal, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
-    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
+    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, questions, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
     nextLeg, waitingAt, checkpointDue, state,
   };
 }

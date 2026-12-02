@@ -115,7 +115,7 @@ describe('a refused plan', () => {
     const r = started({ straight: true });
     const refused = await leg(r, world(r, { plan: elsewhere }));
     checkpoint(r.record, 'plan');
-    note(r.record, 'keep to api');
+    note(r.record, 'keep to api', 'developer');
     const again = await leg(r, world(r));
 
     expect(again.printed.launch).not.toBe(refused.printed.launch);

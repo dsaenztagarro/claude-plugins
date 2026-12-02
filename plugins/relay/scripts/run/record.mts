@@ -9,7 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DEFAULT_FIX_ROUNDS, RUNS, type Kind } from './model.mts';
 
-export const RECORD_FORMAT = 1;
+export const RECORD_FORMAT = 2;
 
 export type Event = { at: string; event: string } & Record<string, any>;
 
@@ -56,6 +56,10 @@ export interface Start {
   straight?: boolean;
   /** Per repository, the checkout its worktree is cut from. */
   sources?: Record<string, string>;
+  /** The drive this run is a ticket of; a person's run has none. */
+  drive?: string;
+  /** Per repository, the branch its pull request opens against; one with none opens against the repository's default branch. */
+  baseBranches?: Record<string, string>;
 }
 
 export class RunRecord {
@@ -130,6 +134,16 @@ export class RunRecord {
   /** Per repository, the checkout its worktree is cut from, as the pass's start recorded it. */
   get sources(): Record<string, string> {
     return this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')?.sources ?? {};
+  }
+
+  /** The drive the pass belongs to, as its start recorded it, or null for a person's run. */
+  get drive(): string | null {
+    return this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')?.drive ?? null;
+  }
+
+  /** Per repository, the branch its pull request opens against, as the pass's start recorded it. */
+  get baseBranches(): Record<string, string> {
+    return this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')?.baseBranches ?? {};
   }
 
   /** The run's repositories, each with its worktree and the commit the change is measured from. */
@@ -216,10 +230,10 @@ export function find(cwd: string, key: string): RunRecord | null {
  * after a failed preflight or a plugin update does not strand its worktrees under a pass nobody can reach.
  */
 export function start(cwd: string, key: string, terms: Start): RunRecord {
-  Object.keys(terms.sources ?? {}).forEach(checkRepoName);
+  [...Object.keys(terms.sources ?? {}), ...Object.keys(terms.baseBranches ?? {})].forEach(checkRepoName);
   const base = root(cwd) ?? toplevel(cwd);
   const folder = path.join(base, RUNS, folderOf(key));
-  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true, sources: terms.sources ?? {} };
+  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true, sources: terms.sources ?? {}, drive: terms.drive ?? null, baseBranches: terms.baseBranches ?? {} };
   const existing = fs.existsSync(layout(folder).record) ? readable(folder) : null;
   if (existing && existing.ended() === null && existing.last('cloned') === undefined) {
     existing.append('carried', stated);

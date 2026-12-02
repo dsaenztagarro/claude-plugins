@@ -75,6 +75,16 @@ test('a run\'s branches are pushed and its pull requests opened only through the
   expect(raw('gh pr create --fill')).toMatch(/run-record\.mts publish 12/);
 }, 20_000);
 
+test('a pull request opens against the base its run recorded', () => {
+  const r = run({ straight: true, baseBranches: { api: 'epic/x' } });
+  withOrigin(r);
+  const { gh, calls } = fakeGh();
+  planLeg(r);
+  buildLeg(r);
+  publish(r.record, body(r), gh);
+  expect(calls.filter((c) => c[1] === 'create')).toEqual([['pr', 'create', '--head', 'relay/12', '--title', 'feat: total', '--body-file', body(r).bodies.api, '--base', 'epic/x']]);
+}, 20_000);
+
 test('a gate red with a fix round left holds the push, and once its rounds are spent the pull request opens as a draft', () => {
   const redRun = (rounds: number) => {
     const r = run({ straight: true, rounds });

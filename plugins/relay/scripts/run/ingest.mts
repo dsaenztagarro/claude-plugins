@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import { SCHEMAS, conforms, planProblems } from './answer-contract.mts';
 import { LOCATION } from './findings.mts';
 import { Refused } from './lifecycle.mts';
-import { MAX_NOTES, NODE_RECHECKER, PLUGIN, WORKFLOW, isCheckNode } from './model.mts';
+import { MAX_NOTES, NODE_RECHECKER, PLUGIN, isCheckNode } from './model.mts';
 import { agentTypeOf, parseLabel, placeOf, type Label } from './labels.mts';
 import type { Event, RunRecord } from './record.mts';
 import { blocking } from './rules/blocking.mts';
@@ -26,19 +26,22 @@ const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
 /** A script's identity whatever line endings a checkout gave it. */
 export const scriptHash = (text: string) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
 
+/** A workflow this plugin ships: the name it is started by, and the bundled file that name stands for. */
+export interface Workflow { name: string; file: string }
+
 /**
- * Why the latest launch cannot be trusted, or null. The workflow that ran must be the one this plugin ships,
- * started with the arguments the record printed: a script edited on the way, or arguments changed by hand,
+ * Why the latest launch cannot be trusted, or null. The workflow that ran must be the one handed, which the plugin
+ * ships, started with the arguments the record printed: a script edited on the way, or arguments changed by hand,
  * would decide the run's order outside the record.
  */
-export function vouch(record: RunRecord, shipped: string): string | null {
+export function vouch(record: RunRecord, workflow: Workflow): string | null {
   const last = view(record).launch;
   if (!last) return 'no launch is recorded: `run-record.mts args` prints one';
   const started = last.started;
   if (!started) return `no workflow was started with launch ${last.event.id}`;
-  const named = started.name === `${PLUGIN}:${WORKFLOW}`;
-  const same = typeof started.sha256 === 'string' && fs.existsSync(shipped) && started.sha256 === scriptHash(fs.readFileSync(shipped, 'utf-8'));
-  if (!named && !same) return `launch ${last.event.id} ran a script that is not the ${PLUGIN}:${WORKFLOW} this plugin ships`;
+  const named = started.name === workflow.name;
+  const same = typeof started.sha256 === 'string' && fs.existsSync(workflow.file) && started.sha256 === scriptHash(fs.readFileSync(workflow.file, 'utf-8'));
+  if (!named && !same) return `launch ${last.event.id} ran a script that is not the ${workflow.name} this plugin ships`;
   if (canonical(started.args) !== canonical(last.event.args)) return `launch ${last.event.id} was started with arguments other than the ones the record printed`;
   return null;
 }
@@ -68,8 +71,8 @@ function answers(record: RunRecord, launch: Event): { taken: Answer[]; refused: 
 
 export interface Ingested { took: string[]; refused: string[]; unfinished: string[] }
 
-export function ingest(record: RunRecord, shipped: string): Ingested {
-  const refusal = vouch(record, shipped);
+export function ingest(record: RunRecord, workflow: Workflow): Ingested {
+  const refusal = vouch(record, workflow);
   if (refusal) throw new Refused(refusal);
   const launch = view(record).launch!.event;
   const { taken, refused } = answers(record, launch);

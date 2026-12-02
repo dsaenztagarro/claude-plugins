@@ -31,7 +31,7 @@ function branchOf(worktree: string): string | null {
 
 /**
  * Push every worktree's branch, then open each repository's pull request, or find the one already open for its
- * branch. Refused, with nothing pushed, while the gate or a check before publish says no; opened as a draft while the
+ * branch. A pull request opens against the base branch the run recorded for its repository. Refused, with nothing pushed, while the gate or a check before publish says no; opened as a draft while the
  * gate is red with no fix round left for it.
  */
 export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh): Published[] {
@@ -56,7 +56,7 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
   return v.repos.map((repo) => {
     const branch = branches[repo.name]!;
     const found = findOpen(run, repo.worktree, branch);
-    const url = found || openPullRequest(run, repo.worktree, { branch, title: publishing.title, bodyFile: publishing.bodies[repo.name]!, draft });
+    const url = found || openPullRequest(run, repo.worktree, { branch, title: publishing.title, bodyFile: publishing.bodies[repo.name]!, base: record.baseBranches[repo.name], draft });
     record.append('published', { repo: repo.name, branch, url, head: heads[repo.name], ...(draft ? { draft } : {}) });
     return { repo: repo.name, branch, url, opened: !found, ...(draft ? { draft } : {}) };
   });

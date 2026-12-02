@@ -14,7 +14,7 @@ export const fixable = (record: RunRecord, node?: string): Finding[] => view(rec
 
 export const line = (f: Finding) =>
   `- ${f.id} [${f.severity}] ${f.node}: ${f.where}: ${f.what}`
-  + `${f.dismissed === undefined ? '' : ` — dismissed: ${f.dismissed}`}${f.question === undefined ? '' : ` — needs design: ${f.question}`}`;
+  + `${f.dismissed === undefined ? '' : ` — dismissed: ${f.dismissed}`}${f.question === undefined ? '' : ` — needs design: ${f.question}`}${f.decision === undefined ? '' : ` — decided: ${f.decision}`}`;
 
 /** The pull request's Still open: the open findings, then the dismissed ones with their reason. */
 export function stillOpen(record: RunRecord): string {

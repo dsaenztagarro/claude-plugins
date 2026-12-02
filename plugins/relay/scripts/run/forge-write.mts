@@ -19,8 +19,8 @@ export const gh: Gh = (args, cwd) => {
 export const findOpen = (run: Gh, cwd: string, branch: string): string =>
   run(['pr', 'list', '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url'], cwd);
 
-export interface Opening { branch: string; title: string; bodyFile: string; draft?: boolean }
+export interface Opening { branch: string; title: string; bodyFile: string; base?: string; draft?: boolean }
 
 /** Open a pull request from `opening.branch` and return its url. */
 export const open = (run: Gh, cwd: string, opening: Opening): string =>
-  run(['pr', 'create', '--head', opening.branch, '--title', opening.title, '--body-file', opening.bodyFile, ...(opening.draft ? ['--draft'] : [])], cwd);
+  run(['pr', 'create', '--head', opening.branch, '--title', opening.title, '--body-file', opening.bodyFile, ...(opening.base ? ['--base', opening.base] : []), ...(opening.draft ? ['--draft'] : [])], cwd);

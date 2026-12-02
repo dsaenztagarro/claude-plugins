@@ -13,7 +13,7 @@ import { gate } from '../scripts/run/lifecycle.mts';
 import { labelOf } from '../scripts/run/labels.mts';
 import { roundFile } from '../scripts/run/record.mts';
 import { args } from '../scripts/run/lifecycle.mts';
-import { scriptHash } from '../scripts/run/ingest.mts';
+import { ingest, scriptHash } from '../scripts/run/ingest.mts';
 import { FINDING, STEP, answer, buildLeg, git, launched, planLeg, run, take, write, type Run } from './run-fixture.mts';
 
 /** A run stopped where its fix leg has just been launched for F1. */
@@ -47,6 +47,17 @@ describe('vouching for a launch', () => {
     const printed = args(r.record, '/plugin/scripts');
     r.record.append('workflow-started', { name: 'relay:build-nodes', args: { ...printed, rounds: 9 } });
     expect(() => take(r)).toThrow(/arguments other than the ones the record printed/);
+  });
+});
+
+describe('vouching for the workflow handed', () => {
+  test('ingest vouches for the workflow it is handed', () => {
+    const r = run();
+    const printed = args(r.record, '/plugin/scripts');
+    r.record.append('workflow-started', { name: 'relay:other-nodes', args: printed });
+    expect(() => take(r)).toThrow(/not the relay:build-nodes this plugin ships/);
+    expect(ingest(r.record, { name: 'relay:other-nodes', file: r.shipped }).took).toEqual([]);
+    expect(() => ingest(r.record, { name: 'relay:third-nodes', file: r.shipped })).toThrow(/not the relay:third-nodes this plugin ships/);
   });
 });
 
