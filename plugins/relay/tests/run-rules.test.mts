@@ -265,6 +265,8 @@ describe('each rule has one module', () => {
     expect(read(path.join('scripts', 'run', 'drive-design.mts'))).toMatch(/\bsameHeads\(/);
     expect(outside('verifiable.mts', /\bautonomous\s*[!=]==\s*false|\bprobe\??\.ok\s*[!=]==/)).toEqual([]);
     expect(drive).toMatch(/\.audit\.step\b/);
+    expect(outside('verifiable.mts', /\badapted\.add\(|\benabledAt\.set\(/)).toEqual([]);
+    expect(read(path.join('scripts', 'run', 'drive-view.mts'))).toMatch(/\benabling\(/);
     expect(read(path.join('scripts', 'run', 'drive-view.mts'))).toMatch(/\baudit\(facts\)/);
     expect(outside('navigate.mts', /\bFILE_TICKETS\b|\bTHEME_DECISIONS\b|\.merged\s*\*\s*2|\*\s*2\s*>=/)).toEqual([]);
     expect(drive).toMatch(/\bnavigateDue\(/);

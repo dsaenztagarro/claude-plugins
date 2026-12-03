@@ -45,9 +45,9 @@ import { lineState, liveDigest, type LiveLine, type LiveRun } from './rules/live
 import { sameHeads } from './rules/merge.mts';
 import { readiness, type QueueTicket } from './rules/queue.mts';
 import type { PointShape } from './rules/decision.mts';
-import { enablersOf, type Write } from './rules/replan.mts';
+import { type Write } from './rules/replan.mts';
 import { outcomeOf, type RunFacts, type TicketState } from './rules/stop.mts';
-import { adaptable, audit, failing, ticketOf, type AuditFacts, type AuditStep } from './rules/verifiable.mts';
+import { audit, enabling, failing, type AuditFacts, type AuditStep } from './rules/verifiable.mts';
 import { CHECK_NODES } from './model.mts';
 import { GATE_LOOP } from './rules/rounds.mts';
 import { view as runView } from './view.mts';
@@ -267,17 +267,7 @@ export function driveView(drive: DriveRecord): DriveView {
     const merged = lastIndex('merged', (e) => e.ticket === id);
     return merged >= 0 ? merged : syncedTickets.get(id)?.state === 'closed' ? lastIndex('synced') : -1;
   };
-  const adapted = new Set<string>();
-  const enabledAt = new Map<string, number>();
-  for (const r of replans.filter((x) => x.writes.every((w) => w.posted))) {
-    for (const key of points.filter((p) => p.id === r.source && p.state === 'decided').flatMap((p) => p.from.filter(adaptable))) {
-      const ticket = ticketOf(key)!;
-      const built = enablersOf(r.writes, ticket).map(builtAt);
-      if (!built.length) continue;
-      if (built.includes(-1)) adapted.add(key);
-      else enabledAt.set(ticket, Math.max(enabledAt.get(ticket) ?? -1, ...built));
-    }
-  }
+  const { adapted, enabledAt } = enabling(replans, points, builtAt);
   const lastPost = lastIndex('replan-posted');
   const staleSync = lastPost > events.findLastIndex((e) => e.event === 'synced');
 
