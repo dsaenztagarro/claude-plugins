@@ -2,7 +2,7 @@
 // Node's own fetch, so nothing is installed. Its ticket id is the issue key.
 // The site and the credentials are required settings with no default:
 // JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN.
-import type { Blocker, Child, Ticket, Tracker } from './ports.mts';
+import type { Actor, Blocker, Child, Ticket, Tracker } from './ports.mts';
 
 const KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 /** A key inside a branch name, where `_` beside it is a separator, though `\b` counts it as part of a word. */
@@ -35,11 +35,19 @@ export function docText(node: Doc | null | undefined): string {
   }
 }
 
+interface JiraUser { accountId?: string; accountType?: string }
+
+/** An Atlassian account is a person, an app a bot; any other account type, and nobody, cannot be judged. */
+const actorOf = (user: JiraUser | null | undefined): Actor => {
+  if (!user?.accountId) return { id: '', kind: 'unknown' };
+  return { id: user.accountId, kind: user.accountType === 'atlassian' ? 'user' : user.accountType === 'app' ? 'bot' : 'unknown' };
+};
+
 interface Status { statusCategory?: { key?: string } }
 interface Issue {
   key: string;
   fields: {
-    summary?: string; labels?: string[]; status?: Status; description?: Doc | null;
+    creator?: JiraUser | null; summary?: string; labels?: string[]; status?: Status; description?: Doc | null;
     issuelinks?: { type?: { name?: string }; inwardIssue?: { key: string; fields?: { summary?: string; status?: Status } } }[];
   };
 }
@@ -110,6 +118,26 @@ export function jira(settings: JiraSettings, http: typeof fetch = fetch): Tracke
       return (issue?.fields.issuelinks ?? [])
         .filter((link) => link.type?.name === 'Blocks' && link.inwardIssue)
         .map(({ inwardIssue }) => ({ id: inwardIssue!.key, title: inwardIssue!.fields?.summary ?? '', state: stateOf(inwardIssue!.fields?.status) }));
+    },
+
+    async actors(id) {
+      const key = encodeURIComponent(id);
+      const issue = await get<Issue>(`/rest/api/3/issue/${key}?fields=creator`);
+      const found: Actor[] = [actorOf(issue?.fields.creator)];
+      for (let startAt = 0, last = false; !last;) {
+        const page = await get<{ values: { author?: JiraUser; items?: { field?: string }[] }[]; isLast?: boolean }>(`/rest/api/3/issue/${key}/changelog?startAt=${startAt}&maxResults=100`);
+        const values = page?.values ?? [];
+        for (const entry of values) if ((entry.items ?? []).some((item) => item.field === 'description')) found.push(actorOf(entry.author));
+        startAt += values.length;
+        last = page?.isLast !== false || values.length === 0;
+      }
+      return found.filter((actor, at) => found.findIndex((other) => other.id === actor.id && other.kind === actor.kind) === at);
+    },
+
+    async mayWrite(id, actor) {
+      const query = new URLSearchParams({ accountId: actor, issueKey: id, permissions: 'EDIT_ISSUES' });
+      const holders = await get<{ accountId?: string }[]>(`/rest/api/3/user/permission/search?${query}`);
+      return (holders ?? []).some((holder) => holder.accountId === actor);
     },
   };
 }
