@@ -92,8 +92,17 @@ It pushes every worktree's branch and opens each pull request, once the gate ran
 - Post `run-record.mts status <key>` on the ticket as one comment: its legs and their wall-clock, the fix rounds per node and the findings by outcome. **GitHub:** `gh issue comment <N> --repo <owner/repo> --body-file <file>`, from the `id` `item.mts` printed. **Jira:** through the Atlassian MCP server or `acli`.
 - A run stopped by the developer, or blocked on them, ends with `run-record.mts abandon <key> "<why>"` instead.
 
-Never merge: a person does.
+Never merge: a person does, or a drive through its record (see Under a drive).
 
 ## 7. Report
 
 The pull requests, the status the run posted, what is still open and why, and the next step: a person reviews and merges.
+
+## Under a drive
+
+A ticket the drive runs (`/relay:drive`) is built by this skill's legs, and everything around them belongs to the drive:
+
+- **Intake, `start`, the live approval and every checkpoint are the drive's.** §0 to §3 are not run here: the drive skill takes `drive.mts run`'s `start` line, `run-record.mts worktrees`, the brief written by `item.mts resolve --for build --drive <roadmap>` and `drive.mts approve`, in that order. The drive's run is straight, takes no answer from the command line, and its design may be autonomous, which this skill's plain intake refuses.
+- **Where the run's `next` names the drive, `drive.mts next` is followed.** A question the verifier sent back, a refused plan and every other decision belong to the drive's clarify and decide legs, and `drive.mts next` says when each is due.
+- **§4's legs, §5's publish and §6's close run as written.** Publish opens each pull request against the base branch the run's record holds, which is the epic's branch, and the ticket's `Closes` line closes nothing until the epic's own pull request, which carries its own, merges.
+- **Merging is `drive.mts merge`, never a person's or the session's.** It joins the published commit to the epic's branch only when the record's merge rule allows it, and the guard refuses every other spelling of a merge while the drive is open.
