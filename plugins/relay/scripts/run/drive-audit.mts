@@ -167,7 +167,7 @@ export function takeNavigate(drive: DriveRecord, v: DriveView, launch: Launch, e
 export function printReplan(drive: DriveRecord): string {
   const v = driveView(drive);
   if (!v.pendingWrites.length) throw new Refused(`no re-plan write waits: ${next(v)}`);
-  fs.mkdirSync(driveLayout(drive.folder).results, { recursive: true });
+  fs.mkdirSync(driveLayout(drive.folder).bodies, { recursive: true });
   const at = shellWord(drive.roadmap);
   const lines = v.pendingWrites.flatMap((w) => {
     if (w.kind === 'supersede') {
