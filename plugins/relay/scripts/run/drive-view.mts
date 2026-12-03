@@ -291,7 +291,7 @@ export function driveView(drive: DriveRecord): DriveView {
   const audits = new Map<string, { facts: AuditFacts; step: AuditStep }>();
   for (const epic of synced?.epics ?? []) {
     const counted = epic.tickets.filter((t: any) => !superseded.has(t.id));
-    const todo = counted.filter((t: any) => t.state === 'open' && !mergedIds.has(t.id) && typeof t.refused !== 'string');
+    const todo = counted.filter((t: any) => t.state === 'open' && !mergedIds.has(t.id) && typeof t.refused !== 'string' && blockedWhy(t.id) === null);
     const probeOf = (ticket: string, line: LiveLine) => {
       const at = events.findLastIndex((e) => e.event === 'probed' && e.ticket === ticket && e.line === line.id && e.digest === liveDigest([line]));
       const p = at > (enabledAt.get(ticket) ?? -1) ? events[at] : undefined;
