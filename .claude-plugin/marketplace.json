@@ -16,7 +16,7 @@
     {
       "name": "relay",
       "source": "./plugins/relay",
-      "description": "A signed-off ticket to a pull request, conducted by a workflow in legs with a person's checkpoint between them"
+      "description": "A signed-off ticket to a pull request, or a roadmap to merged epics, conducted by workflows in legs: a person's checkpoint between them, or a drive's record in their place"
     }
   ]
 }
