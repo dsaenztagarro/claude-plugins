@@ -163,7 +163,7 @@ describe('outward steps', () => {
   test('a repository flag between pr and its verb hides neither a merge nor a ready', () => {
     const r = run();
     const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
-    for (const command of ['gh pr -R o/r merge 3 --squash', 'gh pr --repo o/r merge 3', 'gh pr --repo=o/r merge --auto', 'gh pr -R o/r ready 3']) {
+    for (const command of ['gh pr -R o/r merge 3 --squash', 'gh pr --repo o/r merge 3', 'gh pr --repo=o/r merge --auto', 'gh pr -Ro/r merge 3', 'gh pr -Ro/r ready 3','gh pr -R o/r ready 3']) {
       expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
     }
     for (const command of ['gh pr -R o/r merge 3 --squash', 'gh pr --repo o/r merge 3']) {

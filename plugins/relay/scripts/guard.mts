@@ -30,7 +30,7 @@ const ours = (agentType: unknown) => typeof agentType === 'string' && agentType.
 
 const PUSH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b/;
 // gh takes the repository flag between `pr` and its verb, with its value after a space or an equals sign.
-const PR_FLAGS = String.raw`(?:\s+--?[\w-]+(?:=\S*|\s+(?!-)\S+)?)*`;
+const PR_FLAGS = String.raw`(?:\s+(?:--?[\w-]+(?:=\S*|\s+(?!-)\S+)?|-R\S+))*`;
 const PR_MERGE = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+merge\b`);
 const PR_READY = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+ready\b`);
 // A pull request merged by whatever names it, and a branch merged into another by the repository's merges endpoint.
