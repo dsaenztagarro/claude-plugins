@@ -47,6 +47,9 @@ export function mergeTicket(drive: DriveRecord, id: string): string[] {
   const decision = ticketMerge({
     driven: record.drive === drive.roadmap,
     started: ticket.repos,
+    roadmap: drive.roadmap,
+    posted: ticket.posted?.digest ?? null,
+    approval: rv.live.approval ? { digest: rv.live.approval.digest, by: rv.live.approval.by } : null,
     closed: rv.ended === 'closed',
     repos: repos.map((r) => r.facts),
     liveGreen: rv.live.settled && rv.live.lines.every((l) => rv.live.state[l.id] === 'green'),
