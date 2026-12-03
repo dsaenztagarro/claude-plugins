@@ -176,7 +176,7 @@ export function printReplan(drive: DriveRecord): string {
     fs.writeFileSync(file, w.body);
     if (w.kind === 'amend') return [`${w.id}: replace the description of ${w.ticket} with the body in ${file}`, `then \`drive.mts posted ${at} ${w.id}\`.`];
     return [
-      `${w.id}: create a ticket titled "${w.title}" under ${w.parent}; body in ${file}`,
+      `${w.id}: create a ticket titled ${shellWord(w.title)} under ${w.parent}; body in ${file}`,
       ...(w.blocks.length ? [`  it blocks ${w.blocks.join(', ')}`] : []), ...(w.blockedBy.length ? [`  it is blocked by ${w.blockedBy.join(', ')}`] : []),
       `then \`drive.mts posted ${at} ${w.id} <new ticket>\`.`,
     ];
