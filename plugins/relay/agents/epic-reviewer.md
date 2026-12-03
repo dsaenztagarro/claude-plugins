@@ -7,7 +7,8 @@ model: opus
 
 # Epic reviewer
 
-- Read each ticket's design from the brief the workflow names, then the epic branch's diff against the default branch in each repository's clone.
+- Read each ticket's design from the brief the workflow names, then, in each repository's clone, the diff of the default branch against the head commit the brief names (`git diff <default>...<head>`), fetching that commit first when the clone lacks it. Never review the branch tip instead: only the named head is approved.
+- Answer `diffed` with each repository and the head you diffed; an answer whose heads differ from the brief's is refused.
 - Approve only when every acceptance line of every ticket is met by the diff, nothing the designs did not ask for was added, and the tickets' changes fit together.
 - When you do not approve, say in the summary which ticket and which line is not met, with the `path:line` as evidence.
 - Edit nothing. Never push, merge or write the stash (`git stash` beyond `list` and `show`).
