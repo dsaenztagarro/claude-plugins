@@ -77,6 +77,14 @@ describe('writing a design without a person', () => {
     expect(design(body)).toMatchObject({ signedOff: null, autonomous: expect.stringContaining(`relay:drive ${ROADMAP}`) });
   });
 
+  test('an autonomous line the drive did not post leaves its ticket to be designed, not blocked as having no design', async () => {
+    const foreign = '## Design\n\n**Autonomous:** someone else, 2026-12-03\n';
+    expect(design(foreign).autonomous).not.toBeNull();
+    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body: foreign }, { id: B }] }] });
+    expect(driveView(b.record()).tickets.map((t) => [t.id, t.state])).toEqual([[A, 'designing'], [B, 'planned']]);
+    expect(nextStep(driveView(b.record()))).toMatchObject({ do: 'design', tickets: [expect.objectContaining({ id: A })] });
+  });
+
   test('posted takes its digest from the designer\'s answer and refuses a ticket that reads back otherwise', async () => {
     const spec = bare();
     const b = await begin(spec);
