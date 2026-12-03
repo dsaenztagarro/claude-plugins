@@ -207,7 +207,7 @@ describe('the findings checkpoint and a question', () => {
     expect(state(r.record)).toBe('open');
     expect(next(r.record)).toMatch(/findings checkpoint is due: `run-record\.mts checkpoint 12 findings`/);
     checkpoint(r.record, 'findings');
-    expect(next(r.record)).toMatch(/Waiting at the findings checkpoint:[\s\S]*should an empty cart total zero\?[\s\S]*decide 12/);
+    expect(next(r.record)).toMatch(/Waiting at the findings checkpoint of the drive roadmap[\s\S]*should an empty cart total zero\?[\s\S]*drive\.mts next roadmap/);
     expect(checkpointDue(r.record)).toBeNull();
   });
 
@@ -215,8 +215,8 @@ describe('the findings checkpoint and a question', () => {
     const r = questioned({ drive: 'roadmap' });
     expect(nextLeg(r.record)).toBeNull();
     checkpoint(r.record, 'findings');
-    expect(next(r.record)).toMatch(/for a question\.$/);
-    expect(next(r.record)).not.toMatch(/then `run-record\.mts args/);
+    expect(next(r.record)).toMatch(/`drive\.mts next roadmap` says what is due\.$/);
+    expect(next(r.record)).not.toMatch(/`(?:run-record\.mts )?(?:note|dismiss|decide|args)\b/);
   });
 
   test('a person\'s straight run publishes with its questions under Still open', () => {
