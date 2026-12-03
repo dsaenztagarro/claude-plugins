@@ -208,6 +208,20 @@ describe('outward steps', () => {
     expect(bash(r, files[0]!, AGENT)).not.toBeNull();
   });
 
+  test('a command substitution inside double quotes is a command the guard reads', () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    const record = path.join(plugin, 'scripts', 'run-record.mts');
+    for (const command of ['out="$(gh pr merge 3 --squash)"', 'echo "$(gh pr ready 3)"', 'echo "done: `gh pr ready 3`"', 'out="$(gh pr merge 3 --title "x")"']) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+    }
+    expect(bash(r, 'out="$(gh pr merge 3 --squash)"', AGENT)).toBe('Nothing in a relay run merges a pull request: a person does.');
+    expect(bash(r, 'x="$(git push origin HEAD)"', AGENT)).toMatch(/^Only the session/);
+    expect(bash(r, `x="$(node ${record} note 12 F1 later)"`, AGENT)).toMatch(/^`run-record\.mts note` records the developer's word/);
+    expect(bash(r, `x="$(node ${record} note 12 F1 later)"`)).toBeNull();
+    for (const command of ['echo "gh pr merge later"', 'echo "$(date) gh pr ready"', 'git commit -m "run $(git rev-parse HEAD) merged"']) expect(bash(r, command, session), command).toBeNull();
+  });
+
   test('an agent never answers at a checkpoint as the developer', () => {
     const r = run();
     const record = path.join(plugin, 'scripts', 'run-record.mts');

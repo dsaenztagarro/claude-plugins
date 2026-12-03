@@ -116,7 +116,9 @@ function read(command: string): { words: string; text: string; script: string } 
   const quoted = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
   // `script` keeps a quoted path to the record's script, a quoted variable and a quoted verb of the developer's word, and empties every other quoted word.
   const kept = new RegExp(`run-record\\.mts["']$|^["'](?:\\$\\{?\\w+\\}?|${VERBS})["']$`);
-  return { words: bare.replace(quoted, "''"), text: command, script: bare.replace(quoted, (word) => (kept.test(word) ? word : "''")) };
+  // A command substitution inside double quotes runs, so its command is read as a word of its own beside the emptied quote.
+  const emptied = (word: string) => "''" + (word.startsWith('"') ? [...word.matchAll(/\$\(([^)]*)|`([^`]*)`?/g)].map((m) => ` ; ${m[1] ?? m[2]}`).join('') : '');
+  return { words: bare.replace(quoted, emptied), text: command, script: bare.replace(quoted, (word) => (kept.test(word) ? word : emptied(word))) };
 }
 
 /** A GraphQL call whose query is read from a file or standard input, which the guard cannot see: refused while a run is open, and always to an agent. */
