@@ -1,0 +1,235 @@
+// What a session may do with a drive, and what it is told to do next. Every
+// decision reads the drive's view and hands the rules in rules/ its facts;
+// nothing here folds the record's events itself. A drive builds a roadmap one
+// ticket at a time, each in a run of its own, and each merges into its epic's
+// branch only through the merge rule (drive-merge.mts).
+import { design, repositories, type Ports } from '../resolver.mts';
+import type { Tracker } from '../ports.mts';
+import { driveView, type DriveView, type EpicView, type TicketView } from './drive-view.mts';
+import { type Gh } from './forge-write.mts';
+import { defaultBranch, pushTo, remoteTip, revParse } from './git.mts';
+import { Refused, approveLive } from './lifecycle.mts';
+import { CHECK_NODES, NODE_AGENTS, DEFAULT_FIX_ROUNDS, shellWord } from './model.mts';
+import { cloneDir, type DriveRecord } from './record.mts';
+import { beforeStart, leaveEpic } from './rules/stop.mts';
+import { GATE_LOOP } from './rules/rounds.mts';
+import { view as runView } from './view.mts';
+import { ensureClone } from './workspace.mts';
+
+/** What a drive's verbs reach outside the machine through. */
+export interface Deps {
+  ports: Ports;
+  gh: Gh;
+  /** Where a repository is cloned from, and a checkout of it to borrow objects from. */
+  locate(repo: string): { url: string; checkout?: string };
+  env: NodeJS.ProcessEnv;
+}
+
+export type Step =
+  | { do: 'ended' }
+  | { do: 'resume'; why: string }
+  | { do: 'sync' }
+  | { do: 'build'; ticket: TicketView }
+  | { do: 'merge'; ticket: TicketView }
+  | { do: 'run'; ticket: TicketView }
+  | { do: 'epic-pr'; epic: EpicView }
+  | { do: 'merge-epic'; epic: EpicView }
+  | { do: 'stop'; why: string }
+  | { do: 'end' };
+
+const sameHeads = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
+/** The one action the drive is at. */
+export function nextStep(v: DriveView): Step {
+  if (v.ended !== null) return { do: 'ended' };
+  if (v.stopped !== null) return { do: 'resume', why: v.stopped };
+  if (!v.synced) return { do: 'sync' };
+  const epic = v.epics.find((e) => !e.merged && !e.tickets.every((t) => t.state === 'done'));
+  if (!epic) return { do: 'end' };
+
+  const building = epic.tickets.find((t) => t.state === 'building');
+  if (building) return { do: 'build', ticket: building };
+  const published = epic.tickets.find((t) => t.state === 'published');
+  if (published) return { do: 'merge', ticket: published };
+
+  const conflicts = epic.tickets.filter((t) => t.state === 'planned' && t.conflict).map((t) => t.conflict!);
+  const ready = epic.tickets.find((t) => t.ready);
+  const barred = beforeStart({ settled: v.settled, started: v.started, terms: v.terms, conflicts });
+  if (barred && (ready || conflicts.length)) return { do: 'stop', why: barred };
+  if (ready) return { do: 'run', ticket: ready };
+
+  const held = leaveEpic({ id: epic.id, tickets: epic.tickets.map((t) => ({ id: t.id, state: t.state })), redLive: epic.redLive });
+  if (held) return { do: 'stop', why: held };
+
+  const pulled = Object.values(epic.pulls);
+  if (!pulled.length || epic.liveGreen(pulled[0]!.heads) < epic.lines.length) return { do: 'epic-pr', epic };
+  if (!v.terms.mergeEpics) return { do: 'stop', why: `epic boundary: ${epic.id} is complete, and a person merges its pull requests` };
+  if (epic.review?.approved && sameHeads(epic.review.heads, pulled[0]!.heads)) return { do: 'merge-epic', epic };
+  return { do: 'stop', why: `${epic.id} awaits the reviewer's approval of its head` };
+}
+
+const plain = (text: string) => text.replace(/`/g, "'");
+
+/** What is due now, as one command a session can run. */
+export function next(v: DriveView): string {
+  const step = nextStep(v);
+  const at = shellWord(v.roadmap);
+  switch (step.do) {
+    case 'ended': return `${v.roadmap} is ended: ${v.ended}`;
+    case 'resume': return `The drive is stopped: ${plain(step.why)}. Once that is settled, \`drive.mts resume ${at}\`.`;
+    case 'sync': return `The tracker was not read yet: \`drive.mts sync ${at}\`.`;
+    case 'build': return step.ticket.started
+      ? `${step.ticket.id} is building: \`run-record.mts next ${shellWord(step.ticket.runKey!)}\` names what is due.`
+      : `${step.ticket.id} has no run: \`drive.mts run ${at} ${shellWord(step.ticket.id)}\` prints its start.`;
+    case 'merge': return `${step.ticket.id} is published: \`drive.mts merge ${at} ${shellWord(step.ticket.id)}\`.`;
+    case 'run': return `\`drive.mts run ${at} ${shellWord(step.ticket.id)}\` starts ${step.ticket.id}.`;
+    case 'epic-pr': return `${step.epic.id} is complete: \`drive.mts epic-pr ${at} ${shellWord(step.epic.id)}\` opens its pull requests and runs its live checks.`;
+    case 'merge-epic': return `${step.epic.id} is approved: \`drive.mts merge-epic ${at} ${shellWord(step.epic.id)}\`.`;
+    case 'stop': return `The drive stops: \`drive.mts stop ${at} ${shellWord(plain(step.why))}\`.`;
+    case 'end': return `The roadmap is finished: \`drive.mts end ${at} finished\`.`;
+  }
+}
+
+const slug = (id: string) => id.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '');
+
+/** An epic's branch name in every repository: its own namespace, apart from the runs' `relay/`. */
+export const epicBranchName = (epic: string) => `relay-epic/${slug(epic)}`;
+
+const trackerOf = (id: string, ports: Ports): Tracker => {
+  const found = ports.trackers.find((t) => t.parse(id) === id);
+  if (!found) throw new Refused(`no tracker here reads ${id}`);
+  return found;
+};
+
+/** Read the tracker: the roadmap's epics in order, each with its tickets, their blockers and labels. */
+export async function sync(drive: DriveRecord, ports: Ports): Promise<{ epics: number; tickets: number }> {
+  const tracker = trackerOf(drive.roadmap, ports);
+  const kids = await tracker.children(drive.roadmap);
+  const grand = await Promise.all(kids.map((k) => tracker.children(k.id)));
+  const nested = grand.some((g) => g.length > 0);
+  const groups = nested
+    ? kids.map((k, i) => ({ id: k.id, title: k.title, state: k.state, tickets: grand[i]! }))
+    : [{ id: drive.roadmap, title: drive.roadmap, state: 'open' as const, tickets: kids }];
+  const epics = await Promise.all(groups.map(async (g) => ({
+    id: g.id, title: g.title, state: g.state,
+    tickets: await Promise.all(g.tickets.map(async (t) => ({ id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id) }))),
+  })));
+  drive.append('synced', { epics });
+  return { epics: epics.length, tickets: epics.reduce((n, e) => n + e.tickets.length, 0) };
+}
+
+const nameOf = (repo: string) => repo.split('/').pop()!;
+
+const startLine = (drive: DriveRecord, ticket: TicketView, kind: string, clones: Record<string, string>, bases: Record<string, string>) => [
+  'run-record.mts start', shellWord(ticket.id), '--kind', kind, '--straight', '--drive', shellWord(drive.roadmap),
+  ...Object.entries(clones).flatMap(([name, dir]) => ['--source', shellWord(`${name}=${dir}`)]),
+  ...Object.entries(bases).flatMap(([name, branch]) => ['--base', shellWord(`${name}=${branch}`)]),
+].join(' ');
+
+function refuse(drive: DriveRecord, ticket: string, why: string): never {
+  drive.append('blocked', { ticket, why });
+  throw new Refused(`${ticket} is blocked: ${why}`);
+}
+
+/**
+ * Prepare a ticket's run and print its `start` line: the drive's bare clone of each repository, the epic branch made
+ * lazily from the default branch, and the line that starts the run on them. Only the ticket `next` names may start.
+ */
+export async function run(drive: DriveRecord, id: string, deps: Deps): Promise<string> {
+  const v = driveView(drive);
+  const step = nextStep(v);
+  const again = step.do === 'build' && step.ticket.id === id && step.ticket.runKey !== null && drive.run(step.ticket.runKey) === null;
+  if (!again && !(step.do === 'run' && step.ticket.id === id)) {
+    throw new Refused(step.do === 'stop' ? `${id} may not start: ${step.why}` : `${id} is not what the drive is at: ${next(v)}`);
+  }
+  const ticket = (step as { ticket: TicketView }).ticket;
+  const epic = v.epics.find((e) => e.id === ticket.epic)!;
+  const tracker = trackerOf(id, deps.ports);
+  const item = await tracker.lookup(id);
+  if (!item) throw new Refused(`${tracker.name} has no ticket ${id}`);
+  const designed = design(item.body);
+  if (designed.signedOff === null && ticket.posted === null) refuse(drive, id, 'it has no design: nothing a person signed off, and nothing the drive posted');
+  if (designed.live.length && ticket.posted === null) refuse(drive, id, 'its design has live lines that no drive designer wrote, and the session approves none');
+
+  const repos = repositories(tracker.place(id)?.repo ?? null, item.body);
+  if (!repos.length) throw new Refused(`${id} names no repository`);
+  const clones: Record<string, string> = {};
+  const bases: Record<string, string> = {};
+  for (const repo of repos) {
+    const name = nameOf(repo);
+    const where = deps.locate(repo);
+    clones[name] = ensureClone(where.url, cloneDir(drive.folder, name), where.checkout);
+    const branch = epic.branches[name] ?? epicBranchName(epic.id);
+    if (epic.branches[name] === undefined) {
+      if (remoteTip(clones[name]!, branch) === null) pushTo(clones[name]!, revParse(clones[name]!, `origin/${defaultBranch(clones[name]!)}`), branch);
+      drive.append('epic-branch', { epic: epic.id, repo: name, branch });
+    }
+    bases[name] = branch;
+  }
+  if (!again) drive.append('run-started', { ticket: id, key: id, epic: epic.id, repos: Object.keys(clones) });
+  return startLine(drive, ticket, designed.kind, clones, bases);
+}
+
+/** Pin a run's live approval from what the drive posted: the digest comes from `posted`, never from the session. */
+export function approve(drive: DriveRecord, id: string): void {
+  const v = driveView(drive);
+  const ticket = v.tickets.find((t) => t.id === id);
+  if (!ticket?.runKey) throw new Refused(`${id} has no run of this drive`);
+  const record = drive.run(ticket.runKey);
+  if (!record) throw new Refused(`${id}'s run was not started`);
+  if (!ticket.posted) refuse(drive, id, 'no live lines were posted for it, so none can be approved');
+  try {
+    approveLive(record, ticket.posted.digest, `relay:drive ${drive.roadmap}`);
+  } catch (error) {
+    if (error instanceof Refused) refuse(drive, id, error.message);
+    throw error;
+  }
+}
+
+export function stop(drive: DriveRecord, why: string): void {
+  if (!why.trim()) throw new Refused('stop needs the reason');
+  drive.append('stopped', { why });
+}
+
+export function resume(drive: DriveRecord, tickets: string[]): void {
+  const v = driveView(drive);
+  if (v.stopped === null && !tickets.length) throw new Refused(`${drive.roadmap} is not stopped`);
+  drive.append('resumed', { unblock: tickets.length ? tickets : 'all' });
+}
+
+export function end(drive: DriveRecord, why: string): void {
+  if (!why.trim()) throw new Refused('end needs the reason');
+  drive.append('ended', { why });
+}
+
+const ROLE_MAX_STEPS = 5;
+
+/** The dispatches the tickets left would cost, by role: the fewest, and the most with every fix round spent. Assumes one repository and at most five plan steps per ticket. */
+export function estimate(v: DriveView): { tickets: number; roles: Record<string, [number, number]> } {
+  const left = v.tickets.filter((t) => !['merged', 'done'].includes(t.state)).length;
+  const tickets = v.terms.maxTickets === null ? left : Math.min(left, v.terms.maxTickets);
+  const rounds = 1 + DEFAULT_FIX_ROUNDS;
+  const per: Record<string, [number, number]> = { planner: [1, 2], implementer: [1, ROLE_MAX_STEPS], gate: [1, rounds], verifier: [0, rounds], fixer: [0, DEFAULT_FIX_ROUNDS * CHECK_NODES.length] };
+  for (const agent of CHECK_NODES.flatMap((node) => NODE_AGENTS[node])) per[agent] = [1, rounds];
+  return { tickets, roles: Object.fromEntries(Object.entries(per).map(([role, [min, max]]) => [role, [min * tickets, max * tickets]])) };
+}
+
+/** What the drive's runs show across the roadmap: fix rounds per node, findings per file, red live lines. */
+export function signals(drive: DriveRecord): { ticket: string; epic: string; fixRounds: Record<string, number>; files: Record<string, number>; redLive: string[] }[] {
+  return driveView(drive).tickets.flatMap((t) => {
+    const record = t.runKey ? drive.run(t.runKey) : null;
+    if (!record) return [];
+    const rv = runView(record);
+    const files: Record<string, number> = {};
+    for (const f of rv.findings) files[f.where.split(':')[0]!] = (files[f.where.split(':')[0]!] ?? 0) + 1;
+    return [{ ticket: t.id, epic: t.epic, fixRounds: Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((n) => [n, rv.rounds(n)])), files, redLive: [...rv.live.red.map((l) => l.id), ...rv.live.environment.map((e) => e.line.id)] }];
+  });
+}
+
+export function status(v: DriveView): string {
+  return [
+    `### relay drive ${v.roadmap}: ${v.ended !== null ? `ended (${v.ended})` : v.stopped !== null ? `stopped (${v.stopped})` : 'open'}`,
+    '',
+    ...v.epics.flatMap((e) => [`${e.id} ${e.title}${e.merged ? ' (merged)' : ''}`, ...e.tickets.map((t) => `- ${t.id} ${t.state}${t.why ? `: ${t.why}` : ''}${t.waitingOn.length ? ` (waiting on ${t.waitingOn.join(' ')})` : ''}`)]),
+  ].join('\n');
+}

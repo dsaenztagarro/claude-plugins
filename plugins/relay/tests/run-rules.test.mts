@@ -241,6 +241,27 @@ describe('each rule has one module', () => {
     expect(outside('fault.mts', /\.(?:environment|problems)\.push\(|\.problems\.length\s*>/)).toEqual([]);
   });
 
+  test('only the checkpoint rule decides when a run stops at a checkpoint', () => {
+    expect(outside('checkpoint.mts', /\bdrive\b[^\n]*&&[^\n]*\bquestions\b|\bquestions\b[^\n]*&&[^\n]*\bdrive\b/)).toEqual([]);
+    expect(read(path.join('scripts', 'run', 'lifecycle.mts'))).toMatch(/\bholdsAtFindings\(/);
+  });
+
+  test('only the queue rule reads whether a blocker still holds a ticket', () => {
+    expect(outside('queue.mts', /\bblockers?\b[^\n]*\.state\s*[!=]==|\.state\s*[!=]==\s*'closed'[^\n]*\bblockers?\b/)).toEqual([]);
+  });
+
+  test('only the merge rule decides a merge', () => {
+    expect(outside('merge.mts', /\.tip\s*[!=]==|[!=]==\s*[\w.]*\.tip\b|\.draft\s*\)?\s*(?:\|\||&&)|--match-head-commit/)).toEqual([path.join('scripts', 'run', 'forge-write.mts')]);
+    const pushing = sources.filter((file) => /\bpushTo\(/.test(read(file)) && file !== path.join('scripts', 'run', 'git.mts'));
+    expect(pushing).toEqual([path.join('scripts', 'run', 'drive-merge.mts'), path.join('scripts', 'run', 'drive.mts')]);
+    for (const file of pushing.filter((f) => f.endsWith('drive-merge.mts'))) expect(read(file)).toMatch(/\bticketMerge\(/);
+    expect(read(path.join('scripts', 'run', 'drive-merge.mts'))).toMatch(/\bepicMerge\(/);
+  });
+
+  test('only the stop rule decides when a drive stops', () => {
+    expect(outside('stop.mts', /\bmax(?:Failures|Tickets)\b\s*[<>]|[<>]=?\s*[\w.]*\bmax(?:Failures|Tickets)\b|\bconsecutiveFailures\(/)).toEqual([]);
+  });
+
   test('the record and the workflow ask the same rules whether a loop gets a round and whether the proof is taken again', () => {
     const workflow = sources.filter((file) => file.startsWith(path.join('workflows', 'src'))).map(read).join('\n');
     const sides = { record: read(path.join('scripts', 'run', 'view.mts')), workflow };

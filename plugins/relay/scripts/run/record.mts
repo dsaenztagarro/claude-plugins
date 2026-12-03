@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { DEFAULT_FIX_ROUNDS, RUNS, type Kind } from './model.mts';
+import { DEFAULT_FIX_ROUNDS, DRIVES, RUNS, type Kind } from './model.mts';
 
 export const RECORD_FORMAT = 2;
 
@@ -214,15 +214,156 @@ export const openRuns = (cwd: string): RunRecord[] => runs(cwd).filter((record) 
 /** Whether a path is one of a run's files that only the plugin's scripts write: the record, and the gate's results. */
 export function scriptOwned(file: string): boolean {
   const parts = path.resolve(file).split(path.sep).map((part) => part.toLowerCase());
-  const at = parts.findLastIndex((part, i) => part === '.relay' && parts[i + 1] === 'runs');
-  if (at < 0 || parts.length < at + 4) return false;
-  const inRun = parts.slice(at + 3);
-  const own = layout('');
-  return (inRun.length === 1 && inRun[0] === path.basename(own.record)) || inRun[0] === path.basename(own.gate);
+  const within = (kind: string) => parts.findLastIndex((part, i) => part === '.relay' && parts[i + 1] === kind);
+  const at = within('runs');
+  if (at >= 0 && parts.length >= at + 4) {
+    const inRun = parts.slice(at + 3);
+    const own = layout('');
+    if ((inRun.length === 1 && inRun[0] === path.basename(own.record)) || inRun[0] === path.basename(own.gate)) return true;
+  }
+  const drive = within('drives');
+  if (drive < 0 || parts.length < drive + 4) return false;
+  const inDrive = parts.slice(drive + 3);
+  const own = driveLayout('');
+  return (inDrive.length === 1 && inDrive[0] === path.basename(own.record)) || inDrive[0] === path.basename(own.results);
 }
 
 /** A key names one folder, even when it is an `owner/repo#N` reference. */
 const folderOf = (key: string) => key.replace(/[\\/]/g, '-');
+
+// A drive's record: `record.jsonl` in `.relay/drives/<roadmap>/` below the same folder as the runs, facts only and
+// appended only, in a format of its own. It also owns the drive's bare clones, the detached worktrees an epic's
+// live checks run in, and the results of those runs.
+export const DRIVE_FORMAT = 1;
+
+export interface DriveLayout {
+  record: string;
+  /** One bare clone per repository: `<name>.git`. */
+  repos: string;
+  /** One detached worktree of the epic's head per repository, for its live checks. */
+  epics: string;
+  /** Files the drive's scripts write: epic live runs and epic pull request bodies. */
+  results: string;
+}
+
+export const driveLayout = (folder: string): DriveLayout => ({
+  record: path.join(folder, 'record.jsonl'),
+  repos: path.join(folder, 'repos'),
+  epics: path.join(folder, 'epics'),
+  results: path.join(folder, 'results'),
+});
+
+export const cloneDir = (folder: string, repo: string) => path.join(driveLayout(folder).repos, `${repo}.git`);
+export const epicWorktree = (folder: string, repo: string) => path.join(driveLayout(folder).epics, repo);
+export const epicLiveFile = (folder: string, n: number) => path.join(driveLayout(folder).results, `epic-live.${n}.json`);
+export const epicBodyFile = (folder: string, epic: string, repo: string) => path.join(driveLayout(folder).results, `epic-${folderOf(epic)}.${repo}.md`);
+
+export interface DriveStart {
+  mergeEpics: boolean;
+  /** At most this many tickets started in a stretch, or no cap. */
+  maxTickets: number | null;
+  maxFailures: number;
+  /** The standing ticket that holds the drive's decisions, when one is named. */
+  decisions: string | null;
+}
+
+export class DriveRecord {
+  readonly folder: string;
+  readonly events: Event[];
+
+  constructor(folder: string) {
+    this.folder = folder;
+    this.events = fs.readFileSync(driveLayout(folder).record, 'utf-8').split('\n').filter(Boolean).flatMap((line) => {
+      try {
+        return [JSON.parse(line) as Event];
+      } catch {
+        return [];
+      }
+    });
+    const format = this.events.find((e) => e.event === 'start')?.format;
+    if (format !== DRIVE_FORMAT) {
+      throw new FormatRefused(`the drive ${path.basename(folder)}'s record is in format ${format ?? 'unknown'}, and this plugin reads ${DRIVE_FORMAT}: `
+        + 'finish the drive with the plugin version that started it, or end it and start again');
+    }
+  }
+
+  get roadmap(): string {
+    return this.events.find((e) => e.event === 'start')?.roadmap ?? path.basename(this.folder);
+  }
+
+  get paths(): DriveLayout {
+    return driveLayout(this.folder);
+  }
+
+  /** The folder the runs and drives sit below. */
+  get base(): string {
+    return path.dirname(path.dirname(path.dirname(this.folder)));
+  }
+
+  append(event: string, fields: Record<string, unknown> = {}): Event {
+    const entry: Event = { at: new Date().toISOString(), event, ...fields };
+    fs.appendFileSync(this.paths.record, `${JSON.stringify(entry)}\n`);
+    this.events.push(entry);
+    return entry;
+  }
+
+  /** Whether the drive was ended: it guards nothing afterwards. A drive stopped is still open. */
+  ended(): boolean {
+    return this.events.some((e) => e.event === 'ended');
+  }
+
+  /** A run of this drive's folder, by its ticket's key, or null when none was started. */
+  run(key: string): RunRecord | null {
+    const folder = path.join(this.base, RUNS, folderOf(key));
+    return fs.existsSync(layout(folder).record) ? new RunRecord(folder) : null;
+  }
+}
+
+/** The nearest folder at or above cwd that holds drives, or null. */
+function driveRoot(cwd: string): string | null {
+  for (let folder = path.resolve(cwd); ; folder = path.dirname(folder)) {
+    if (fs.statSync(path.join(folder, DRIVES), { throwIfNoEntry: false })?.isDirectory()) return folder;
+    if (folder === path.dirname(folder)) return null;
+  }
+}
+
+/** Every drive below the nearest folder that holds drives, in a format this version reads. */
+export function drives(cwd: string): DriveRecord[] {
+  const base = driveRoot(cwd);
+  if (base === null) return [];
+  const folder = path.join(base, DRIVES);
+  return fs.readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(driveLayout(path.join(folder, entry.name)).record))
+    .flatMap((entry) => {
+      try {
+        return [new DriveRecord(path.join(folder, entry.name))];
+      } catch (error) {
+        if (error instanceof FormatRefused) return [];
+        throw error;
+      }
+    });
+}
+
+/** The drives that were not ended, stopped or not: the only ones a guard acts on. */
+export const openDrives = (cwd: string): DriveRecord[] => drives(cwd).filter((drive) => !drive.ended());
+
+export function findDrive(cwd: string, roadmap: string): DriveRecord | null {
+  const base = driveRoot(cwd);
+  if (base === null) return null;
+  const folder = path.join(base, DRIVES, folderOf(roadmap));
+  return fs.existsSync(driveLayout(folder).record) ? new DriveRecord(folder) : null;
+}
+
+/** Open a drive; a roadmap already started is refused. */
+export function startDrive(cwd: string, roadmap: string, terms: DriveStart): DriveRecord {
+  const base = driveRoot(cwd) ?? root(cwd) ?? toplevel(cwd);
+  const folder = path.join(base, DRIVES, folderOf(roadmap));
+  if (fs.existsSync(driveLayout(folder).record)) throw new FormatRefused(`${roadmap} has a drive here already: \`drive.mts next\` names what is due`);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(base, path.dirname(DRIVES), '.gitignore'), '*\n');
+  fs.appendFileSync(driveLayout(folder).record, `${JSON.stringify({ at: new Date().toISOString(), event: 'start', format: DRIVE_FORMAT, roadmap, ...terms })}\n`);
+  return new DriveRecord(folder);
+}
 
 export function find(cwd: string, key: string): RunRecord | null {
   const base = root(cwd);
