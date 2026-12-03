@@ -1,5 +1,5 @@
 {
-  "description": "relay's hooks: record what a build-nodes launch and its agents answer, and hold a session and its agents to a run's rules. Node starts only below a folder holding .relay/runs.",
+  "description": "relay's hooks: record what a build-nodes launch and its agents answer, and hold a session and its agents to a run's rules. Node starts only below a folder holding .relay.",
   "hooks": {
     "PreToolUse": [
       {
@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay/runs\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
+            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
             "timeout": 10,
             "onFailure": "block"
           }
@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay/runs\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
+            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
             "timeout": 10
           }
         ]
@@ -31,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay/runs\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
+            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
             "timeout": 10
           }
         ]
@@ -42,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay/runs\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
+            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
             "timeout": 10
           }
         ]

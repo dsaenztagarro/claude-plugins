@@ -30,7 +30,13 @@ const ours = (agentType: unknown) => typeof agentType === 'string' && agentType.
 
 const PUSH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b/;
 const PR_MERGE = /\bgh\s+pr\s+merge\b/;
+const PR_READY = /\bgh\s+pr\s+ready\b/;
 const API_MERGE = /\/pulls\/\d+\/merge\b/;
+// A merge, an auto-merge or a draft made ready, spelled as a GraphQL mutation; the first two merge, so an agent is refused them too.
+const GRAPHQL_MERGE = /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
+const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
+// What records the developer's word: a plugin agent never runs it.
+const DEVELOPER_WORD = /\brun-record\.mts["']?\s+(note|dismiss|decide|approve-live)\b/;
 const STASH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+stash\b(?!\s+(?:list|show)\b)/;
 const PR_CREATE = /\bgh\s+pr\s+create\b/;
 const GH_API = /\bgh\s+api\b/;
@@ -100,29 +106,38 @@ function guarded(event: any, cwd: string): Decision {
  * words emptied, so a title or a note that says `git push` is not a push; `text` keeps the quotes, for what is only
  * ever spelled inside an argument, such as an API endpoint. A command word is looked for in `words` alone.
  */
-function read(command: string): { words: string; text: string } {
+function read(command: string): { words: string; text: string; script: string } {
   const text = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, (heredoc) => heredoc.slice(0, heredoc.indexOf('\n')));
-  return { words: text.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''"), text };
+  const quoted = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
+  // `script` keeps a quoted path to the record's script and empties every other quoted word.
+  return { words: text.replace(quoted, "''"), text, script: text.replace(quoted, (word) => (/run-record\.mts["']$/.test(word) ? word : "''")) };
 }
 
 const opensPullRequest = ({ words, text }: { words: string; text: string }) =>
   PR_CREATE.test(words) || (GH_API.test(words) && API_PULLS.test(text));
+
+/** Whether a command merges a pull request: `gh pr merge`, the REST endpoint, or a GraphQL mutation among `mutations`. */
+const merges = ({ words, text }: { words: string; text: string }, ...mutations: RegExp[]) =>
+  PR_MERGE.test(words) || (GH_API.test(words) && (API_MERGE.test(text) || mutations.some((m) => m.test(text))));
 
 function bash(raw: string, event: any, cwd: string): Decision {
   const said = read(raw);
   const command = said.words;
   if (ours(event.agent_type)) {
     if (PUSH.test(command)) return deny('Only the session that conducts the run pushes: leave the commit in the worktree.');
-    if (PR_MERGE.test(command) || (GH_API.test(command) && API_MERGE.test(said.text))) return deny('Nothing in a relay run merges a pull request: a person does.');
+    if (merges(said, GRAPHQL_MERGE)) return deny('Nothing in a relay run merges a pull request: a person does.');
+    const word = DEVELOPER_WORD.exec(said.script);
+    if (word) return deny(`\`run-record.mts ${word[1]}\` records the developer's word: a plugin agent never runs it, and the question stays with the person.`);
     if (STASH.test(command)) return deny('The stash is shared by every worktree of the checkout: commit the work instead, or leave it in the worktree.');
     return null;
   }
-  if (!PUSH.test(command) && !opensPullRequest(said)) return null;
+  if (!PUSH.test(command) && !opensPullRequest(said) && !merges(said, GRAPHQL_MERGE, GRAPHQL_READY) && !PR_READY.test(command)) return null;
   // Which run a command belongs to cannot be read from its text, so every open run below the session holds it.
   const open = openRuns(cwd);
   if (!open.length) return null;
   const keys = open.map((r) => r.key);
-  return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} --title "<title>" <repo>=<body file>...\`, which refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.`);
+  const merging = merges(said, GRAPHQL_MERGE, GRAPHQL_READY) || PR_READY.test(command);
+  return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} --title "<title>" <repo>=<body file>...\`, which refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.${merging ? ' A session merges nothing and marks nothing ready while a run is open: a person merges the published pull request.' : ''}`);
 }
 
 function held(event: any, cwd: string): Decision {

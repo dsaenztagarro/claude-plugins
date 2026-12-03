@@ -100,6 +100,9 @@ One module owns each kind of IO: `run/workspace.mts` every worktree command, `ru
 `run-record.mts publish` pushes each worktree's branch and opens one pull request per repository, once the gate ran on HEAD and every check before publishing finished.
 A gate red with a fix round left for it holds the push; one red once its rounds are spent, or red only by steps red on the base too, publishes as a draft, each red step named under Still open.
 While a run below the session is open, the hooks refuse a raw push or pull request from the session, whatever it names, and point to `publish`.
+The same hooks refuse the session's `gh pr merge`, the REST merge endpoint, `gh pr ready` and a `gh api graphql` call carrying `mergePullRequest`, `enablePullRequestAutoMerge` or `markPullRequestReadyForReview`: a person merges the published pull request.
+A plugin agent is refused every merge, the GraphQL merge and auto-merge mutations included, whatever is open, and is refused `run-record.mts note`, `dismiss`, `decide` and `approve-live`, so `by: developer` always means the session's person.
+The hooks start below any folder holding `.relay`, so a drive with no run yet is guarded too.
 A closed or abandoned run guards nothing.
 
 ### A run posts its status on the ticket when it closes
