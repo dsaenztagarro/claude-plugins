@@ -109,6 +109,8 @@ export interface View {
   findings: Finding[];
   /** The low findings, kept for the pull request's Notes. */
   noteFindings: { node: string; where: string; what: string }[];
+  /** Each repository's latest published pull request, and the commit it was published at. */
+  published: { repo: string; url: string; head: string; draft: boolean }[];
   /** What the developer said at each checkpoint. */
   developerNotes: Record<Checkpoint, string[]>;
   finished(node: string): boolean;
@@ -327,6 +329,7 @@ export function view(record: RunRecord): View {
   return {
     key: record.key, terms, repos, ended, plan, remaining, live, launch, launches, planRefusal, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
+    published: [...new Map(of('published').map((e) => [e.repo as string, { repo: e.repo as string, url: e.url as string, head: e.head as string, draft: e.draft === true }])).values()],
     developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, questions, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
     nextLeg, waitingAt, checkpointDue, state,
   };

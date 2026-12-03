@@ -43,7 +43,7 @@ test('the tracker and forge adapters are byte-identical to sdlc\'s', () => {
 
 // The writers read facts in order to write facts: the gate the trees of the round before, the seal the seal
 // before, ingest the answers it has not taken. Every other module reads the pass through its view.
-const FOLDS = ['run/record.mts', 'run/view.mts', 'gate.mts', 'run/seal.mts', 'run/ingest.mts'];
+const FOLDS = ['run/record.mts', 'run/view.mts', 'run/drive-view.mts', 'gate.mts', 'run/seal.mts', 'run/ingest.mts'];
 
 test('a reader of a run reads its view, never the record\'s events', () => {
   const scripts = path.join(plugin, 'scripts');

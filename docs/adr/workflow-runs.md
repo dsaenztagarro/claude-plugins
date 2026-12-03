@@ -45,6 +45,7 @@ A leg that stopped before it finished is a new launch drawn from the record as i
 ### Whoever answers at a checkpoint is recorded, and a decision makes a question fixable
 
 A note, a dismissal and a decision at a checkpoint carry `by`: `developer` from the command line, which takes no `--by` and refuses one, or `relay:decider` from a drive's ingest alone.
+A drive's run takes no answer from the command line at all, `approve-live` included: nobody is present in an unattended drive, so `developer` would record a word nobody gave.
 A decision turns a question — a finding the verifier sent back as `needs-design` — into an upheld one and hands the decision to the fixer.
 The round cap does not move for it: a decided question with no fix round left stays under Still open, where the drive's merge rule refuses its ticket, since a decision that bought a round would be a second place deciding whether a loop gets one.
 A question whose decision is to leave it as it is is dismissed instead, which clears it.
@@ -109,12 +110,37 @@ The guard reads text, so it does not close every spelling: `sh -c`, `eval`, an a
 The hooks start below any folder holding `.relay`, so a drive with no run yet is guarded too.
 A closed or abandoned run guards nothing.
 
+### A drive's work merges through the record
+
+A drive builds a roadmap one ticket at a time, each in a run of its own, and its record (`.relay/drives/<roadmap>/record.jsonl`, in a format of its own) holds facts only: what the tracker showed, each epic branch made, each run started, each merge, each epic pull request and live run, each stop.
+One view reads it: the queue in the tracker's sub-issue order, a ticket ready when it is open and every blocker is closed or merged in this drive, and each ticket's state.
+A run's outcome is read through the run's own view, never by folding its events, and `next` names the one action that is due, so a session that died resumes from it and the Stop hook holds an open drive once with it.
+Readiness, both merges and stopping are one rule each, in `rules/queue.mts`, `rules/merge.mts` and `rules/stop.mts`, and a source test refuses any other file that decides them.
+
+The drive owns one bare clone per repository and cuts each ticket's worktree from it, so the person's checkouts are never written; `run-record.mts worktrees` cuts from the base branch the run recorded, which is the epic's branch, made lazily from the default branch.
+A ticket joins its epic branch by a fast-forward push of the commit its run published, only when the run is closed, published and not a draft, the gate and every live line are green on that commit, no blocking finding is open, and the epic branch's tip is the commit the run was cut from.
+Every repository's conditions are checked before any push; a tip that already is the published commit counts as merged there, so a retry finishes a merge a crash cut short, and a tip anywhere else is an order conflict that blocks the ticket and stops the drive, never a rebuild on a guess.
+The ticket's worktree is removed once it has merged.
+The push goes through the git seam as a plain push of a given commit: no upstream, never forced, so a branch that moved is refused by the remote.
+
+An outcome is `failed` for an abandoned run, a draft red on its change, or a run closed with a blocking finding open; `unverified` for a draft no change of its own caused; `blocked` for a ticket a rule refused.
+`failed` and `unverified` count toward `--max-failures` and `blocked` does not, a merge resets the count, and the drive goes on to the next epic only when the current one has no ticket that is not merged and no live line red on its head: verified over more.
+
+An epic merges into the default branch through one pull request per repository, only with `--merge-epics`, with every ticket merged, each ticket's live lines run again on the epic head by the drive itself in a detached worktree (each as its run approved it, its `relay.json` read at its own run's base, its targets from the roles' variables alone), the reviewer's approval of that head, and the forge reporting the pull request clean with its required checks green.
+The merge is a merge commit pinned to the approved head with `--match-head-commit`, never `--admin`, `--auto`, `--squash` or `--rebase`, and its state is read back: a pull request the forge left unmerged (queued, auto-merge enabled, merge commits not allowed) stops the drive at the epic boundary for a person.
+A merge commit keeps each ticket's gated commit on the default branch; a squash or a rebase would write commits no gate ran on.
+A drive's live approval is pinned from what the drive posted, never from the session: `drive.mts approve` appends it to the run's record after the brief is written, and a ticket whose design has live lines nobody posted is blocked.
+
+While a drive is open, stopped or not, the guard refuses the session's raw push and pull request, a merge in any spelling, `gh pr ready` and the GraphQL merge, auto-merge and ready mutations, naming `drive.mts merge` and `merge-epic`; a drive guards until its `ended` fact.
+The drive's record and result files are script-owned like a run's, and a plugin agent runs only `drive.mts`'s read-only `next`, `status`, `signals` and `estimate`, every other verb being refused, so a verb added later is refused by default.
+
 ### A run posts its status on the ticket when it closes
 
 The status is what two pipelines are compared on: each leg with its wall-clock, the fix rounds each node took, and the findings raised, refuted, fixed, dismissed and left open.
 
 ## Rejected
 
+- **An agent's merge, or a squash or rebase merge into an epic branch.** The commit that lands would not be the one the gate ran on.
 - **Reading the workflow's journal for the agents' answers.** Its layout is undocumented and moves with Claude Code's version; the hooks see the same answers through documented events.
 - **Guarding a raw push by guessing its run from the command's text** — the folder it changes to, a `git -C` path, a branch it names. Every other spelling of the same act gets through.
 - **One launch for the whole run.** A workflow cannot stop for a person, so the checkpoints would move into the agents' prompts, where nothing holds them.

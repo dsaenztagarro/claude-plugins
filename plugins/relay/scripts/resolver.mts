@@ -140,7 +140,7 @@ function checkouts(workspace: string): string[] {
 const repoOf = (dir: string, forge: Forge) => forge.repoOf(git(dir, ['remote', 'get-url', 'origin']) ?? '');
 
 /** The folder here that holds `repo`: the checkout itself, or a sub-folder of the workspace. */
-function folderOf(cwd: string, repo: string, forge: Forge): string | null {
+export function folderOf(cwd: string, repo: string, forge: Forge): string | null {
   const top = toplevel(cwd);
   if (top) return repoOf(top, forge) === repo ? top : null;
   const name = checkouts(cwd).find((folder) => repoOf(path.join(cwd, folder), forge) === repo);

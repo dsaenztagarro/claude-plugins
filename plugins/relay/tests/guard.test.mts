@@ -18,6 +18,7 @@ import { RunRecord, layout, roundFile } from '../scripts/run/record.mts';
 import { FINDING, buildLeg, folder, git, planLeg, run, take, write, type Run } from './run-fixture.mts';
 import { run as conduct } from '../workflows/src/legs.mts';
 import { SESSION, hook, leg, runtime, world, type Answerer } from './workflow-harness.mts';
+import { ROADMAP, drive } from './drive-fixture.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
 const fixture = (name: string) => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', `${name}.json`), 'utf-8'));
@@ -450,6 +451,90 @@ describe('the hooks themselves', () => {
     for (const command of commands) {
       expect(inside(outside, command), command).toBe(false);
       expect(inside(path.join(below, '.relay', 'runs', '12'), command), command).toBe(true);
+    }
+  });
+});
+
+describe('a drive is open', () => {
+  const open = () => drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });
+  const said = (d: ReturnType<typeof drive>, command: string, who: Record<string, string> = {}) =>
+    refusal(decide({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: SESSION, cwd: d.dir, tool_input: { command }, ...who }));
+  const stopEvent = (d: ReturnType<typeof drive>, more: Record<string, unknown> = {}) => decide({ ...fixture('stop-idle'), session_id: SESSION, cwd: d.dir, ...more }) as any;
+  const graphqlMutation = (mutation: string) => `gh api graphql -f query='mutation { ${mutation}(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`;
+  const MERGES = ['gh pr merge 3 --squash', 'gh pr merge --auto', 'gh api -X PUT repos/o/api/pulls/3/merge', 'gh pr ready 3', graphqlMutation('mergePullRequest'), graphqlMutation('markPullRequestReadyForReview')];
+  const PUSH = ['git', 'push'].join(' ');
+
+  test("the session's merge is refused while a drive is open", () => {
+    const d = open();
+    for (const command of MERGES) expect(said(d, command), command).toMatch(/^A relay drive is open here \(acme\/api#1\).*`drive\.mts merge <roadmap> <ticket>`.*`drive\.mts merge-epic <roadmap> <epic>`/);
+    for (const command of ['gh pr view 3', 'gh pr list', 'git status', 'gh pr comment 3 --body "gh pr merge later"']) expect(said(d, command), command).toBeNull();
+    for (const command of MERGES.slice(0, 3)) expect(said(d, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+  });
+
+  test("the session's push is refused while a drive is open with no run", () => {
+    const d = open();
+    for (const command of [PUSH, `${PUSH} origin HEAD:refs/heads/relay-epic/x`, 'gh pr create --fill', 'gh api -X POST repos/o/api/pulls -f head=x']) {
+      expect(said(d, command), command).toMatch(/^A relay drive is open here/);
+    }
+    expect(said(d, `git commit -m "${PUSH} later"`)).toBeNull();
+  });
+
+  test('a stopped drive still refuses the session\'s merge, and an ended one refuses nothing', () => {
+    const d = open();
+    d.record.append('stopped', { why: 'a person decides' });
+    for (const command of [...MERGES, PUSH]) expect(said(d, command), command).toMatch(/^A relay drive is open here/);
+    d.record.append('ended', { why: 'abandoned' });
+    for (const command of [...MERGES, PUSH, 'gh pr create --fill']) expect(said(d, command), command).toBeNull();
+  });
+
+  test('the Stop hook holds an open drive once with its next action', () => {
+    const d = open();
+    const held = stopEvent(d);
+    expect(held).toEqual({ decision: 'block', reason: expect.stringContaining(`drive.mts next '${ROADMAP}'`) });
+    expect(held.reason).toContain('drive.mts run');
+    expect(stopEvent(d, { stop_hook_active: true })).toBeNull();
+    expect(decide({ ...fixture('stop-workflow-running'), session_id: SESSION, cwd: d.dir })).toBeNull();
+    d.record.append('stopped', { why: 'a person decides' });
+    expect(stopEvent(d)).toBeNull();
+    d.record.append('resumed', { unblock: 'all' });
+    expect(stopEvent(d)).not.toBeNull();
+    d.record.append('ended', { why: 'finished' });
+    expect(stopEvent(d)).toBeNull();
+  });
+
+  test('a drive\'s record is written only by its scripts', () => {
+    const d = open();
+    const owned = [d.record.paths.record, path.join(d.record.folder, 'results', 'epic-live.1.json')];
+    const free = [path.join(d.record.folder, 'repos', 'api.git', 'HEAD'), path.join(d.dir, 'a.rb')];
+    const edit = (file: string, tool: string, who: Record<string, string>) => refusal(decide({
+      hook_event_name: 'PreToolUse', tool_name: tool, cwd: d.dir, session_id: SESSION, ...who,
+      tool_input: tool === 'NotebookEdit' ? { notebook_path: file } : { file_path: file },
+    }));
+    for (const who of [{}, AGENT]) {
+      for (const tool of ['Edit', 'Write', 'NotebookEdit']) {
+        for (const file of owned) expect(edit(file, tool, who), `${tool} ${file}`).toMatch(/^Only relay's scripts write/);
+        for (const file of free) expect(edit(file, tool, who), `${tool} ${file}`).toBeNull();
+      }
+    }
+    const folder = d.record.folder;
+    for (const command of [`echo '{"event":"merged"}' >> ${folder}/record.jsonl`, `cp x ${folder}/results/epic-live.1.json`, `cd ${folder} && echo x >> record.jsonl`]) {
+      expect(said(d, command, AGENT), command).toMatch(/^A run's record and the gate's results/);
+      expect(said(d, command), command).toBeNull();
+    }
+    for (const command of [`cat ${folder}/record.jsonl`, `tail -3 ${folder}/record.jsonl`]) expect(said(d, command, AGENT), command).toBeNull();
+  });
+
+  test('a plugin agent never runs a drive command that writes', () => {
+    const d = open();
+    const script = path.join(plugin, 'scripts', 'drive.mts');
+    for (const verb of ['start', 'sync', 'run', 'approve', 'merge', 'epic-pr', 'merge-epic', 'stop', 'resume', 'end', 'ingest', 'posted']) {
+      for (const command of [`node ${script} ${verb} ${ROADMAP}`, `node "${script}" '${verb}' x`, `node "${script}" "${verb}" x`, `cd ${d.dir} && node ${script} ${verb} x`, `R=${script}; node $R ${verb} x`, `R=${script}; node "$R" '${verb}' x`]) {
+        expect(said(d, command, AGENT), command).toMatch(/^`drive\.mts \w[\w-]*` changes the drive/);
+        expect(said(d, command), command).toBeNull();
+      }
+    }
+    for (const verb of ['next', 'status', 'signals', 'estimate']) {
+      for (const command of [`node ${script} ${verb} ${ROADMAP}`, `node "${script}" '${verb}' x`, `R=${script}; node "$R" ${verb} x`]) expect(said(d, command, AGENT), command).toBeNull();
     }
   });
 });
