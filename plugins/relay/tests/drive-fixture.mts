@@ -33,7 +33,8 @@ export interface SpecTicket { id: string; title?: string; blockers?: string[]; s
 export interface Spec {
   epics: { id: string; doneWhen?: string[]; tickets: SpecTicket[] }[];
   people?: Record<string, Actor[]>;
-  writers?: Record<string, boolean>;
+  /** An actor's access: everywhere, nowhere, or on the repositories listed. */
+  writers?: Record<string, boolean | string[]>;
   refused?: string[];
 }
 
@@ -56,9 +57,10 @@ export function tracker(spec: Spec): Tracker {
     },
     children: async (id) => (id === ROADMAP ? spec.epics.map((e) => child(e.id, doneWhenBody(e.doneWhen))) : spec.epics.find((e) => e.id === id)?.tickets.map((t) => child(t.id, t.body ?? DESIGNED)) ?? []),
     actors: async (id) => spec.people?.[id] ?? [{ id: 'dev', kind: 'user' }],
-    mayWrite: async (_id, actor) => {
+    mayWrite: async (_id, actor, repos) => {
       if (spec.refused?.includes(actor)) throw new Error('HTTP 403: Resource not accessible by personal access token');
-      return spec.writers?.[actor] ?? true;
+      const access = spec.writers?.[actor] ?? true;
+      return typeof access === 'boolean' ? access : repos.every((repo) => access.includes(repo));
     },
     blockedBy: async (id) => (tickets().find((t) => t.id === id)?.blockers ?? []).map((b) => ({ id: b, title: b, state: state(b) })),
   };

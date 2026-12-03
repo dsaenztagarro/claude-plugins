@@ -15,6 +15,8 @@ import { reviewCovers } from './rules/merge.mts';
 import { beforeMerge, crossed, navigateDue } from './rules/navigate.mts';
 import { CHECK_NODES, NODE_AGENTS, DEFAULT_FIX_ROUNDS, PLUGIN, shellWord } from './model.mts';
 import { cloneDir, type DriveRecord } from './record.mts';
+import { writersOf } from './drive-intake.mts';
+import { bodyRefusal, intakeRefusal } from './rules/intake.mts';
 import { beforeStart, leaveEpic } from './rules/stop.mts';
 import type { Remaining } from './rules/verifiable.mts';
 import { ensureClone } from './workspace.mts';
@@ -162,25 +164,83 @@ export const trackerOf = (id: string, ports: Ports): Tracker => {
   return found;
 };
 
-/** Read the tracker: the roadmap's epics in order, each with its done-when and its tickets, their blockers, labels and live lines. */
+/** Stop the drive on a tracker read it refused, with the tracker's reason; a refusal of the drive's own is passed on. */
+async function guarded<T>(drive: DriveRecord, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof Refused) throw error;
+    const why = `the tracker refused a read: ${(error as Error).message}`;
+    stop(drive, why);
+    throw new Refused(`the drive stops: ${why}`);
+  }
+}
+
+/**
+ * Read the tracker: the roadmap's epics in order, each with its done-when and its tickets, their blockers, labels and
+ * live lines, and for each open ticket and each epic whether its writers may be built from (rules/intake.mts).
+ */
 export async function sync(drive: DriveRecord, ports: Ports): Promise<{ epics: number; tickets: number }> {
   const tracker = trackerOf(drive.roadmap, ports);
   const kids = await tracker.children(drive.roadmap);
   const grand = await Promise.all(kids.map((k) => tracker.children(k.id)));
   const nested = grand.some((g) => g.length > 0);
+  const decisions = driveView(drive).terms.decisions;
+  const under = decisions === null ? null : nested ? kids.find((_, i) => grand[i]!.some((g) => g.id === decisions))?.id : kids.some((k) => k.id === decisions) ? drive.roadmap : undefined;
+  if (under) {
+    const why = `${decisions} is the decisions ticket and a child of ${under}: remove the link, which would queue it as a ticket`;
+    stop(drive, why);
+    throw new Refused(why);
+  }
   const groups = nested
     ? kids.map((k, i) => ({ id: k.id, title: k.title, state: k.state, body: k.body, tickets: grand[i]! }))
     : [{ id: drive.roadmap, title: drive.roadmap, state: 'open' as const, body: (await tracker.lookup(drive.roadmap))?.body ?? '', tickets: kids }];
-  const epics = await Promise.all(groups.map(async (g) => ({
-    id: g.id, title: g.title, state: g.state, doneWhen: doneWhen(g.body),
-    tickets: await Promise.all(g.tickets.map(async (t) => {
-      const read = design(t.body);
-      const home = tracker.place(t.id)?.repo ?? null;
-      return { id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id), designed: read.signedOff !== null, live: read.live, incomplete: read.openPoints, home, repos: repositories(home, t.body) };
-    })),
+  const epics = await guarded(drive, () => Promise.all(groups.map(async (g) => {
+    const writers = writersOf(trackerOf(g.id, ports));
+    const above = g.tickets.some((t) => t.state === 'open') ? await writers(g.id, g.body) : null;
+    return {
+      id: g.id, title: g.title, state: g.state, doneWhen: doneWhen(g.body), refused: above ? bodyRefusal(above) : null,
+      tickets: await Promise.all(g.tickets.map(async (t) => {
+        const read = design(t.body);
+        const home = tracker.place(t.id)?.repo ?? null;
+        const refused = t.state === 'open' ? intakeRefusal(await writersOf(trackerOf(t.id, ports))(t.id, t.body), above) : null;
+        return { id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id), designed: read.signedOff !== null, live: read.live, incomplete: read.openPoints, home, repos: repositories(home, t.body), refused };
+      })),
+    };
   })));
   drive.append('synced', { epics });
   return { epics: epics.length, tickets: epics.reduce((n, e) => n + e.tickets.length, 0) };
+}
+
+const BUILT = ['merged', 'done', 'superseded'];
+
+/**
+ * A ticket's or epic's body as the tracker holds it now, for an agent to be handed or the drive to build from: its
+ * writers are read again and the intake rule asked again, so an edit after `sync` is judged at this read. A ticket
+ * refused is blocked as a point nobody decided; an epic refused stops the drive. Nothing built is judged.
+ */
+export async function liveBody(drive: DriveRecord, id: string, deps: Deps): Promise<string> {
+  const v = driveView(drive);
+  const tracker = trackerOf(id, deps.ports);
+  const item = await tracker.lookup(id);
+  if (!item) throw new Refused(`${tracker.name} has no ticket ${id}`);
+  const ticket = v.tickets.find((t) => t.id === id);
+  if (ticket && BUILT.includes(ticket.state)) return item.body;
+  if (ticket?.state === 'blocked') throw new Refused(`${id} is blocked: ${ticket.why}`);
+  const epic = ticket ? v.epics.find((e) => e.id === ticket.epic) : v.epics.find((e) => e.id === id);
+  if (!epic) return item.body;
+  const above = ticket && epic.id !== id
+    ? await guarded(drive, async () => {
+      const owner = trackerOf(epic.id, deps.ports);
+      return writersOf(owner)(epic.id, (await owner.lookup(epic.id))?.body ?? '');
+    })
+    : null;
+  const own = await guarded(drive, () => writersOf(tracker)(id, item.body));
+  const why = ticket ? intakeRefusal(own, above) : bodyRefusal(own);
+  if (why === null) return item.body;
+  if (ticket) refusePoint(drive, id, `Whose edits steer ${id}?`, why);
+  stop(drive, why);
+  throw new Refused(`the drive stops: ${why}`);
 }
 
 const nameOf = (repo: string) => repo.split('/').pop()!;
@@ -218,9 +278,8 @@ export async function run(drive: DriveRecord, id: string, deps: Deps): Promise<s
   const ticket = (step as { ticket: TicketView }).ticket;
   const epic = v.epics.find((e) => e.id === ticket.epic)!;
   const tracker = trackerOf(id, deps.ports);
-  const item = await tracker.lookup(id);
-  if (!item) throw new Refused(`${tracker.name} has no ticket ${id}`);
-  const designed = design(item.body);
+  const body = await liveBody(drive, id, deps);
+  const designed = design(body);
   if (designed.signedOff === null && ticket.posted === null) refuse(drive, id, 'it has no design: nothing a person signed off, and nothing the drive posted');
   if (designed.live.length && ticket.posted === null) refuse(drive, id, 'its design has live lines that no drive designer wrote, and the session approves none');
 
@@ -228,7 +287,7 @@ export async function run(drive: DriveRecord, id: string, deps: Deps): Promise<s
     refusePoint(drive, id, `The live lines of ${id} differ from the ones the drive posted`, 'its live lines changed after the drive posted its design, so none of them runs');
   }
 
-  const repos = repositories(tracker.place(id)?.repo ?? null, item.body);
+  const repos = repositories(tracker.place(id)?.repo ?? null, body);
   if (!repos.length) throw new Refused(`${id} names no repository`);
   const clones: Record<string, string> = {};
   const bases: Record<string, string> = {};

@@ -250,6 +250,14 @@ describe('each rule has one module', () => {
     expect(outside('queue.mts', /\bblockers?\b[^\n]*\.state\s*[!=]==|\.state\s*[!=]==\s*'closed'[^\n]*\bblockers?\b/)).toEqual([]);
   });
 
+  test('only the intake rule decides whose body a drive builds from, and every read of a body goes through it', () => {
+    expect(outside('intake.mts', /\.mayWrite\b[^\n]*(?:===|!==|\?)|\.kind\s*[!=]==\s*'(?:bot|unknown)'/)).toEqual([]);
+    expect(read(path.join('scripts', 'run', 'drive.mts'))).toMatch(/\bintakeRefusal\(/);
+    const reading = sources.filter((file) => /\.lookup\(/.test(read(file)) && file.startsWith(path.join('scripts', 'run', 'drive')));
+    // Besides `liveBody` in drive.mts, only the two read-backs of what the session itself just wrote read a ticket.
+    expect(reading.sort()).toEqual([path.join('scripts', 'run', 'drive-audit.mts'), path.join('scripts', 'run', 'drive-design.mts'), path.join('scripts', 'run', 'drive.mts')]);
+  });
+
   test('only the merge rule decides a merge', () => {
     expect(outside('merge.mts', /\.tip\s*[!=]==|[!=]==\s*[\w.]*\.tip\b|\.draft\s*\)?\s*(?:\|\||&&)|--match-head-commit/)).toEqual([path.join('scripts', 'run', 'forge-write.mts')]);
     const pushing = sources.filter((file) => /\bpushTo\(/.test(read(file)) && file !== path.join('scripts', 'run', 'git.mts'));

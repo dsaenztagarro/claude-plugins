@@ -1,0 +1,137 @@
+// A drive's intake: whose text it may build from. Contract: a drive designs and builds only a ticket whose author and
+// every editor of its body, over the whole edit history, may write on every repository the ticket touches, and whose
+// epic's body passes the same; `sync` records the verdict, and every later read of a body the drive hands an agent or
+// builds from reads its writers again; an actor nobody can judge refuses its ticket, and a read the tracker refuses
+// stops the drive. Without it, anyone who can edit an issue could steer the designer that writes and approves the
+// commands a drive runs with a person's whole environment.
+import { describe, expect, test } from 'vitest';
+import { bodyRefusal, intakeRefusal } from '../scripts/run/rules/intake.mts';
+import { nextStep } from '../scripts/run/drive.mts';
+import { driveView } from '../scripts/run/drive-view.mts';
+import { decisionsBody } from '../scripts/run/drive-render.mts';
+import { findDrive } from '../scripts/run/record.mts';
+import { ROADMAP, beginDrive, call, fakeGh, scene, type Spec } from './drive-fixture.mts';
+import fs from 'node:fs';
+
+const [E1, A, B, DECISIONS] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#9'];
+const PLAIN = 'A ticket with no design yet.\n';
+const dev = { id: 'dev', kind: 'user' as const };
+const mallory = { id: 'mallory', kind: 'user' as const };
+
+/** A drive started over `spec` in a session folder, not yet synced. */
+async function started(spec: Spec, flags: string[] = []) {
+  const s = scene();
+  const deps = s.deps(fakeGh().gh, spec);
+  expect((await call(['start', ROADMAP, ...flags], s.session, deps)).code).toBe(0);
+  const view = () => driveView(findDrive(s.session, ROADMAP)!);
+  const ticket = (id: string) => view().tickets.find((t) => t.id === id)!;
+  return { s, deps, view, ticket, sync: () => call(['sync', ROADMAP], s.session, deps), record: () => findDrive(s.session, ROADMAP)! };
+}
+
+describe('the intake rule', () => {
+  test('a body is built from only when every writer is a user with write access', () => {
+    const writer = (id: string, over: Record<string, unknown> = {}) => ({ id, kind: 'user' as const, mayWrite: true, ...over });
+    expect(bodyRefusal({ id: A, writers: [writer('dev'), writer('ops')] })).toBeNull();
+    expect(bodyRefusal({ id: A, writers: [writer('dev'), writer('mallory', { mayWrite: false })] })).toMatch(/mallory, who has no write access/);
+    expect(bodyRefusal({ id: A, writers: [writer('robot[bot]', { kind: 'bot' })] })).toMatch(/app or bot/);
+    expect(bodyRefusal({ id: A, writers: [writer('', { kind: 'unknown' })] })).toMatch(/nobody can judge/);
+    expect(bodyRefusal({ id: A, writers: [] })).toMatch(/names nobody/);
+  });
+
+  test('an epic whose body fails refuses its tickets whatever their own writers are', () => {
+    const ok = { id: A, writers: [{ id: 'dev', kind: 'user' as const, mayWrite: true }] };
+    const bad = { id: E1, writers: [{ id: 'mallory', kind: 'user' as const, mayWrite: false }] };
+    expect(intakeRefusal(ok, null)).toBeNull();
+    expect(intakeRefusal(ok, bad)).toMatch(/^its epic: .*mallory/);
+  });
+});
+
+describe('what a drive designs and builds', () => {
+  const spec = (over: Partial<Spec> = {}): Spec => ({ epics: [{ id: E1, tickets: [{ id: A, body: PLAIN }, { id: B }] }], ...over });
+
+  test('a drive never designs a ticket a user without write access wrote or edited', async () => {
+    const d = await started(spec({ people: { [A]: [dev, mallory] }, writers: { mallory: false } }));
+    expect((await d.sync()).code).toBe(0);
+    expect(d.ticket(A)).toMatchObject({ state: 'blocked', why: expect.stringMatching(/mallory, who has no write access/) });
+    expect(d.ticket(B).state, 'a ticket nobody untrusted touched goes on').toBe('planned');
+    expect(nextStep(d.view())).not.toMatchObject({ do: 'design' });
+    expect((await call(['run', ROADMAP, A], d.s.session, d.deps)).err).toMatch(/not what the drive is at|may not start/);
+    expect(d.record().events.findLast((e) => e.event === 'synced')!.epics[0].tickets[0].refused).toMatch(/mallory/);
+  });
+
+  test('write access counts on every repository a ticket touches', async () => {
+    const two = '### Repositories\n- acme/api\n- acme/web\n';
+    const d = await started({
+      epics: [{ id: E1, tickets: [{ id: A, body: `${PLAIN}\n${two}` }, { id: B, body: `${PLAIN}\n### Repositories\n- acme/api\n` }] }],
+      writers: { dev: ['acme/api'] },
+    });
+    await d.sync();
+    expect(d.ticket(A)).toMatchObject({ state: 'blocked', why: expect.stringMatching(/dev, who has no write access/) });
+    expect(d.ticket(B).state).toBe('designing');
+  });
+
+  test('an edit after sync by a user without write access refuses the ticket at its next read', async () => {
+    const s = spec();
+    const d = await started(s);
+    await d.sync();
+    expect(nextStep(d.view())).toMatchObject({ do: 'design' });
+    s.people = { [A]: [dev, mallory] };
+    s.writers = { mallory: false };
+    const refused = await call(['args', ROADMAP, 'design'], d.s.session, d.deps);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toMatch(/acme\/api#4 is blocked: .*mallory, who has no write access/);
+    expect(d.ticket(A).state).toBe('blocked');
+    expect(d.view().launch, 'no launch was drawn').toBeNull();
+
+    const signed: Spec = { epics: [{ id: E1, tickets: [{ id: B }] }] };
+    const e = await started(signed);
+    await e.sync();
+    signed.people = { [B]: [dev, mallory] };
+    signed.writers = { mallory: false };
+    const run = await call(['run', ROADMAP, B], e.s.session, e.deps);
+    expect(run.code).toBe(1);
+    expect(run.err).toMatch(/is blocked: .*mallory/);
+  });
+
+  test('a drive never designs a ticket whose epic a user without write access wrote or edited', async () => {
+    const d = await started(spec({ people: { [E1]: [dev, mallory] }, writers: { mallory: false } }));
+    await d.sync();
+    for (const id of [A, B]) expect(d.ticket(id), id).toMatchObject({ state: 'blocked', why: expect.stringMatching(/^its epic: .*mallory/) });
+    expect(nextStep(d.view())).toMatchObject({ do: 'stop' });
+  });
+
+  test('an actor nobody can judge refuses its ticket, and a refused permission read stops the drive', async () => {
+    const d = await started(spec({ people: { [A]: [dev, { id: '', kind: 'unknown' }], [B]: [{ id: 'robot[bot]', kind: 'bot' }] } }));
+    await d.sync();
+    expect(d.ticket(A).why).toMatch(/nobody can judge/);
+    expect(d.ticket(B).why).toMatch(/app or bot/);
+
+    const locked = await started(spec({ refused: ['dev'] }));
+    const out = await locked.sync();
+    expect(out.code).toBe(1);
+    expect(out.err).toMatch(/Resource not accessible/);
+    expect(locked.view().stopped).toMatch(/the tracker refused a read.*Resource not accessible/);
+  });
+});
+
+describe('the decisions ticket', () => {
+  test('a decisions ticket hung under the roadmap stops the drive', async () => {
+    const d = await started({ epics: [{ id: E1, tickets: [{ id: A }, { id: DECISIONS }] }] }, ['--decisions', DECISIONS]);
+    const out = await d.sync();
+    expect(out.code).toBe(1);
+    expect(out.err).toMatch(new RegExp(`${DECISIONS} is the decisions ticket and a child of ${E1}: remove the link`));
+    expect(d.view().stopped).toMatch(/remove the link/);
+    expect(d.view().synced, 'nothing was read in').toBe(false);
+
+    const apart = await started({ epics: [{ id: E1, tickets: [{ id: A }] }] }, ['--decisions', DECISIONS]);
+    expect((await apart.sync()).code).toBe(0);
+  });
+
+  test('the navigator is handed the decisions as the record renders them, never the tracker\'s body', async () => {
+    const b = await beginDrive({ epics: [{ id: E1, tickets: [{ id: A }, { id: B }] }] }, ['--decisions', DECISIONS]);
+    b.record().append('merged', { ticket: A, epic: E1, heads: {} });
+    const { given } = await b.launch('navigate', E1, () => [{ label: `navigate:${E1}`, agent: 'navigator', output: { verdict: 'continue', evidence: [], summary: 'fine' } }]);
+    expect(given.navigate.decisions.id).toBe(DECISIONS);
+    expect(fs.readFileSync(given.navigate.decisions.brief, 'utf-8')).toBe(decisionsBody(driveView(b.record())));
+  });
+});
