@@ -3,6 +3,8 @@
 // and building that ticket, and a plain build refuses it, naming the drive, whatever stands beside the line. Without
 // it a person's `/relay:build` would run, unattended, a design nobody signed off, or a drive would build a ticket it
 // never designed.
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { main } from '../scripts/item.mts';
 import { resolve } from '../scripts/resolver.mts';
@@ -47,6 +49,16 @@ test('item.mts takes --drive and reads the drive it names', async () => {
   } finally {
     o.mockRestore();
   }
+});
+
+test('an edit by a user without write access after the drive judged the body never reaches the brief', async () => {
+  const s: Spec = { ...spec(AUTONOMOUS), writers: { mallory: false } };
+  const d = drive(s);
+  d.record.append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
+  s.people = { [A]: [{ id: 'dev', kind: 'user' }, { id: 'mallory', kind: 'user' }] };
+  const brief = path.join(d.dir, 'brief.md');
+  await expect(main(['resolve', '--for', 'build', '--drive', ROADMAP, A, '--brief', brief], d.dir, ports(s))).rejects.toThrow(/mallory, who has no write access/);
+  expect(fs.existsSync(brief)).toBe(false);
 });
 
 test('/relay:build refuses an autonomous design naming the drive, a sign-off beside it included', async () => {

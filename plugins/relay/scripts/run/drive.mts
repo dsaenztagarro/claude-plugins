@@ -219,7 +219,7 @@ const BUILT = ['merged', 'done', 'superseded'];
  * writers are read again and the intake rule asked again, so an edit after `sync` is judged at this read. A ticket
  * refused is blocked as a point nobody decided; an epic refused stops the drive. Nothing built is judged.
  */
-export async function liveBody(drive: DriveRecord, id: string, deps: Deps): Promise<string> {
+export async function liveBody(drive: DriveRecord, id: string, deps: Pick<Deps, 'ports'>): Promise<string> {
   const v = driveView(drive);
   const tracker = trackerOf(id, deps.ports);
   const item = await tracker.lookup(id);
