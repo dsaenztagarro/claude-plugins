@@ -180,7 +180,9 @@ describe('a red line', () => {
     await leg(r, world(r, checking(r)));
     const raised = tail(r).findings;
     expect(raised).toEqual([expect.objectContaining({ node: 'live', severity: 'high', line: 'L1', open: true, verdict: 'holds' })]);
-    expect(raised[0]!.what).toMatch(/the total: expected exit 0 with stdout matching \/ok\/, got exit 0, stdout "bad"/);
+    // What a target printed never leaves the machine: the finding names the run file and the exit codes, not the output.
+    expect(raised[0]!.what).toBe('the total: expected exit 0 with stdout matching /ok/, got exit 0; the run is in live.1.json');
+    expect(raised[0]!.what).not.toMatch(/bad/);
     expect(tail(r).fixable('live')).toHaveLength(1);
     expect(tail(r).nextLeg).toBe('fix');
 

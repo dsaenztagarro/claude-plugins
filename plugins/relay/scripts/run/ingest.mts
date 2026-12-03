@@ -121,7 +121,7 @@ export function ingest(record: RunRecord, workflow: Workflow): Ingested {
           v.live.red.filter((line) => !v.findings.some((f) => f.open && f.line === line.id)).forEach((line, index) => {
             const id = `F${++count}`;
             const place = placeOf({ node, agent: parts.agent!, repo: parts.repo!, index });
-            record.append('finding', { id, place, launch: launch.id, node, agent: parts.agent, repo: parts.repo, severity: 'high', where: `live line ${line.id}`, what: describeRed(line, v.live.runs[line.id]!), line: line.id });
+            record.append('finding', { id, place, launch: launch.id, node, agent: parts.agent, repo: parts.repo, severity: 'high', where: `live line ${line.id}`, what: describeRed(line, v.live.runs[line.id]!, record.pass().findLast((e) => e.event === 'live-ran' && e.line === line.id)!.n), line: line.id });
             record.append('verdict', { id, verdict: 'holds' });
           });
           record.append('checked', { node, agent: parts.agent, repo: parts.repo });

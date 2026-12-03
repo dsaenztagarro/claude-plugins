@@ -61,9 +61,8 @@ export const accessRefusal = (line: Pick<LiveLine, 'id' | 'role' | 'access'>, ro
     ? `${line.id} writes to ${line.role}, which relay.json declares read-only at the base: nothing was run`
     : null;
 
-/** What a red line says, for the finding a fixer is handed. */
-export function describeRed(line: LiveLine, run: LiveRun): string {
+/** What a red line says, for the finding a fixer is handed and the pull request publishes: never what the target printed, only where that is kept. */
+export function describeRed(line: LiveLine, run: LiveRun, n: number): string {
   const got = run.exits.length === line.run.length ? `exit ${run.exits.at(-1)}` : `exit ${run.exits.at(-1)} before the last command`;
-  const out = run.stdout.trim().split('\n').slice(-3).join(' | ').slice(0, 300);
-  return `${line.title}: expected exit ${line.expect.exit} with stdout matching /${line.expect.stdout}/, got ${got}${out ? `, stdout ${JSON.stringify(out)}` : ''}`;
+  return `${line.title}: expected exit ${line.expect.exit} with stdout matching /${line.expect.stdout}/, got ${got}; the run is in live.${n}.json`;
 }
