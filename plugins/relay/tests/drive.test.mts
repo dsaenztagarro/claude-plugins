@@ -7,6 +7,7 @@
 // when work is unverified. Without these a drive would merge on an agent's
 // say-so, or build on past a ticket nobody could verify.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, expect, test, vi } from 'vitest';
@@ -370,7 +371,7 @@ const ENV = { ...process.env, STAGING: 'https://staging.example.test' };
 
 describe('a drive\'s live checks', () => {
   /** A ticket whose design the drive posted, run, approved, published green on its live line and merged. */
-  async function merged(command: string, flags: string[] = []) {
+  async function merged(command: string, flags: string[] = [], merge = true) {
     const body = liveBody(command);
     const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body }] }] }, { env: ENV, files: { 'relay.json': LIVE_CONTRACT }, flags });
     const lines = design(body).live;
@@ -382,6 +383,7 @@ describe('a drive\'s live checks', () => {
     commit(t.worktree, 'a.txt');
     publishedAt({ record: t.record, worktree: t.worktree } as any);
     expect(runLine(t.record, 'L1', ENV)).toMatchObject({ state: 'green' });
+    if (!merge) return { b, t, body };
     const done = await call(['merge', ROADMAP, A], b.s.session, b.deps);
     expect(done.code, done.err).toBe(0);
     return { b, t, body };
@@ -406,6 +408,18 @@ describe('a drive\'s live checks', () => {
     expect((await call(['resume', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
     expect((await call(['approve', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
     expect(view(find(b.s.session, A)!).live.approval).toMatchObject({ digest: liveDigest(lines), by: `relay:drive ${ROADMAP}` });
+  });
+
+  test('a live line that runs red on the published head after publishing holds the ticket off its epic branch', async () => {
+    const flag = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'relay-red-')), 'red');
+    const { b, t } = await merged(`test ! -e ${flag} && echo ok`, [], false);
+    const tip = git(b.s.origin, 'rev-parse', t.record.baseBranches.api!);
+    fs.writeFileSync(flag, '');
+    expect(runLine(t.record, 'L1', ENV)).toMatchObject({ state: 'red' });
+    const refused = await call(['merge', ROADMAP, A], b.s.session, b.deps);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toMatch(/live/);
+    expect(git(b.s.origin, 'rev-parse', t.record.baseBranches.api!)).toBe(tip);
   });
 
   test('an epic\'s live checks run again on its head, each as its ticket\'s run approved them', async () => {
