@@ -18,6 +18,7 @@ import { estimate, next, nextStep, run as runTicket, signals } from '../scripts/
 import { driveView } from '../scripts/run/drive-view.mts';
 import { findEpicPull, pullState, type Gh } from '../scripts/run/forge-write.mts';
 import { GitFailure, pushTo, remoteTip } from '../scripts/run/git.mts';
+import { args } from '../scripts/run/lifecycle.mts';
 import { shellWord } from '../scripts/run/model.mts';
 import { FormatRefused, drives, find, findDrive } from '../scripts/run/record.mts';
 import { liveDigest } from '../scripts/run/rules/live.mts';
@@ -461,6 +462,26 @@ describe('a drive\'s live checks', () => {
     expect((await call(['resume', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
     expect((await call(['approve', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
     expect(view(find(b.s.session, A)!).live.approval).toMatchObject({ digest: liveDigest(lines), by: `relay:drive ${ROADMAP}` });
+  });
+
+  test('a drive\'s run names drive.mts approve for its live checks, never approve-live', async () => {
+    const body = liveBody('echo ok');
+    const lines = design(body).live;
+    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body }] }] }, { env: ENV, files: { 'relay.json': LIVE_CONTRACT } });
+    b.record.append('posted', { ticket: A, digest: liveDigest(lines), lines: {} });
+    audited(b.record, E1);
+    const t = await startTicket(b, A);
+    fs.writeFileSync(t.record.paths.brief, body);
+    let refusal = '';
+    try {
+      args(t.record, '/plugin/scripts');
+    } catch (error) {
+      refusal = (error as Error).message;
+    }
+    expect(refusal).toContain(`drive.mts approve ${at} ${shellWord(A)}`);
+    expect(refusal).not.toContain('approve-live');
+    expect((await call(['approve', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
+    expect(() => args(find(b.s.session, A)!, '/plugin/scripts')).not.toThrow();
   });
 
   test('a live line that runs red on the published head after publishing holds the ticket off its epic branch', async () => {

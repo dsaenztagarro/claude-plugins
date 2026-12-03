@@ -10,6 +10,9 @@
 //
 // relay builds one ticket at a time, from the design a person signed off on
 // it: a `## Design` section of its description with a `**Signed off:**` line.
+// A design a drive wrote carries `**Autonomous:**` instead, and wins over a
+// sign-off beside it: it builds only under its open drive, while that drive is
+// building the ticket. A drive takes a roadmap or an epic, which a build refuses.
 // Its refusals name relay's own commands, so this module is relay's, while the
 // adapters behind the ports are the sdlc plugin's.
 import { execFileSync } from 'node:child_process';
@@ -28,7 +31,9 @@ const LIVE_CHECKS = /^#{3,4}\s+Live checks\s*$([\s\S]*?)(?=^#{1,4}\s|(?![\s\S]))
 const KIND = /^\s*(?:[-*]\s*)?\*\*Kind:\*\*\s*(story|bug)\b/im;
 
 export type Mode = 'checkout' | 'workspace';
-export type Purpose = 'build' | 'design' | 'any';
+export type Purpose = 'build' | 'design' | 'drive' | 'any';
+/** The drive a build runs under: whether it is open, and the tickets it is building. */
+export interface UnderDrive { roadmap: string; open: boolean; building: string[] }
 export interface Ports { trackers: Tracker[]; forge: Forge }
 
 export interface ResolvedTicket {
@@ -257,7 +262,7 @@ function projectRepo(cwd: string, tracker: Tracker, project: string, forge: Forg
   return { repo: repoOf(folder, forge), folder };
 }
 
-export async function resolve(arg: string, options: { cwd: string; for?: Purpose } & Ports): Promise<ResolvedTicket> {
+export async function resolve(arg: string, options: { cwd: string; for?: Purpose; drive?: UnderDrive } & Ports): Promise<ResolvedTicket> {
   const { cwd, forge } = options;
   const ports: Ports = { trackers: options.trackers, forge };
   const { tracker, id } = await identify(arg, cwd, ports);
@@ -273,18 +278,29 @@ export async function resolve(arg: string, options: { cwd: string; for?: Purpose
     repositories: repositories(home.repo, ticket.body), design: design(ticket.body), body: ticket.body,
   };
 
-  const command = options.for === 'design' ? '/relay:design' : '/relay:build';
+  const command = options.for === 'design' ? '/relay:design' : options.for === 'drive' ? '/relay:drive' : '/relay:build';
+  const verb = options.for === 'design' ? 'design' : options.for === 'drive' ? 'drive' : 'build';
   if (resolved.kind === 'pr') {
     const closes = (await forge.closes(place!)).map((closed) => refOf(cwd, closed, ports));
     const tickets = closes.map((closed) => `${command} ${closed}`).join(' or ');
     throw new Error(`${ref} is a pull request, and relay works on a ticket${tickets ? `: ${tickets}` : ''}`);
   }
-  const children = (await tracker.children(id)).map((child) => refOf(cwd, child.id, ports));
+  const children = options.for === 'drive' ? [] : (await tracker.children(id)).map((child) => refOf(cwd, child.id, ports));
   if (children.length) {
     throw new Error(`${ref} is an epic, and relay takes one ticket at a time: ${children.map((child) => `${command} ${child}`).join(', ')}`);
   }
-  if (resolved.state === 'closed') throw new Error(`${ref} is closed: nothing to ${options.for === 'design' ? 'design' : 'build'}`);
-  if (options.for === 'build' && resolved.design.signedOff === null) {
+  if (resolved.state === 'closed') throw new Error(`${ref} is closed: nothing to ${verb}`);
+  if (options.for === 'build' && resolved.design.autonomous !== null) {
+    const line = resolved.design.autonomous;
+    const owner = /^relay:drive\s+(\S+?),/.exec(line)?.[1] ?? '<roadmap>';
+    const under = options.drive;
+    if (!under) {
+      throw new Error(`${ref}'s design is autonomous (${line}): it is built by its drive, /relay:drive ${owner}, and a person makes it theirs by replacing the **Autonomous:** line with **Signed off:**`);
+    }
+    if (!under.open || !under.building.includes(id)) {
+      throw new Error(`${ref}'s design is autonomous (${line}): under the drive ${under.roadmap} it builds only while that drive is open and building ${ref}`);
+    }
+  } else if (options.for === 'build' && resolved.design.signedOff === null) {
     throw new Error(`${ref} has no signed-off design: /relay:design ${ref} writes one, and a person signs it off`);
   }
   return resolved;

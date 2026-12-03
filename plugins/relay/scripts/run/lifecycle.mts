@@ -80,7 +80,10 @@ const handed = (f: Finding) => ({ id: f.id, node: f.node, agent: f.agent, repo: 
 function liveRefusal(record: RunRecord, live: LiveLine[]): string | null {
   if (!live.length) return null;
   const { approval: approved } = view(record).live;
-  const show = `\`item.mts live --brief ${shellWord(record.paths.brief)}\` shows them, \`run-record.mts approve-live ${shellWord(record.key)} <digest>\` approves them`;
+  const approves = record.drive === null
+    ? `\`run-record.mts approve-live ${shellWord(record.key)} <digest>\` approves them`
+    : `\`drive.mts approve ${shellWord(record.drive)} ${shellWord(record.key)}\` approves them from what the drive posted`;
+  const show = `\`item.mts live --brief ${shellWord(record.paths.brief)}\` shows them, ${approves}`;
   if (!approved) return `the live checks of ${record.key} were never approved: ${show}`;
   if (approved.digest === liveDigest(live)) return null;
   const was = approved.lines;

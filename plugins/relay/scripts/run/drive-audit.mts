@@ -11,7 +11,8 @@
 import fs from 'node:fs';
 import { repositories } from '../resolver.mts';
 import { probeAt } from '../live.mts';
-import { next, nextStep, trackerOf, type Deps } from './drive.mts';
+import { liveBody, next, nextStep, trackerOf, type Deps } from './drive.mts';
+import { decisionsBody as renderDecisions } from './drive-render.mts';
 import { driveView, type DriveView, type EpicView, type PointView } from './drive-view.mts';
 import { defaultBranch, remoteTip, revParse } from './git.mts';
 import { Refused } from './lifecycle.mts';
@@ -33,9 +34,8 @@ export function brief(drive: DriveRecord, id: string, body: string): string {
 /** The epic's repositories' clones and the commit each ticket's `relay.json` is read at: the epic branch's tip, or the default branch before there is one. */
 async function sitesOf(drive: DriveRecord, epic: EpicView, ticket: string, deps: Deps) {
   const tracker = trackerOf(ticket, deps.ports);
-  const item = await tracker.lookup(ticket);
-  if (!item) throw new Refused(`${tracker.name} has no ticket ${ticket}`);
-  return repositories(tracker.place(ticket)?.repo ?? null, item.body).map((repo) => {
+  const body = await liveBody(drive, ticket, deps);
+  return repositories(tracker.place(ticket)?.repo ?? null, body).map((repo) => {
     const name = repo.split('/').pop()!;
     const where = deps.locate(repo);
     const clone = ensureClone(where.url, cloneDir(drive.folder, name), where.checkout);
@@ -64,25 +64,25 @@ export async function auditArgs(drive: DriveRecord, epic: EpicView, deps: Deps) 
   const remaining = epic.audit.facts.remaining;
   return {
     epic: epic.id, title: epic.title, doneWhen: epic.doneWhen,
-    tickets: await Promise.all(epic.counted.map(async (t) => {
-      const item = await trackerOf(t.id, deps.ports).lookup(t.id);
+    tickets: await Promise.all(epic.counted.filter((t) => t.state !== 'blocked').map(async (t) => {
+      const body = await liveBody(drive, t.id, deps);
       const own = remaining.filter((l) => l.ticket === t.id).map((l) => ({ id: l.line, title: l.title, digest: l.digest, probe: l.probe }));
       const built = own.length ? [] : epic.audit.facts.lines.filter((l) => l.ticket === t.id).map((l) => ({ id: l.line, title: '(already built)', digest: 'built', probe: null }));
-      return { id: t.id, brief: brief(drive, t.id, item?.body ?? ''), lines: [...own, ...built] };
+      return { id: t.id, brief: brief(drive, t.id, body), lines: [...own, ...built] };
     })),
   };
 }
 
 export async function navigateArgs(drive: DriveRecord, v: DriveView, epic: EpicView, reason: string, crossed: string[], deps: Deps) {
   const repos = Object.entries(epic.branches).map(([name, branch]) => ({ name, clone: cloneDir(drive.folder, name), branch }));
-  const body = async (id: string) => brief(drive, id, (await trackerOf(id, deps.ports).lookup(id))?.body ?? '');
+  const body = async (id: string) => brief(drive, id, await liveBody(drive, id, deps));
   const decisions = v.terms.decisions;
   return {
     epic: epic.id, title: epic.title, reason, crossed, repos,
     heads: Object.fromEntries(repos.map((r) => [r.name, remoteTip(r.clone, r.branch) ?? ''])),
     plan: await body(epic.id),
-    designs: await Promise.all(epic.counted.filter((t) => !['merged', 'done'].includes(t.state)).map(async (t) => ({ id: t.id, brief: await body(t.id) }))),
-    decisions: decisions ? { id: decisions, brief: await body(decisions) } : null,
+    designs: await Promise.all(epic.counted.filter((t) => !['merged', 'done', 'blocked'].includes(t.state)).map(async (t) => ({ id: t.id, brief: await body(t.id) }))),
+    decisions: decisions ? { id: decisions, brief: brief(drive, decisions, renderDecisions(v)) } : null,
   };
 }
 
