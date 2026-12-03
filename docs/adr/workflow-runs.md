@@ -184,7 +184,7 @@ A re-plan is a decision applied through the tracker: `drive.mts replan` prints e
 A ticket the drive closed as superseded is `superseded`, never `done`: the epic merge skips it, and neither the done-when mapping nor the midpoint counts it.
 Once a write is read back the drive reads the tracker again, and the audit runs again before another ticket builds.
 Whether a review covers an epic's heads is `rules/merge.mts`' to answer, and `nextStep` asks it; a source test refuses any other file comparing heads.
-Every verb added here that writes (`probe`, `replan`, `posted`) is refused to plugin agents by the allowlist of read-only verbs.
+Every verb added here that writes (`probe`, `replan`) and the write form of `posted` are refused to plugin agents by the allowlist of read-only verbs.
 A decision to let a manual step through as accepted, or to run the navigator after every merge, was rejected: the first makes the autonomy check a label, the second spends an agent per ticket for a pattern that crosses a threshold once.
 
 ### A run posts its status on the ticket when it closes
