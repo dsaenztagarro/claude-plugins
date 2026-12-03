@@ -166,9 +166,11 @@ Signing each fact was rejected, since the session can read any key the scripts c
 
 ### A drive builds only from text whose writers may write
 
-A ticket's text steers the designer that writes and approves the live commands a drive then runs with a person's whole environment, so the drive designs and builds only a ticket whose author, and every editor of its body over the whole edit history, may write: `admin` or `write` on every repository the ticket touches on GitHub, Edit Issues on the issue on Jira.
+A ticket's text steers the designer that writes and approves the live commands a drive then runs with a person's whole environment, so the drive designs and builds only a ticket whose author, and every editor of its body over the whole edit history, may write: `admin` or `write` on the repository its issue lives in and on every repository its `## Repositories` section lists on GitHub, Edit Issues on the issue on Jira.
+The home repository is always judged beside the listed ones, because an issue's text gains authority where it is filed, and anyone can open an issue on a public repository; judging only the listed repositories would let an outsider who administers their own repository pass by listing only it.
+Refusing listed repositories outside the roadmap's owner was rejected: it would refuse a legitimate cross-owner ticket.
 The same holds for its epic's body (the roadmap's, when the roadmap is the epic), and an epic that fails refuses each of its tickets; any other ticket is a refused point that blocks only that ticket.
-`rules/intake.mts` alone decides, and a source test refuses any other file that does.
+`rules/intake.mts` alone decides, and computes which repositories are judged (`judgedRepos`), and a source test refuses any other file that does.
 An actor the rule cannot judge (a deleted user, a missing editor, a bot or app, a changelog entry with no author) refuses its ticket, and a read the tracker refuses (401, 403, a missing permission) stops the drive with the tracker's reason, since a drive that guessed at what it could not read would build from whoever it could not name.
 
 The facts come through two Tracker reads, `actors` and `mayWrite`, which sit in both plugins' adapters and are tested in `sdlc`'s suite so the copies stay identical: GitHub reads the issue's author and its `userContentEdits` page by page, and each repository's collaborator permission; Jira reads the creator, the changelog's `description` entries and the users who hold Edit Issues on the issue.

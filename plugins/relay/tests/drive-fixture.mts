@@ -31,11 +31,13 @@ export interface SpecTicket { id: string; title?: string; blockers?: string[]; s
  * test edits them after the drive synced.
  */
 export interface Spec {
-  epics: { id: string; doneWhen?: string[]; tickets: SpecTicket[] }[];
+  epics: { id: string; doneWhen?: string[]; body?: string; tickets: SpecTicket[] }[];
   people?: Record<string, Actor[]>;
   /** An actor's access: everywhere, nowhere, or on the repositories listed. */
   writers?: Record<string, boolean | string[]>;
   refused?: string[];
+  /** Every permission read, as the repositories it asked about. */
+  asked?: string[][];
 }
 
 const doneWhenBody = (lines: string[] = []) => (lines.length ? `## Done when\n\n${lines.map((l) => `- [ ] ${l}`).join('\n')}\n` : '');
@@ -53,11 +55,12 @@ export function tracker(spec: Spec): Tracker {
     lookup: async (id) => {
       const ticket = tickets().find((t) => t.id === id);
       const epic = spec.epics.find((e) => e.id === id);
-      return { kind: 'issue', state: state(id), body: ticket ? ticket.body ?? DESIGNED : epic ? doneWhenBody(epic.doneWhen) : DESIGNED };
+      return { kind: 'issue', state: state(id), body: ticket ? ticket.body ?? DESIGNED : epic ? epic.body ?? doneWhenBody(epic.doneWhen) : DESIGNED };
     },
-    children: async (id) => (id === ROADMAP ? spec.epics.map((e) => child(e.id, doneWhenBody(e.doneWhen))) : spec.epics.find((e) => e.id === id)?.tickets.map((t) => child(t.id, t.body ?? DESIGNED)) ?? []),
+    children: async (id) => (id === ROADMAP ? spec.epics.map((e) => child(e.id, e.body ?? doneWhenBody(e.doneWhen))) : spec.epics.find((e) => e.id === id)?.tickets.map((t) => child(t.id, t.body ?? DESIGNED)) ?? []),
     actors: async (id) => spec.people?.[id] ?? [{ id: 'dev', kind: 'user' }],
     mayWrite: async (_id, actor, repos) => {
+      spec.asked?.push(repos);
       if (spec.refused?.includes(actor)) throw new Error('HTTP 403: Resource not accessible by personal access token');
       const access = spec.writers?.[actor] ?? true;
       return typeof access === 'boolean' ? access : repos.every((repo) => access.includes(repo));
