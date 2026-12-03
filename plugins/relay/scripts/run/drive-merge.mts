@@ -26,21 +26,27 @@ export function mergeTicket(drive: DriveRecord, id: string): string[] {
   if (ticket.state !== 'published') throw new Refused(`${id} is ${ticket.state}${ticket.why ? ` (${ticket.why})` : ''}, and only a published ticket merges`);
   const record = drive.run(ticket.runKey!)!;
   const rv = runView(record);
+  const epicBranches = v.epics.find((e) => e.id === ticket.epic)!.branches;
   const repos = rv.repos.map((repo) => {
     const published = rv.published.find((p) => p.repo === repo.name);
+    const clone = cloneDir(drive.folder, repo.name);
+    const branch = epicBranches[repo.name] ?? '';
     return {
       repo,
-      clone: record.sources[repo.name]!,
-      branch: record.baseBranches[repo.name]!,
+      clone,
+      branch,
       facts: {
+        placed: branch !== '' && record.sources[repo.name] === clone && record.baseBranches[repo.name] === branch,
         name: repo.name, published: published?.head ?? null, draft: published?.draft ?? false,
         current: fs.existsSync(repo.worktree) ? head(repo.worktree) : published?.head ?? '',
         gate: rv.latest?.heads?.[repo.name] ?? null, gateGreen: rv.latest?.green === true, base: repo.base,
-        tip: remoteTip(record.sources[repo.name]!, record.baseBranches[repo.name]!),
+        tip: branch === '' ? null : remoteTip(clone, branch),
       },
     };
   });
   const decision = ticketMerge({
+    driven: record.drive === drive.roadmap,
+    started: ticket.repos,
     closed: rv.ended === 'closed',
     repos: repos.map((r) => r.facts),
     liveGreen: rv.live.settled && rv.live.lines.every((l) => rv.live.state[l.id] === 'green'),

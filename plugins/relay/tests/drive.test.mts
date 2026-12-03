@@ -106,8 +106,8 @@ describe('what is next', () => {
   });
 });
 
-const green = (name = 'api'): RepoFacts => ({ name, published: 'p1', draft: false, current: 'p1', gate: 'p1', gateGreen: true, base: 'b0', tip: 'b0' });
-const ready = (over: Partial<TicketFacts> = {}): TicketFacts => ({ closed: true, repos: [green()], liveGreen: true, blocking: [], ...over });
+const green = (name = 'api'): RepoFacts => ({ name, published: 'p1', draft: false, current: 'p1', gate: 'p1', gateGreen: true, base: 'b0', tip: 'b0', placed: true });
+const ready = (over: Partial<TicketFacts> = {}): TicketFacts => ({ closed: true, driven: true, started: ['api'], repos: [green()], liveGreen: true, blocking: [], ...over });
 
 describe('the merge rule', () => {
   test('a ticket merges only green on HEAD with its live checks, no blocking finding, not a draft, and the epic tip at its base', () => {
@@ -119,6 +119,9 @@ describe('the merge rule', () => {
     expect(refused({ repos: [{ ...green(), current: 'p2' }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/moved/)] });
     expect(refused({ repos: [{ ...green(), gate: 'p0' }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/gate/)] });
     expect(refused({ repos: [{ ...green(), gateGreen: false }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/gate/)] });
+    expect(refused({ driven: false })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/not a run of this drive/)] });
+    expect(refused({ started: ['api', 'web'] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/repositories/)] });
+    expect(refused({ repos: [{ ...green(), placed: false }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/api.*epic branch and clone/)] });
     expect(refused({ liveGreen: false })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/live/)] });
     expect(refused({ blocking: ['F2'] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/F2/)] });
     expect(refused({ repos: [{ ...green(), tip: 'elsewhere' }] })).toMatchObject({ verdict: 'conflict', reasons: [expect.stringMatching(/api: the epic branch is at elsewhere/)] });
@@ -233,10 +236,11 @@ async function begin(spec: Spec, over: { env?: NodeJS.ProcessEnv; flags?: string
 }
 
 /** The ticket's run started from the line the drive printed, and its worktrees cut. */
-async function startTicket(b: Awaited<ReturnType<typeof begin>>, ticket: string) {
+async function startTicket(b: Awaited<ReturnType<typeof begin>>, ticket: string, edit: (line: string) => string = (line) => line) {
   const printed = await call(['run', ROADMAP, ticket], b.s.session, b.deps);
   expect(printed.code, printed.err).toBe(0);
-  expect(quiet(() => recordMain(parse(printed.out.trim()), b.s.session))).toBe(0);
+  printed.out = edit(printed.out.trim());
+  expect(quiet(() => recordMain(parse(printed.out), b.s.session))).toBe(0);
   expect(quiet(() => recordMain(['worktrees', ticket], b.s.session))).toBe(0);
   const record = find(b.s.session, ticket)!;
   return { record, worktree: path.join(record.paths.ws, 'api'), clone: record.sources.api!, line: printed.out.trim() };
@@ -351,6 +355,25 @@ describe('merging a ticket', () => {
     expect(v.tickets[0]!.state).toBe('blocked');
     expect(v.stopped).toMatch(/order conflict.*api/);
     expect(fs.existsSync(m.worktree)).toBe(true);
+  });
+
+  test('a run started on other terms than the drive printed is never merged, and nothing reaches the default branch', async () => {
+    const tampered: [string, (line: string) => string][] = [
+      ['a base branch of its own', (line) => line.replace(/relay-epic\/[^\s']+/, 'MAIN')],
+      ['no drive', (line) => line.replace(/--drive \S+/, '')],
+    ];
+    for (const [, edit] of tampered) {
+      const b = await begin(one);
+      const line = (l: string) => edit(l).replace('MAIN', b.s.branch);
+      const t = await startTicket(b, A, line);
+      commit(t.worktree, 'x.txt');
+      publishedAt({ record: t.record, worktree: t.worktree } as any);
+      const main = git(b.s.origin, 'rev-parse', b.s.branch);
+      const refused = await call(['merge', ROADMAP, A], b.s.session, b.deps);
+      expect(refused.code).toBe(1);
+      expect(refused.err).toMatch(/not a run of this drive|epic branch and clone/);
+      expect(git(b.s.origin, 'rev-parse', b.s.branch)).toBe(main);
+    }
   });
 
   test('a draft or an unfinished run never merges', async () => {
