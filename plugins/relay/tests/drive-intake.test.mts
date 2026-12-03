@@ -12,6 +12,7 @@ import { decisionsBody } from '../scripts/run/drive-render.mts';
 import { findDrive } from '../scripts/run/record.mts';
 import { ROADMAP, beginDrive, call, fakeGh, scene, type Spec } from './drive-fixture.mts';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const [E1, A, B, DECISIONS] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#9'];
 const PLAIN = 'A ticket with no design yet.\n';
@@ -111,6 +112,15 @@ describe('what a drive designs and builds', () => {
     expect(out.code).toBe(1);
     expect(out.err).toMatch(/Resource not accessible/);
     expect(locked.view().stopped).toMatch(/the tracker refused a read.*Resource not accessible/);
+  });
+});
+
+describe('what the drive agents read', () => {
+  test('every drive agent that can reach the tracker is told to read no comments', () => {
+    const agents = path.resolve(import.meta.dirname, '..', 'agents');
+    const told = ['designer', 'clarifier', 'decider', 'epic-reviewer', 'navigator', 'verification-auditor']
+      .filter((name) => !/read no comments/i.test(fs.readFileSync(path.join(agents, `${name}.md`), 'utf-8')));
+    expect(told).toEqual([]);
   });
 });
 

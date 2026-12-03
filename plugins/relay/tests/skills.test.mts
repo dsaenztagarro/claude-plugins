@@ -21,7 +21,7 @@ const scriptsNamed = (text: string) => [...new Set([
 const pluginNames = (text: string) => [...new Set([...text.matchAll(new RegExp(`\\b${PLUGIN}:([\\w-]+)`, 'g'))].map((m) => m[1]!))];
 
 test('every script, agent and workflow a skill names exists', () => {
-  expect(skills.map((s) => s.name).sort()).toEqual(['build', 'design']);
+  expect(skills.map((s) => s.name).sort()).toEqual(['build', 'design', 'drive']);
   const build = skills.find((s) => s.name === 'build')!.text;
   expect(scriptsNamed(build)).toEqual(expect.arrayContaining(['item.mts', 'run-record.mts', 'gate.mts']));
   expect(pluginNames(build)).toEqual(expect.arrayContaining(['build-nodes', 'planner', 'verifier']));
@@ -61,4 +61,40 @@ test('the build skill\'s legs are the record\'s', () => {
   const section = /^## The legs$([\s\S]*?)(?=^## )/m.exec(build)?.[1] ?? '';
   const rows = [...section.matchAll(/^\| `(\w+)` \|.*\| (?:`(\w+)`|—) \|$/gm)].map((m) => [m[1], m[2] ?? null]);
   expect(rows).toEqual(LEGS.map((leg) => [leg, CHECKPOINT_AFTER[leg] ?? null]));
+});
+
+test('the drive skill names drive.mts and the drive-nodes workflow and spells no branch', () => {
+  const drive = skills.find((s) => s.name === 'drive')!.text;
+  expect(scriptsNamed(drive)).toEqual(expect.arrayContaining(['drive.mts', 'item.mts', 'run-record.mts']));
+  expect(pluginNames(drive)).toContain('drive-nodes');
+  expect(drive).toMatch(/run-record\.mts worktrees '<ticket>'/);
+  expect(drive).not.toMatch(/\bgit\b[^\n]*\bworktree\s+(?:add|remove|prune)|\bgit\s+(?:push|merge|checkout|branch)\b|\bgh\s+pr\s+(?:create|merge)\b/);
+});
+
+test('every verb the drive skill runs is one drive.mts has, and every step next names has a row', () => {
+  const drive = skills.find((s) => s.name === 'drive')!.text;
+  const script = fs.readFileSync(path.join(plugin, 'scripts', 'drive.mts'), 'utf-8');
+  const has = new Set([...script.matchAll(/case '([\w-]+)'/g)].map((m) => m[1]!).concat('start'));
+  const verbs = [...new Set([...drive.matchAll(/drive\.mts ([a-z][\w-]*)/g)].map((m) => m[1]!))];
+  expect(verbs.filter((verb) => !has.has(verb))).toEqual([]);
+  const table = /^\| `next` names[\s\S]*?(?=^A leg is run)/m.exec(drive)?.[0] ?? '';
+  const steps = ['launch', 'ingest', 'clarify', 'decide', 'design', 'post', 'review', 'probe', 'audit', 'replan', 'navigate', 'sync', 'run', 'build', 'merge', 'epic-pr', 'merge-epic', 'resume', 'stop', 'end'];
+  expect(steps.filter((step) => !table.includes(`\`${step}\``))).toEqual([]);
+});
+
+test('a drive\'s run takes the steps of its start in order: worktrees, the brief, then the drive\'s approval', () => {
+  const drive = skills.find((s) => s.name === 'drive')!.text;
+  const at = (word: string) => drive.indexOf(word);
+  expect(at('run-record.mts worktrees')).toBeGreaterThan(0);
+  expect(at('--for build --drive')).toBeGreaterThan(at('run-record.mts worktrees'));
+  expect(at('drive.mts approve')).toBeGreaterThan(at('--for build --drive'));
+  expect(drive).toMatch(/`run-record\.mts approve-live` is refused on a drive's run/);
+});
+
+test('the build skill\'s section for a drive leaves intake, start, approval and merging to the drive', () => {
+  const build = skills.find((s) => s.name === 'build')!.text;
+  const section = /^## Under a drive$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(build)?.[1] ?? '';
+  expect(section).toMatch(/drive\.mts merge/);
+  expect(section).toMatch(/drive\.mts next/);
+  expect(section).toMatch(/Closes/);
 });
