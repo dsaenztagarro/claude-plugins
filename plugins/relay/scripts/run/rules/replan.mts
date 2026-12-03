@@ -35,6 +35,9 @@ export const touched = (p: Replan): string[] => [...new Set([...p.supersede.map(
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
+/** A title is printed into a command the session runs: one line, with nothing a shell expands. */
+const UNSAFE_TITLE = /[\u0000-\u001f\u007f`$]/;
+
 const FORGED = /\*\*Signed off:\*\*/;
 
 /** Where the plan breaks a rule, in words. */
@@ -66,6 +69,7 @@ export function replanProblems(p: Replan, tickets: ReadonlyMap<string, PlanTicke
     if (t && !sameSet(repositories(t.home, a.body), t.repos)) problems.push(`${a.ticket} would touch other repositories than ${t.repos.join(', ')}, which a re-plan never changes`);
   }
   for (const c of p.create) {
+    if (UNSAFE_TITLE.test(c.title)) problems.push(`the title ${JSON.stringify(c.title)} holds a control character, a backtick or a $, which a title never does`);
     if (FORGED.test(c.body)) problems.push(`the ticket "${c.title}" holds a sign-off line, which only a person writes`);
     for (const repo of repositories(null, c.body)) if (!touching.has(repo)) problems.push(`the ticket "${c.title}" names ${repo}, which no ticket of this roadmap touches`);
     for (const id of c.blocks) {
