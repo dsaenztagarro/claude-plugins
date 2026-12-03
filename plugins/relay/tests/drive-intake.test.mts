@@ -176,6 +176,21 @@ describe('the decisions ticket', () => {
     expect((await apart.sync()).code).toBe(0);
   });
 
+  test('a decisions ticket stops the drive under the roadmap or under an epic, in a flat roadmap and a nested one', async () => {
+    const shapes: [string, Spec, string][] = [
+      ['nested, under an epic', { epics: [{ id: E1, tickets: [{ id: A }, { id: DECISIONS }] }] }, E1],
+      ['nested, under the roadmap', { epics: [{ id: E1, tickets: [{ id: A }] }, { id: DECISIONS, tickets: [] }] }, ROADMAP],
+      ['flat, under the roadmap', { epics: [{ id: A, tickets: [] }, { id: DECISIONS, tickets: [] }] }, ROADMAP],
+    ];
+    for (const [shape, spec, parent] of shapes) {
+      const d = await started(spec, ['--decisions', DECISIONS]);
+      const out = await d.sync();
+      expect(out.code, shape).toBe(1);
+      expect(out.err, shape).toMatch(new RegExp(`${DECISIONS} is the decisions ticket and a child of ${parent}: remove the link`));
+      expect(d.view().synced, shape).toBe(false);
+    }
+  });
+
   test('the navigator is handed the decisions as the record renders them, never the tracker\'s body', async () => {
     const b = await beginDrive({ epics: [{ id: E1, tickets: [{ id: A }, { id: B }] }] }, ['--decisions', DECISIONS]);
     b.record().append('merged', { ticket: A, epic: E1, heads: {} });
