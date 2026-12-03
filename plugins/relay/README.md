@@ -51,6 +51,8 @@ A line passes only on a recorded run on the current HEAD whose output matches it
 A red line is a finding the fix rounds take and recheck by running it again.
 A line red by its environment — a role with no target, a missing tool, a failing setup or teardown, a write on a read-only role — goes to no fixer.
 A command declared `read` is not sandboxed, so a read-only role should be given read-only credentials.
+The commands run only as you approved them: `/relay:build` shows every `run:` command verbatim before the run starts and asks, and the approval is pinned by the digest of the lines in the run's record, never in the ticket.
+An edit to the ticket's live checks after the approval stops the run, and a design with live checks and no approval does not launch; the commands run with your whole environment, which is why they are shown.
 A red line with no round left, or red by its environment, publishes the pull request as a draft with the line under Still open.
 
 `relay.json` declares what the lines run against, and is read at the run's base:

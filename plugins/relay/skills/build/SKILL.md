@@ -50,6 +50,7 @@ Say what the run costs before it starts: a planner, a test-author or implementer
 
 - `run-record.mts start <key> --kind <design.kind> [--straight] [--rounds N] --source <name>=<checkout>...`, with the ticket's `id` as the key and one `--source` per repository, `<name>` being the repository's name without its owner and `<checkout>` its checkout in the session's folder; it prints the run's folder and the branch its worktrees are cut on, one per pass.
 - `item.mts resolve --for build <argument> --brief <run folder>/brief.md`: the ticket as the run read it, its design included, which every agent is handed.
+- **The live checks run only as you approve them.** `item.mts live --brief <run folder>/brief.md` prints each live line's role, access and every `run:` command verbatim, then `digest: <hex>`; with `no live checks`, nothing is asked. Show that output unedited and ask with `AskUserQuestion` whether these exact commands may run on this machine, with its whole environment. On yes, `run-record.mts approve-live <key> <digest>`; on no, stop. Never edit a printed command, and never take a digest from the ticket: `run-record.mts args` refuses a design whose live lines were never approved, or that differ from what was approved.
 
 ## 3. The worktrees
 

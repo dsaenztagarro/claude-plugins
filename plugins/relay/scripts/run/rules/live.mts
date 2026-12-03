@@ -10,8 +10,13 @@
 //                 missing, a setup or teardown failing, a write on a read-only
 //                 role. No change can fix it, so no fixer is sent
 //
+// A line runs only as a person approved it: the approval is the digest of the
+// parsed lines, so a change to any command, its order, its role or its access
+// is a line nobody approved.
+//
 // The workflow reads no file and takes none of this: the record and the
-// workflow's hooks ask it. It imports nothing.
+// workflow's hooks ask it. It imports only the hash.
+import crypto from 'node:crypto';
 
 export type Access = 'read' | 'write';
 
@@ -27,6 +32,14 @@ export interface LiveLine {
   run: string[];
   expect: { exit: number; stdout: string };
 }
+
+const approvable = (line: LiveLine) => ({ id: line.id, role: line.role, environment: line.environment, access: line.access, run: line.run, expect: line.expect });
+
+/** The SHA-256 of the lines' canonical JSON, a title apart: what an approver reads is what a run executes. */
+export const liveDigest = (lines: LiveLine[]): string => crypto.createHash('sha256').update(JSON.stringify(lines.map(approvable))).digest('hex');
+
+/** One digest per line, to name the lines that differ from what was approved. */
+export const lineDigests = (lines: LiveLine[]): Record<string, string> => Object.fromEntries(lines.map((line) => [line.id, liveDigest([line])]));
 
 /** Why a run could not be made, which no fixer can mend. */
 export interface Fault { kind: 'no-role' | 'refused' | 'no-target' | 'tool-missing' | 'environment-missing' | 'setup-failed' | 'teardown-failed'; detail: string }

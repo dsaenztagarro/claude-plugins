@@ -45,6 +45,8 @@ export interface Live {
   /** Whether the lines were taken from the brief: they are taken once, before the first launch. */
   recorded: boolean;
   lines: LiveLine[];
+  /** The developer's latest approval of the lines, by the digest of what they read; null until given. */
+  approval: { digest: string; by: string; lines: Record<string, string> } | null;
   /** Checks of the design that lack an oracle or a command: open points, never live checks. */
   openPoints: string[];
   state: Record<string, LineState>;
@@ -178,8 +180,10 @@ export function view(record: RunRecord): View {
     return [l.id, ran ? liveResult(record, ran.n) : null];
   }));
   const liveState = Object.fromEntries(liveLines.map((l) => [l.id, lineState(l, liveRuns[l.id]!, latest?.heads ?? null)]));
+  const approved = last('live-approved');
   const live: Live = {
-    recorded: liveFact !== undefined, lines: liveLines, openPoints: liveFact?.open ?? [], state: liveState, runs: liveRuns,
+    recorded: liveFact !== undefined, lines: liveLines,
+    approval: approved ? { digest: approved.digest, by: approved.by, lines: approved.lines ?? {} } : null, openPoints: liveFact?.open ?? [], state: liveState, runs: liveRuns,
     red: liveLines.filter((l) => liveState[l.id] === 'red'),
     environment: liveLines.filter((l) => liveState[l.id] === 'environment').map((line) => ({ line, fault: liveRuns[line.id]!.fault! })),
     settled: liveLines.every((l) => liveState[l.id] !== 'none'),

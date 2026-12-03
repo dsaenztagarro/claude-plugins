@@ -10,7 +10,7 @@ import type { PlanStep } from './run/answer-contract.mts';
 import { notes, stillOpen } from './run/findings.mts';
 import { GitFailure, defaultBranch, fetch, head } from './run/git.mts';
 import { ingest, type Workflow } from './run/ingest.mts';
-import { Refused, args, checkpoint, closeProblems, decide, dismiss, next, note, state } from './run/lifecycle.mts';
+import { Refused, approveLive, args, checkpoint, closeProblems, decide, dismiss, next, note, state } from './run/lifecycle.mts';
 import { KINDS, PLUGIN, ROUNDS_CAP, WORKFLOW, shellWord, type Kind } from './run/model.mts';
 import { publish } from './run/publish.mts';
 import { FormatRefused, checkRepoName, find, start, type RunRecord } from './run/record.mts';
@@ -26,7 +26,7 @@ const USAGE = `usage: run-record.mts <command> <key> ...
   cloned <key> <repo>=<base commit>...
   args <key> | ingest <key> | seal <key>
   checkpoint <key> plan|findings | note <key> <text> | dismiss <key> <id> <why>
-  decide <key> <id> <decision>
+  decide <key> <id> <decision> | approve-live <key> <digest>
   next <key> | state <key> | plan <key> | still-open <key> | notes <key> | status <key>
   publish <key> --title <title> <repo>=<body file>...
   close <key> [<still-open-file>] | abandon <key> <why>
@@ -85,7 +85,7 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
       return 0;
     }
     // The command line is a person's: a drive's decider is recorded by the drive's ingest alone.
-    if (['note', 'dismiss', 'decide'].includes(command) && rest.some((word) => word === '--by' || word.startsWith('--by='))) {
+    if (['note', 'dismiss', 'decide', 'approve-live'].includes(command) && rest.some((word) => word === '--by' || word.startsWith('--by='))) {
       return fail('run-record.mts takes no --by: an answer from the command line is the developer\'s', 2);
     }
     const record = find(cwd, key);
@@ -149,6 +149,12 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
         if (!id || !decision.length) break;
         decide(record, id.toUpperCase(), decision.join(' '), 'developer');
         out(`${id.toUpperCase()} decided; it is the fixer's to fix if a round is left, and stays under Still open until fixed.`);
+        return 0;
+      }
+      case 'approve-live': {
+        if (!/^[0-9a-f]{64}$/.test(rest[0] ?? '')) break;
+        approveLive(record, rest[0]!);
+        out(`The live checks of ${record.key} are approved as they stand: ${rest[0]}.`);
         return 0;
       }
       case 'next':

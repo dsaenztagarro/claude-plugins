@@ -62,6 +62,8 @@ An agent runs the lines but is trusted for nothing about them: the record raises
 Targets are read at the base, as the gate's contract is.
 `relay.json`'s `live` declares each role, its access and the variable naming its target, and an isolated environment's setup and teardown; the uncommitted `relay.local.json` supplies targets only and is refused whole if it sets a role's access, so a change or a machine cannot make a read-only role writable.
 `live.mts` refuses a write line on a read-only role before running anything.
+A line's commands run only as the approver read them: the approval is pinned in the record by the digest of the parsed lines, and `args` takes the lines from the brief only when their digest equals it.
+The ticket body is not trusted input, and a digest written in it was rejected because anyone who edits the body can recompute it.
 A command declared `read` is not sandboxed, so a read-only role should be given read-only credentials.
 Preflight checks both, and fails only for a role a line of the ticket names, saying of any other that it has no target.
 

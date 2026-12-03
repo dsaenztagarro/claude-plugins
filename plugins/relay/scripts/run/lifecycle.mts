@@ -12,6 +12,7 @@ import { design } from '../resolver.mts';
 import { stillOpen } from './findings.mts';
 import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWord, type By, type Checkpoint, type Leg } from './model.mts';
 import type { RunRecord } from './record.mts';
+import { lineDigests, liveDigest, type LiveLine } from './rules/live.mts';
 import { publication, type Publication } from './rules/publication.mts';
 import { GATE_LOOP, NO_ROUND, roundsLeftOf } from './rules/rounds.mts';
 import { remainingNodes, view, type Finding, type GateRound, type State } from './view.mts';
@@ -63,6 +64,28 @@ export function decide(record: RunRecord, id: string, decision: string, by: By):
 
 const handed = (f: Finding) => ({ id: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what, ...(f.decision === undefined ? {} : { decision: f.decision }) });
 
+/** Why the parsed live lines may not run, or null: they run only as the developer approved them, whatever the ticket says. */
+function liveRefusal(record: RunRecord, live: LiveLine[]): string | null {
+  if (!live.length) return null;
+  const { approval: approved } = view(record).live;
+  const show = `\`item.mts live --brief ${shellWord(record.paths.brief)}\` shows them, \`run-record.mts approve-live ${shellWord(record.key)} <digest>\` approves them`;
+  if (!approved) return `the live checks of ${record.key} were never approved: ${show}`;
+  if (approved.digest === liveDigest(live)) return null;
+  const was = approved.lines;
+  const now = lineDigests(live);
+  const changed = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((id) => was[id] !== now[id]);
+  return `the live checks of ${record.key} differ from what ${approved.by} approved: ${changed.join(' ') || 'their lines'}; ${show}`;
+}
+
+/** The developer's approval of the live lines the brief states, pinned by their digest; refused for a digest the brief does not hold. */
+export function approveLive(record: RunRecord, digest: string): void {
+  if (!fs.existsSync(record.paths.brief)) throw new Refused(`${record.key} has no brief to approve live checks of`);
+  const { live } = design(fs.readFileSync(record.paths.brief, 'utf-8'));
+  if (!live.length) throw new Refused(`${record.key} states no live checks: nothing to approve`);
+  if (liveDigest(live) !== digest) throw new Refused(`${digest} is not the digest of ${record.key}'s live checks as the brief states them: \`item.mts live --brief ${shellWord(record.paths.brief)}\` prints it`);
+  record.append('live-approved', { digest, lines: lineDigests(live), by: 'developer' });
+}
+
 /**
  * The arguments of the next launch, drawn once: the workflow is started with exactly these, and ingest refuses
  * a launch started with others. A launch printed and never started is printed again. A leg left unfinished is a
@@ -74,6 +97,8 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
   if (v.ended) throw new Refused(`${record.key} is ${v.ended}`);
   if (!v.live.recorded && fs.existsSync(record.paths.brief)) {
     const { live, openPoints } = design(fs.readFileSync(record.paths.brief, 'utf-8'));
+    const refusal = liveRefusal(record, live);
+    if (refusal) throw new Refused(refusal);
     record.append('live-lines', { lines: live, open: openPoints });
     v = view(record);
   }
