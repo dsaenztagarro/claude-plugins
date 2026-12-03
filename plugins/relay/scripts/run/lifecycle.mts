@@ -168,11 +168,11 @@ const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1
 export function next(record: RunRecord): string {
   const v = view(record);
   if (v.ended) return `${record.key} is ${v.ended}.`;
-  const at = v.nextLeg === null && v.questions.length === 0 ? null : v.waitingAt;
+  const at = v.nextLeg === null && !(record.drive !== null && v.questions.length) ? null : v.waitingAt;
   const refused = v.planRefusal && `The plan was refused: ${v.planRefusal.join('; ')}.`;
   if (at === 'plan' && refused) return `Waiting at the plan checkpoint. ${refused} With the developer's answer, \`run-record.mts note ${shellWord(record.key)} "<what the planner should do>"\`; then \`run-record.mts args ${shellWord(record.key)}\` and launch the plan again, as a new launch, never a resume of the refused one.`;
   if (at === 'plan') return `Waiting at the plan checkpoint. Approved: \`run-record.mts args ${shellWord(record.key)}\` and launch. Otherwise \`run-record.mts note ${shellWord(record.key)} "<what to change>"\`, then launch the plan again.`;
-  if (at === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${shellWord(record.key)} <id> "<why>"\`, \`decide ${shellWord(record.key)} <id> "<decision>"\` for a question, or \`note\` for the fixer, then \`run-record.mts args ${shellWord(record.key)}\` and launch.`;
+  if (at === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${shellWord(record.key)} <id> "<why>"\`, \`decide ${shellWord(record.key)} <id> "<decision>"\` for a question${v.nextLeg === null ? '.' : `, or \`note\` for the fixer, then \`run-record.mts args ${shellWord(record.key)}\` and launch.`}`;
   const last = v.launch;
   const call = `${PLUGIN}:${WORKFLOW}`;
   if (last && !last.ingested && !last.started) return `Launch ${last.event.id} (${last.event.leg}) was printed and never started: \`run-record.mts args ${shellWord(record.key)}\` prints its arguments again; start ${call} with them.`;

@@ -219,6 +219,18 @@ describe('the findings checkpoint and a question', () => {
     expect(stillOpen(r.record)).toContain('needs design: should an empty cart total zero?');
   });
 
+  test('a person\'s run that dismisses its last upheld finding while a question stays open is past its checkpoint', () => {
+    const r = run({});
+    planLeg(r);
+    checkpoint(r.record, 'plan');
+    buildLeg(r, [FINDING, { ...FINDING, what: 'the name is wrong' }], { F1: {}, F2: { needsDesign: 'which name?' } });
+    checkpoint(r.record, 'findings');
+    dismiss(r.record, 'F1', 'out of scope', 'developer');
+    expect(nextLeg(r.record)).toBeNull();
+    expect(state(r.record)).toBe('finished');
+    expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
+  });
+
   test('a decided question becomes fixable and its decision reaches the fixer', async () => {
     const r = questioned({ drive: 'roadmap' });
     expect(() => decideQuestion(r.record, 'F1', 'zero', 'developer')).toThrow(/findings checkpoint only/);
