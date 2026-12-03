@@ -64,6 +64,20 @@ describe('the verification audit', () => {
     expect(audit(facts({ remaining: [remaining({ probe: { ok: false, problems: ['staging has no target'] } })] })).do, 'a red probe holds the epic').not.toBe('proceed');
   });
 
+  test('a ticket refused after sync is blocked alone and the drive goes on without its live lines', async () => {
+    const spec: Spec = { epics: [{ id: E1, tickets: [{ id: B }, { id: A, body: liveBody('echo ok') }] }], writers: { mallory: false } };
+    const b = await beginDrive(spec, [], { files: { 'relay.json': LIVE_CONTRACT }, env: ENV });
+    const step = () => nextStep(driveView(b.record()));
+    expect(step()).toMatchObject({ do: 'probe' });
+    spec.people = { [A]: [{ id: 'dev', kind: 'user' }, { id: 'mallory', kind: 'user' }] };
+    const refused = await call(['probe', ROADMAP, E1], b.s.session, b.deps);
+    expect(refused.err).toMatch(/acme\/api#4 is blocked: .*mallory/);
+    expect(driveView(b.record()).tickets.find((t) => t.id === A)!.state).toBe('blocked');
+    expect(step(), "the blocked ticket's lines are no longer waited on").not.toMatchObject({ do: 'probe' });
+    expect(driveView(b.record()).epics[0]!.audit.facts.remaining).toEqual([]);
+    expect(driveView(b.record()).tickets.find((t) => t.id === B)!.state, 'the other ticket is untouched').not.toBe('blocked');
+  });
+
   test('a line with a red probe never passes the audit, whatever the auditor judged', async () => {
     expect(audit(facts())).toEqual({ do: 'proceed' });
     const red = audit(facts({ remaining: [remaining({ probe: { ok: false, problems: ['staging has no target'] } })] }));
@@ -146,8 +160,7 @@ describe('the verification audit', () => {
     const v = driveView(refused.record());
     expect(v.points).toEqual([expect.objectContaining({ id: 'D1', state: 'refused', why: expect.stringMatching(/re-plan/) })]);
     expect(v.tickets.map((t) => [t.id, t.state])).toEqual([[A, 'blocked'], [B, 'planned']]);
-    expect(nextStep(v)).toMatchObject({ do: 'stop', why: expect.stringContaining(A) });
-    expect((await call(['run', ROADMAP, B], refused.s.session, refused.deps)).err).toMatch(/may not start/);
+    expect(nextStep(v), 'the refused ticket blocks only itself').toMatchObject({ do: 'run', ticket: expect.objectContaining({ id: B }) });
   });
 
   test('the audit runs again after every re-plan', () => {
