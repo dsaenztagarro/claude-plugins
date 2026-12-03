@@ -107,23 +107,27 @@ function guarded(event: any, cwd: string): Decision {
 
 /**
  * What a shell command says, read in one place: `words` is the command a shell runs, with heredoc bodies and quoted
- * words emptied, so a title or a note that says `git push` is not a push; `text` keeps the quotes, for what is only
- * ever spelled inside an argument, such as an API endpoint. A command word is looked for in `words` alone.
+ * words emptied, so a title or a note that says `git push` is not a push; `text` is the command as written, quotes and
+ * heredoc bodies kept, for what is only ever spelled inside an argument or fed to a command, such as an API endpoint
+ * or a GraphQL mutation. A command word is looked for in `words` alone.
  */
 function read(command: string): { words: string; text: string; script: string } {
-  const text = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, (heredoc) => heredoc.slice(0, heredoc.indexOf('\n')));
+  const bare = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, (heredoc) => heredoc.slice(0, heredoc.indexOf('\n')));
   const quoted = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
   // `script` keeps a quoted path to the record's script, a quoted variable and a quoted verb of the developer's word, and empties every other quoted word.
   const kept = new RegExp(`run-record\\.mts["']$|^["'](?:\\$\\{?\\w+\\}?|${VERBS})["']$`);
-  return { words: text.replace(quoted, "''"), text, script: text.replace(quoted, (word) => (kept.test(word) ? word : "''")) };
+  return { words: bare.replace(quoted, "''"), text: command, script: bare.replace(quoted, (word) => (kept.test(word) ? word : "''")) };
 }
+
+/** A GraphQL call whose query is read from a file or standard input, which the guard cannot see: refused while a run is open, and always to an agent. */
+const fileQuery = (text: string) => /\bgh\s+api\b[^\n]*\bgraphql\b/.test(text) && /(?:^|\s)--input\b|(?:-F|--field)\s*=?\s*["']?\w+=@/.test(text);
 
 const opensPullRequest = ({ words, text }: { words: string; text: string }) =>
   PR_CREATE.test(words) || (GH_API.test(words) && API_PULLS.test(text));
 
 /** Whether a command merges a pull request: `gh pr merge`, the REST endpoint, or a GraphQL mutation among `mutations`. */
 const merges = ({ words, text }: { words: string; text: string }, ...mutations: RegExp[]) =>
-  PR_MERGE.test(words) || (GH_API.test(words) && (API_MERGE.test(text) || mutations.some((m) => m.test(text))));
+  PR_MERGE.test(words) || (GH_API.test(words) && (API_MERGE.test(text) || mutations.some((m) => m.test(text)) || fileQuery(text)));
 
 function bash(raw: string, event: any, cwd: string): Decision {
   const said = read(raw);

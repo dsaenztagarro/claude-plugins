@@ -182,6 +182,32 @@ describe('outward steps', () => {
     expect(bash(r, 'gh api repos/o/r/pulls/$PR/comments', session)).toBeNull();
   });
 
+  test('a GraphQL mutation read from a heredoc or a file is refused like one on the command line', () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    const body = (mutation: string) => `{"query":"mutation { ${mutation}(input: {}) { clientMutationId } }"}`;
+    const heredoc = (mutation: string) => `gh api graphql --input - <<'EOF'\n${body(mutation)}\nEOF`;
+    const substituted = (mutation: string) => `gh api graphql -f query="$(cat <<'EOF'\nmutation { ${mutation}(input: {}) { id } }\nEOF\n)"`;
+    for (const mutation of ['markPullRequestReadyForReview', 'mergePullRequest']) {
+      for (const command of [heredoc(mutation), substituted(mutation)]) {
+        expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+      }
+    }
+    for (const mutation of ['mergePullRequest', 'enablePullRequestAutoMerge']) {
+      for (const command of [heredoc(mutation), substituted(mutation)]) expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    const files = ['gh api graphql -F query=@m.graphql', `gh api graphql -F 'query=@m.graphql'`, 'gh api graphql --field query=@m.graphql', 'gh api graphql --input m.json'];
+    for (const command of files) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+      expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    expect(bash(r, `gh api graphql -f query='query { viewer { login } }'`, session)).toBeNull();
+    expect(bash(r, `git commit -m "$(cat <<'EOF'\nrefuse mergePullRequest in a heredoc\nEOF\n)"`, session)).toBeNull();
+    r.record.append('closed');
+    for (const command of files) expect(bash(r, command, session), command).toBeNull();
+    expect(bash(r, files[0]!, AGENT)).not.toBeNull();
+  });
+
   test('an agent never answers at a checkpoint as the developer', () => {
     const r = run();
     const record = path.join(plugin, 'scripts', 'run-record.mts');
