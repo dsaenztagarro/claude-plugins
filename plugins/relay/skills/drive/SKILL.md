@@ -20,6 +20,7 @@ It never merges by hand, never signs a design off, and never posts a decision po
 
 `drive.mts next '<roadmap>'` names what is due; when it answers, the drive exists, and the session carries on from §2 and never starts it again.
 A session that died mid-leg finds `ingest` or `launch` named: do what it says.
+A session that died in a ticket's run start, between `worktrees` and the brief or the approval, finds the run's `next` and `args` naming the brief and the approval that are missing: it resumes there, with §3's steps 3 and 4, and never starts the run again.
 
 ## 1. Intake
 

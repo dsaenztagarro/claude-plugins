@@ -284,6 +284,18 @@ const commit = (dir: string, file: string) => {
 const one: Spec = { epics: [{ id: E1, tickets: [{ id: A }] }] };
 
 describe('a ticket\'s run', () => {
+  test('a drive\'s run with no brief is refused its first launch, and its next names the brief and the approval', () => {
+    const d = drive({ epics: [{ id: E1, tickets: [{ id: A }] }] });
+    const r = ticketRun(d, A, E1, 'building')!;
+    fs.rmSync(r.record.paths.brief);
+    const named = [`item.mts resolve --for build --drive ${at} ${shellWord(A)} --brief ${shellWord(r.record.paths.brief)}`, `drive.mts approve ${at} ${shellWord(A)}`];
+    for (const text of [runNext(r.record), (() => { try { args(r.record, '/plugin/scripts'); return ''; } catch (e) { return (e as Error).message; } })()]) {
+      for (const line of named) expect(text).toContain(line);
+    }
+    fs.writeFileSync(r.record.paths.brief, DESIGNED);
+    expect(args(r.record, '/plugin/scripts')).toMatchObject({ leg: 'plan' });
+  });
+
   test('a drive\'s run at a due checkpoint sends the session through the checkpoint to the drive, never to a person', () => {
     const d = drive({ epics: [{ id: E1, tickets: [{ id: A }] }] });
     const r = ticketRun(d, A, E1, 'building')!;

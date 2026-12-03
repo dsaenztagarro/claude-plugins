@@ -119,6 +119,8 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     v = view(record);
   }
   const last = v.launch;
+  const noBrief = missingBrief(record);
+  if (!last && noBrief) throw new Refused(noBrief);
   if (last && !last.ingested && !last.started) return last.event.args;
   if (last && !last.ingested) throw new Refused(`launch ${last.event.id} has not been ingested: \`run-record.mts ingest ${shellWord(record.key)}\` first`);
   if (v.checkpointDue) throw new Refused(`the ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} ${v.checkpointDue}\`, and ${afterCheckpoint(record)}`);
@@ -217,6 +219,12 @@ export const namesStep = (text: string, red: { repo: string; step: string }) => 
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
+/** What a drive's run lacks while it has no brief: the steps of its start that follow `worktrees`, which a session that died there takes up again. */
+const missingBrief = (record: RunRecord): string | null =>
+  record.drive === null || fs.existsSync(record.paths.brief)
+    ? null
+    : `${record.key} is a ticket of the drive ${record.drive} and has no brief: \`item.mts resolve --for build --drive ${shellWord(record.drive)} ${shellWord(record.key)} --brief ${shellWord(record.paths.brief)}\` writes it, then \`drive.mts approve ${shellWord(record.drive)} ${shellWord(record.key)}\` when the drive posted live lines for the ticket`;
+
 /** What follows a taken checkpoint: a person answers it, or the drive the run belongs to. */
 const afterCheckpoint = (record: RunRecord): string =>
   record.drive === null ? 'stop for the developer' : `follow \`drive.mts next ${shellWord(record.drive)}\`, which names who answers it`;
@@ -246,6 +254,8 @@ export function next(record: RunRecord): string {
   if (v.checkpointDue && refused) return `${refused} The plan checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} plan\`, then ${afterCheckpoint(record)}.`;
   if (last && !v.complete(last.event.leg)) return `The ${last.event.leg} leg stopped before it finished: launch it again, starting ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`;
   if (!v.repos.length) return `No worktree is recorded: \`run-record.mts worktrees ${shellWord(record.key)}\` cuts one per repository, on branch ${record.branch}.`;
+  const noBrief = missingBrief(record);
+  if (!last && noBrief) return `${noBrief[0]!.toUpperCase()}${noBrief.slice(1)}.`;
   if (v.checkpointDue) return `The ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} ${v.checkpointDue}\`, then ${afterCheckpoint(record)}.`;
   return v.nextLeg
     ? `Launch the ${v.nextLeg} leg: start ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`

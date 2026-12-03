@@ -47,6 +47,7 @@ export function run(terms: Partial<Start> = {}, files: Record<string, string> = 
   record.append('cloned', { bases: { api: base } });
   const shipped = path.join(record.folder, '..', `${WORKFLOW}.js`);
   fs.writeFileSync(shipped, 'export const meta = {}\n');
+  if (record.drive !== null) fs.writeFileSync(record.paths.brief, '## Design\n\n**Signed off:** dev, today\n');
   return { record, worktree, base, shipped, workflow: { name: `${PLUGIN}:${WORKFLOW}`, file: shipped } };
 }
 
