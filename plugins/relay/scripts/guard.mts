@@ -36,7 +36,9 @@ const API_MERGE = /\/pulls\/\d+\/merge\b/;
 const GRAPHQL_MERGE = /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
 const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
 // What records the developer's word: a plugin agent never runs it.
-const DEVELOPER_WORD = /\brun-record\.mts["']?\s+(note|dismiss|decide|approve-live)\b/;
+// Read on `script`, where the record's path and a quoted verb survive; the verb follows the path, or a variable that holds it.
+const VERBS = 'note|dismiss|decide|approve-live';
+const DEVELOPER_WORD = new RegExp(`(?:\\brun-record\\.mts["']?|\\bnode\\s+(?:-\\S+\\s+)*["']?\\$\\{?\\w+\\}?["']?)\\s+["']?(${VERBS})["']?(?![\\w-])`);
 const STASH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+stash\b(?!\s+(?:list|show)\b)/;
 const PR_CREATE = /\bgh\s+pr\s+create\b/;
 const GH_API = /\bgh\s+api\b/;
@@ -109,8 +111,9 @@ function guarded(event: any, cwd: string): Decision {
 function read(command: string): { words: string; text: string; script: string } {
   const text = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, (heredoc) => heredoc.slice(0, heredoc.indexOf('\n')));
   const quoted = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
-  // `script` keeps a quoted path to the record's script and empties every other quoted word.
-  return { words: text.replace(quoted, "''"), text, script: text.replace(quoted, (word) => (/run-record\.mts["']$/.test(word) ? word : "''")) };
+  // `script` keeps a quoted path to the record's script, a quoted variable and a quoted verb of the developer's word, and empties every other quoted word.
+  const kept = new RegExp(`run-record\\.mts["']$|^["'](?:\\$\\{?\\w+\\}?|${VERBS})["']$`);
+  return { words: text.replace(quoted, "''"), text, script: text.replace(quoted, (word) => (kept.test(word) ? word : "''")) };
 }
 
 const opensPullRequest = ({ words, text }: { words: string; text: string }) =>

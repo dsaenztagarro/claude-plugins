@@ -169,13 +169,19 @@ describe('outward steps', () => {
       }
       expect(bash(r, `node ${record} ${verb} 12 F1 later`), verb).toBeNull();
     }
-    for (const command of [`node ${record} status 12`, `node ${record} next 12`, `git commit -m "run-record.mts note was refused"`]) expect(bash(r, command, AGENT), command).toBeNull();
+    for (const verb of ['note', 'dismiss', 'decide']) {
+      for (const command of [`node ${record} '${verb}' 12 F1 x`, `node ${record} "${verb}" 12 F1 x`, `node "${record}" '${verb}' 12`, `R=${record}; node $R ${verb} 12 F1 x`, `R=${record}; node "$R" '${verb}' 12`, `R=${record} && node \${R} ${verb} 12`]) {
+        expect(bash(r, command, AGENT), command).toMatch(/^`run-record\.mts (note|dismiss|decide)` records the developer's word/);
+        expect(bash(r, command), command).toBeNull();
+      }
+    }
+    for (const command of [`node ${record} status 12`, `node ${record} next 12`, `node ${record} status 12; echo 'note'`, `git commit -m "run-record.mts note was refused"`]) expect(bash(r, command, AGENT), command).toBeNull();
   });
 
   test('an agent never approves a live line', () => {
     const r = run();
     const record = path.join(plugin, 'scripts', 'run-record.mts');
-    for (const command of [`node ${record} approve-live 12 abc123`, `node "${record}" approve-live 12 abc123`]) {
+    for (const command of [`node ${record} approve-live 12 abc123`, `node "${record}" approve-live 12 abc123`, `node ${record} 'approve-live' 12 abc123`, `node ${record} "approve-live" 12 abc123`, `R=${record}; node $R approve-live 12 abc123`]) {
       expect(bash(r, command, AGENT), command).toMatch(/^`run-record\.mts approve-live` records the developer's word/);
       expect(bash(r, command), command).toBeNull();
     }
