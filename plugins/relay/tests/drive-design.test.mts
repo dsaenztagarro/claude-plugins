@@ -224,6 +224,39 @@ describe('points and decisions', () => {
     expect(quiet(['decide', A, 'F1', 'x'])).toBe(1);
   });
 
+  test('ingest takes no answer from a launch nobody started as printed: no workflow, other arguments, or another script', async () => {
+    const source = ['docs/adr/workflow-runs.md:40'];
+    const answer = { decision: 'zero', rationale: 'a total of nothing is zero', sources: source };
+    const attempt = async (start: ((given: any, b: Awaited<ReturnType<typeof begin>>) => void) | null) => {
+      const b = await begin({ epics: [{ id: E1, tickets: [{ id: A }] }] });
+      const r = run({ drive: ROADMAP, straight: true }, {}, A, b.s.session);
+      planLeg(r);
+      buildLeg(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+      checkpoint(r.record, 'findings');
+      b.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
+      await b.launch('clarify', undefined, (given) => [{ label: 'clarify', agent: 'clarifier', output: { points: [{ question: 'zero or an error?', from: given.raw.map((x: any) => x.id), tickets: [A], paths: ['a.rb:1'], theme: 'none' }] } }]);
+      const printed = await call(['args', ROADMAP, 'decide'], b.s.session, b.deps);
+      const given = JSON.parse(printed.out);
+      start?.(given, b);
+      decide({
+        hook_event_name: 'PostToolUse', tool_name: 'StructuredOutput', session_id: SESSION, cwd: b.s.session, agent_id: 'd0', agent_type: 'relay:decider',
+        tool_input: { label: 'decide:D1', launch: given.launch, ...answer },
+      });
+      const ingested = await call(['ingest', ROADMAP], b.s.session, b.deps);
+      expect(ingested.code).not.toBe(0);
+      const events = b.record().events;
+      expect(events.filter((e) => ['designed', 'decided'].includes(e.event))).toEqual([]);
+      expect(driveView(b.record()).points).toEqual([expect.objectContaining({ id: 'D1', state: 'open' })]);
+      expect(find(b.s.session, A)!.events.filter((e) => e.by === 'relay:decider')).toEqual([]);
+      return ingested.err;
+    };
+    const hook = (b: Awaited<ReturnType<typeof begin>>, name: string, args: unknown, script: string) => decide({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', session_id: SESSION, cwd: b.s.session, tool_input: { name, args, script }, tool_response: { runId: 'wf' } });
+
+    expect(await attempt(null)).toMatch(/no workflow was started/);
+    expect(await attempt((given, b) => hook(b, 'relay:drive-nodes', { ...given, points: [] }, 'x'))).toMatch(/arguments other than/);
+    expect(await attempt((given, b) => hook(b, 'other:drive-nodes', given, 'x'))).toMatch(/not the relay:drive-nodes this plugin ships/);
+  });
+
   test('a point names the paths and the decision-record theme it touches, through the clarifier\'s answer', async () => {
     const b = await begin(bare());
     await b.launch('design', E1, () => [{ label: `design:${A}`, agent: 'designer', output: { ...DESIGN, live: [], open: [{ question: 'zero or an error?', paths: ['a.rb:1'], theme: 'none' }] } }]);
