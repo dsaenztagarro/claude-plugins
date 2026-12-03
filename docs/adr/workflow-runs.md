@@ -161,6 +161,30 @@ The scripts' own verbs and the readers, `jq` among them, pass, and with nothing 
 The guard reads text, so a script written then run, a path built from a variable, `eval` or an alias still pass; the boundary that holds an unattended `--merge-epics` is the forge's branch protection, which `merge-epic` never bypasses.
 Signing each fact was rejected, since the session can read any key the scripts can.
 
+### A drive audits an epic's live lines before it builds, and navigates it while it does
+
+No ticket of an epic builds until the epic's live lines are autonomous, and the drive decides that, not an agent.
+After it has designed every ticket and settled their points, the drive probes each live line itself (`drive.mts probe`, which runs `live.mts probe` over the line) and records each result as a `probed` fact: `relay.json` is read through git from the drive's bare clone at the epic branch's tip, or `origin/<default>` before the branch exists, and targets come from the roles' variables alone, never from a committed `relay.local.json`.
+`relay:verification-auditor` then judges every line beside its recorded probe and maps every line of the epic's done-when to the live lines that prove it; it has no shell and reports no probe result, and an answer that carries one is read for its judgement alone.
+`rules/verifiable.mts` alone decides: a line is autonomous only when its structure is complete (a step with no command or oracle is manual), the drive's probe is green and the auditor judged it so; a done-when line mapped to no ticket's live line fails the same way.
+
+A failing line is a raw point like any other, and its decision must be a re-plan: an autonomous equivalent as a new ticket, an enabling ticket placed first, or a redesign of a ticket the drive designed.
+The line stands adapted once that re-plan is in the tracker and the audit has run again; a decision without a re-plan is refused, which blocks the ticket the line belongs to and stops the drive at that epic.
+A manual step in a ticket a person signed off therefore always stops the drive: nothing may edit it, and the person who wrote it is the one to change it.
+
+`relay:navigator`, fresh on every dispatch, looks across the epic with the plan, the remaining designs, the decisions ticket, each repository's epic branch head and `drive.mts signals`, and answers `continue`, `amend`, `insert` or `redirect` with its evidence; an answer with no evidence is `continue`.
+`rules/navigate.mts` decides when it runs: after a merge only when a count crossed its threshold since it last ran (a file in findings from three tickets, a theme decided twice), once when merged tickets first reach half of the epic's, and before the epic merges, after `epic-pr` has run the live lines on the head and before the review, with or without `--merge-epics`.
+Signals are derived from the records when read and never stored: each run's fix rounds, findings per file and red live lines, every decision point by the paths and theme it carries, and every refused plan, each with the tickets it touches.
+`audit` and `navigate` are legs of the `drive-nodes` workflow, drawn by `drive.mts args` and vouched for by `ingest` like the others.
+
+A re-plan is a decision applied through the tracker: `drive.mts replan` prints each write (a ticket to create with its parent and blockers, a ticket to close as superseded with the comment linking its replacement, a description to replace), the session makes it, and `posted <write>` records it only after reading the tracker back.
+`rules/replan.mts` refuses a plan that edits, supersedes or closes a ticket whose design carries `**Signed off:**`, that touches a merged ticket, or that writes a sign-off; a navigator's refused plan is a refused point that blocks nothing.
+A ticket the drive closed as superseded is `superseded`, never `done`: the epic merge skips it, and neither the done-when mapping nor the midpoint counts it.
+Once a write is read back the drive reads the tracker again, and the audit runs again before another ticket builds.
+Whether a review covers an epic's heads is `rules/merge.mts`' to answer, and `nextStep` asks it; a source test refuses any other file comparing heads.
+Every verb added here that writes (`probe`, `replan`, `posted`) is refused to plugin agents by the allowlist of read-only verbs.
+A decision to let a manual step through as accepted, or to run the navigator after every merge, was rejected: the first makes the autonomy check a label, the second spends an agent per ticket for a pattern that crosses a threshold once.
+
 ### A run posts its status on the ticket when it closes
 
 The status is what two pipelines are compared on: each leg with its wall-clock, the fix rounds each node took, and the findings raised, refuted, fixed, dismissed and left open.
