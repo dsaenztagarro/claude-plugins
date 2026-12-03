@@ -16,7 +16,7 @@
 // merged, or a live line red on its head.
 
 export type Outcome = 'building' | 'published' | 'failed' | 'unverified';
-export type TicketState = 'planned' | 'designing' | 'deferred-on-decision' | 'building' | 'published' | 'merged' | 'unverified' | 'failed' | 'blocked' | 'done';
+export type TicketState = 'superseded' | 'planned' | 'designing' | 'deferred-on-decision' | 'building' | 'published' | 'merged' | 'unverified' | 'failed' | 'blocked' | 'done';
 
 export interface RunFacts {
   abandoned: boolean;
@@ -76,6 +76,6 @@ export function leaveEpic(e: EpicHold): string | null {
   if (named('unverified')) return `${e.id} has an unverified ticket: ${named('unverified')}`;
   if (e.redLive.length) return `${e.id} has a live line red on its head: ${e.redLive.join(', ')}`;
   if (named('blocked')) return `${e.id} has a blocked ticket: ${named('blocked')}`;
-  const left = e.tickets.filter((t) => t.state !== 'merged' && t.state !== 'done').map((t) => t.id).join(' ');
+  const left = e.tickets.filter((t) => !['merged', 'done', 'superseded'].includes(t.state)).map((t) => t.id).join(' ');
   return left ? `nothing in ${e.id} is ready: ${left}` : null;
 }

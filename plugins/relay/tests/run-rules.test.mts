@@ -258,6 +258,19 @@ describe('each rule has one module', () => {
     expect(read(path.join('scripts', 'run', 'drive-merge.mts'))).toMatch(/\bepicMerge\(/);
   });
 
+  test('only the verifiable, navigate and merge rules decide when an epic builds, when the navigator runs and whether a review covers the epic\'s heads', () => {
+    expect(outside('merge.mts', /JSON\.stringify\(Object\.entries\(/)).toEqual([]);
+    const drive = read(path.join('scripts', 'run', 'drive.mts'));
+    expect(drive).toMatch(/\breviewCovers\(/);
+    expect(read(path.join('scripts', 'run', 'drive-design.mts'))).toMatch(/\bsameHeads\(/);
+    expect(outside('verifiable.mts', /\bautonomous\s*[!=]==\s*false|\bprobe\??\.ok\s*[!=]==/)).toEqual([]);
+    expect(drive).toMatch(/\.audit\.step\b/);
+    expect(read(path.join('scripts', 'run', 'drive-view.mts'))).toMatch(/\baudit\(facts\)/);
+    expect(outside('navigate.mts', /\bFILE_TICKETS\b|\bTHEME_DECISIONS\b|\.merged\s*\*\s*2|\*\s*2\s*>=/)).toEqual([]);
+    expect(drive).toMatch(/\bnavigateDue\(/);
+    expect(drive).toMatch(/\bbeforeMerge\(/);
+  });
+
   test('only the stop rule decides when a drive stops', () => {
     expect(outside('stop.mts', /\bmax(?:Failures|Tickets)\b\s*[<>]|[<>]=?\s*[\w.]*\bmax(?:Failures|Tickets)\b|\bconsecutiveFailures\(/)).toEqual([]);
   });

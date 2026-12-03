@@ -20,7 +20,7 @@ import { find, findDrive } from '../scripts/run/record.mts';
 import { liveDigest } from '../scripts/run/rules/live.mts';
 import { view } from '../scripts/run/view.mts';
 import { FINDING, buildLeg, planLeg, run } from './run-fixture.mts';
-import { DESIGNED, ROADMAP, call, drive, fakeGh, scene, type Spec } from './drive-fixture.mts';
+import { DESIGNED, ROADMAP, audited, call, drive, fakeGh, scene, type Spec } from './drive-fixture.mts';
 
 const [E1, A, B, DECISIONS] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#9'];
 const SESSION = 'session-d';
@@ -126,6 +126,7 @@ describe('writing a design without a person', () => {
     const spec: Spec = { epics: [{ id: E1, tickets: [{ id: A, body: live('echo changed') }, { id: B }] }] };
     const b = await begin(spec);
     b.record().append('posted', { ticket: A, digest: liveDigest(design(posted).live), lines: {} });
+    audited(b.record(), E1);
 
     const refused = await call(['run', ROADMAP, A], b.s.session, b.deps);
     expect(refused.code).toBe(1);
@@ -333,5 +334,7 @@ describe('what each drive agent can reach', () => {
     expect(toolsOf('clarifier')).toEqual(['Glob', 'Grep', 'Read']);
     expect(toolsOf('decider')).toEqual(['Glob', 'Grep', 'Read', 'WebFetch', 'WebSearch']);
     expect(toolsOf('epic-reviewer')).toEqual(['Bash', 'Glob', 'Grep', 'Read']);
+    expect(toolsOf('navigator')).toEqual(['Bash', 'Glob', 'Grep', 'Read']);
+    expect(toolsOf('verification-auditor'), 'the auditor reports no probe of its own, so it has no shell').toEqual(['Glob', 'Grep', 'Read']);
   });
 });

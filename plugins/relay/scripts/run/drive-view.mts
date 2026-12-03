@@ -28,15 +28,28 @@
 //   epic-live    {epic, ticket, line, n, heads}: a live line run again on the
 //                epic's head; its output is the drive's result file n
 //   epic-merged  {epic, repo, url, head}
+//   probed       {epic, ticket, line, digest, ok, problems, notices, ref}: the
+//                drive's own probe of a live line, by the line's digest
+//   audited      {epic, launch, summary, judged, coverage}: the auditor's answer
+//   navigated    {epic, reason, crossed, heads, verdict, evidence, summary, launch}
+//   replan       {id, epic, source, launch, writes}: the writes a re-plan asks for
+//   replan-posted {write, kind, ticket}: the session made a write and the drive read it back
 //   stopped, resumed, ended
 import fs from 'node:fs';
+import { design } from '../resolver.mts';
+import { designBlock } from './drive-render.mts';
 import type { Event, DriveRecord, RunRecord } from './record.mts';
 import { epicLiveFile } from './record.mts';
 import { blocking } from './rules/blocking.mts';
-import { lineState, type LiveLine, type LiveRun } from './rules/live.mts';
+import { lineState, liveDigest, type LiveLine, type LiveRun } from './rules/live.mts';
+import { sameHeads } from './rules/merge.mts';
 import { readiness, type QueueTicket } from './rules/queue.mts';
 import type { PointShape } from './rules/decision.mts';
+import type { Write } from './rules/replan.mts';
 import { outcomeOf, type RunFacts, type TicketState } from './rules/stop.mts';
+import { audit, failing, type AuditFacts, type AuditStep } from './rules/verifiable.mts';
+import { CHECK_NODES } from './model.mts';
+import { GATE_LOOP } from './rules/rounds.mts';
 import { view as runView } from './view.mts';
 
 /** The designer's answer as the record holds it. */
@@ -58,10 +71,28 @@ export interface PointView extends PointShape {
   dismiss?: boolean;
   /** Why a refused point is. */
   why?: string;
+  /** A refused re-plan: it blocks no ticket, and names the tickets it would have touched. */
+  plan: boolean;
+  touches: string[];
 }
 
 /** A point someone raised that the clarifier has not yet merged into a point. */
-export interface RawView { id: string; ticket: string; source: 'design' | 'plan' | 'question'; what: string; paths: string[] }
+export interface RawView { id: string; ticket: string; source: 'design' | 'plan' | 'question' | 'audit'; what: string; paths: string[] }
+
+/** A re-plan write, and whether the session made it and the drive read it back. */
+export type WriteView = Write & { replan: string; posted: boolean; created: string | null };
+
+export interface Signals {
+  runs: { ticket: string; epic: string; fixRounds: Record<string, number>; files: Record<string, number>; redLive: string[] }[];
+  /** Per file, the tickets whose findings are in it. */
+  files: Record<string, string[]>;
+  /** Every decision point, with the tickets it touches. */
+  points: { id: string; state: PointView['state']; paths: string[]; theme: string; tickets: string[] }[];
+  /** Per file, the points that name code in it; per theme, the decided points of it. */
+  paths: Record<string, string[]>;
+  themes: Record<string, string[]>;
+  refusedPlans: { point: string; why: string; tickets: string[] }[];
+}
 
 /** What a raw point's id says of where it came from: a run's refused plan or a run's question, or neither. */
 export const rawId = {
@@ -98,6 +129,8 @@ export interface TicketView {
   design: Designed | null;
   /** The tracker showed no design on it and the drive has not posted one. */
   needsDesign: boolean;
+  /** A person signed its design off, so no re-plan touches it. */
+  signedOff: boolean;
 }
 
 export interface EpicView {
@@ -118,6 +151,11 @@ export interface EpicView {
   liveGreen(heads: Record<string, string>): number;
   /** `<ticket> <line>` of each line whose latest run on the epic is red or by its environment. */
   redLive: string[];
+  /** The tickets that count: all but those the drive closed as superseded. */
+  counted: TicketView[];
+  doneWhen: string[];
+  /** What the epic's live lines need before a ticket of it builds: the facts, and the audit rule's answer on them. */
+  audit: { facts: AuditFacts; step: AuditStep };
 }
 
 export interface DriveView {
@@ -142,9 +180,18 @@ export interface DriveView {
   raw: RawView[];
   /** The latest launch of the drive-nodes workflow. */
   launch: { id: string; leg: string; args: Record<string, any>; started: Event | null; ingested: boolean } | null;
+  /** What the runs and points show across the roadmap, derived here and never stored. */
+  signals: Signals;
+  /** Every re-plan the drive asked for, and the writes of them the session has yet to make. */
+  replans: { id: string; epic: string; source: string; writes: WriteView[] }[];
+  pendingWrites: WriteView[];
+  /** A re-plan write was read back since the tracker was last read. */
+  staleSync: boolean;
+  /** Each time the navigator was taken in, in order. */
+  navigations: { epic: string; reason: string; crossed: string[]; heads: Record<string, string> }[];
 }
 
-const sameHeads = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+const fileOf = (where: string) => where.split(':')[0]!;
 
 function runFacts(run: RunRecord): RunFacts {
   const v = runView(run);
@@ -192,7 +239,7 @@ export function driveView(drive: DriveRecord): DriveView {
   const points: PointView[] = pointFacts.map((p) => {
     const decided = events.findLast((e) => e.event === 'decided' && e.point === p.id);
     const refused = events.findLast((e) => e.event === 'point-refused' && e.point === p.id);
-    const base = { id: p.id, from: p.from ?? [], question: p.question, tickets: p.tickets, paths: p.paths ?? [], theme: p.theme };
+    const base = { id: p.id, from: p.from ?? [], question: p.question, tickets: p.tickets, paths: p.paths ?? [], theme: p.theme, plan: p.plan === true || refused?.plan === true, touches: p.touches ?? [] };
     if (refused) return { ...base, state: 'refused' as const, why: refused.why as string };
     if (decided) return { ...base, state: 'decided' as const, decision: decided.decision, rationale: decided.rationale, sources: decided.sources, dismiss: decided.dismiss === true };
     return { ...base, state: 'open' as const };
@@ -203,6 +250,48 @@ export function driveView(drive: DriveRecord): DriveView {
   for (const e of events.filter((x) => x.event === 'designed')) designs.set(e.ticket, { launch: e.launch, digest: e.digest, answer: e.answer });
   const rawAll: RawView[] = [...designs.entries()].flatMap(([ticket, d]) => ((d.answer.open ?? []) as any[]).map((o, index) => ({ id: rawId.open(ticket, index), ticket, source: 'design' as const, what: o.question as string, paths: o.paths as string[] })));
 
+  const posts = events.filter((e) => e.event === 'replan-posted');
+  const replans = events.filter((e) => e.event === 'replan').map((r) => ({
+    id: r.id as string, epic: r.epic as string, source: r.source as string,
+    writes: (r.writes as Write[]).map((w): WriteView => {
+      const made = posts.findLast((p) => p.write === w.id);
+      return { ...w, replan: r.id, posted: made !== undefined, created: w.kind === 'create' ? made?.ticket ?? null : null };
+    }),
+  }));
+  const pendingWrites = replans.flatMap((r) => r.writes.filter((w) => !w.posted));
+  const superseded = new Set(posts.filter((p) => p.kind === 'supersede').map((p) => p.ticket as string));
+  const adapted = new Set(replans.filter((r) => r.writes.every((w) => w.posted)).flatMap((r) => points.filter((p) => p.id === r.source && p.state === 'decided').flatMap((p) => p.from)));
+  const lastPost = lastIndex('replan-posted');
+  const staleSync = lastPost > events.findLastIndex((e) => e.event === 'synced');
+
+  const liveOf = (t: any): { live: LiveLine[]; incomplete: string[] } => {
+    const d = designs.get(t.id);
+    return d ? { live: design(designBlock(d.answer, drive.roadmap, '')).live, incomplete: [] } : { live: t.live ?? [], incomplete: t.incomplete ?? [] };
+  };
+  const audits = new Map<string, { facts: AuditFacts; step: AuditStep }>();
+  for (const epic of synced?.epics ?? []) {
+    const counted = epic.tickets.filter((t: any) => !superseded.has(t.id));
+    const todo = counted.filter((t: any) => t.state === 'open' && !mergedIds.has(t.id));
+    const probeOf = (ticket: string, line: LiveLine) => {
+      const p = events.findLast((e) => e.event === 'probed' && e.ticket === ticket && e.line === line.id && e.digest === liveDigest([line]));
+      return p ? { ok: p.ok === true, problems: (p.problems ?? []) as string[] } : null;
+    };
+    const lastAudit = events.findLastIndex((e) => e.event === 'audited' && e.epic === epic.id);
+    const facts: AuditFacts = {
+      epic: epic.id,
+      remaining: todo.flatMap((t: any) => liveOf(t).live.map((line) => ({ ticket: t.id as string, line: line.id, digest: liveDigest([line]), title: line.title, probe: probeOf(t.id, line), live: line }))),
+      incomplete: todo.flatMap((t: any) => liveOf(t).incomplete.map((what) => ({ ticket: t.id as string, what }))),
+      lines: counted.flatMap((t: any) => liveOf(t).live.map((line) => ({ ticket: t.id as string, line: line.id }))),
+      doneWhen: epic.doneWhen ?? [],
+      anchor: todo[0]?.id ?? null,
+      audit: lastAudit > lastPost ? { judged: events[lastAudit]!.judged, coverage: events[lastAudit]!.coverage } : null,
+      covered, adapted,
+    };
+    audits.set(epic.id, { facts, step: audit(facts) });
+  }
+  const current = [...audits.values()].find(({ facts }) => facts.anchor !== null);
+  for (const f of current ? failing(current.facts) : []) if (f.ticket) rawAll.push({ id: f.key, ticket: f.ticket, source: 'audit', what: f.what, paths: [] });
+
   const outcomes = new Map<string, 'building' | 'published' | 'failed' | 'unverified'>();
   const startedFacts = events.filter((e) => e.event === 'run-started');
   for (const e of startedFacts) {
@@ -211,6 +300,7 @@ export function driveView(drive: DriveRecord): DriveView {
   }
 
   const stateOf = (id: string, tracker: 'open' | 'closed'): { state: TicketState; why: string | null } => {
+    if (superseded.has(id)) return { state: 'superseded', why: null };
     if (mergedIds.has(id)) return { state: tracker === 'closed' ? 'done' : 'merged', why: null };
     if (tracker === 'closed') return { state: 'done', why: null };
     const why = blockedWhy(id);
@@ -241,7 +331,7 @@ export function driveView(drive: DriveRecord): DriveView {
         runKey: placed?.key ?? null, started: placed !== undefined && drive.run(placed.key) !== null, repos: placed?.repos ?? [],
         posted: posted ? { digest: posted.digest, lines: posted.lines ?? {} } : null,
         merged: mergedIds.has(t.id),
-        design: designs.get(t.id) ?? null, needsDesign: needsDesign(t.id),
+        design: designs.get(t.id) ?? null, needsDesign: needsDesign(t.id), signedOff: t.designed === true,
       };
       return view;
     });
@@ -273,6 +363,7 @@ export function driveView(drive: DriveRecord): DriveView {
         return ran !== undefined && sameHeads(ran.heads, heads) && stateOfLine(l, heads) === 'green';
       }).length,
       redLive: lines.filter((l) => ['red', 'environment'].includes(stateOfLine(l, null))).map((l) => `${l.ticket} ${l.line.id}`),
+      counted: mine.filter((t) => t.state !== 'superseded'), doneWhen: epic.doneWhen ?? [], audit: audits.get(epic.id)!,
     } satisfies EpicView;
   });
 
@@ -301,5 +392,28 @@ export function driveView(drive: DriveRecord): DriveView {
     return outcome === 'failed' || outcome === 'unverified' ? [outcome] : [];
   });
 
-  return { roadmap: drive.roadmap, terms, synced: synced !== undefined, stopped, ended: ended ? ended.why as string : null, epics, tickets, settled, started: since.length, liveRuns: events.filter((e) => e.event === 'epic-live').length, points, raw, launch };
+  const runs: Signals['runs'] = tickets.flatMap((t) => {
+    const record = t.runKey ? drive.run(t.runKey) : null;
+    if (!record) return [];
+    const rv = runView(record);
+    const files: Record<string, number> = {};
+    for (const f of rv.findings) files[fileOf(f.where)] = (files[fileOf(f.where)] ?? 0) + 1;
+    return [{ ticket: t.id, epic: t.epic, fixRounds: Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((n) => [n, rv.rounds(n)])), files, redLive: [...rv.live.red.map((l) => l.id), ...rv.live.environment.map((e) => e.line.id)] }];
+  });
+  const group = (pairs: [string, string][]) => {
+    const out: Record<string, string[]> = {};
+    for (const [key, value] of pairs) if (!(out[key] ??= []).includes(value)) out[key]!.push(value);
+    return out;
+  };
+  const signals: Signals = {
+    runs,
+    files: group(runs.flatMap((r) => Object.keys(r.files).map((file): [string, string] => [file, r.ticket]))),
+    points: points.map((p) => ({ id: p.id, state: p.state, paths: p.paths, theme: p.theme ?? 'none', tickets: [...new Set([...p.tickets, ...p.touches])] })),
+    paths: group(points.flatMap((p) => p.paths.map((path): [string, string] => [fileOf(path), p.id]))),
+    themes: group(points.filter((p) => p.state === 'decided' && p.theme && p.theme !== 'none').map((p): [string, string] => [p.theme!, p.id])),
+    refusedPlans: points.filter((p) => p.state === 'refused' && (p.plan || p.from.some((id) => rawOrigin(id)?.plan))).map((p) => ({ point: p.id, why: p.why!, tickets: [...new Set([...p.tickets, ...p.touches])] })),
+  };
+  const navigations = events.filter((e) => e.event === 'navigated').map((e) => ({ epic: e.epic as string, reason: e.reason as string, crossed: (e.crossed ?? []) as string[], heads: (e.heads ?? {}) as Record<string, string> }));
+
+  return { roadmap: drive.roadmap, terms, synced: synced !== undefined, stopped, ended: ended ? ended.why as string : null, epics, tickets, settled, started: since.length, liveRuns: events.filter((e) => e.event === 'epic-live').length, points, raw, launch, signals, replans, pendingWrites, staleSync, navigations };
 }

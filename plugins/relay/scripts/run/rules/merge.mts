@@ -20,6 +20,20 @@
 // reviewer's approval of that very head, and the forge reporting each pull
 // request clean with its checks green, from this repository into the default
 // branch.
+//
+// Whether two sets of heads are the same commits, and so whether the
+// reviewer's answer covers the epic's current heads, is decided here and
+// nowhere else.
+
+/** Whether two sets of heads, by repository, name the same commits. */
+export const sameHeads = (a: Record<string, string>, b: Record<string, string>): boolean =>
+  JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
+export interface Review { approved: boolean; heads: Record<string, string> }
+
+/** Whether the reviewer's latest answer is about the heads the epic has now, and whether it approves them. */
+export const reviewCovers = (review: Review | null, heads: Record<string, string>): { covers: boolean; approved: boolean } =>
+  review !== null && sameHeads(review.heads, heads) ? { covers: true, approved: review.approved } : { covers: false, approved: false };
 
 export interface RepoFacts {
   name: string;
@@ -96,7 +110,7 @@ export interface EpicFacts {
   /** Live lines to run again on the epic's head, and how many are green on exactly these heads. */
   live: { expected: number; green: number };
   /** The reviewer's latest answer. */
-  review: { approved: boolean; heads: Record<string, string> } | null;
+  review: Review | null;
   pulls: {
     repo: string; head: string; clean: boolean; checksGreen: boolean;
     /** Whether it comes from a fork, the branch it merges into, and the repository's default branch. */
@@ -110,8 +124,7 @@ export function epicMerge(f: EpicFacts): { merge: boolean; reasons: string[] } {
   const open = f.tickets.filter((t) => !t.merged).map((t) => t.id);
   if (open.length) reasons.push(`tickets not merged: ${open.join(' ')}`);
   if (f.live.green < f.live.expected) reasons.push(`${f.live.expected - f.live.green} live line(s) are not green on the epic's head`);
-  const same = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
-  if (!f.review?.approved || !same(f.review.heads, f.heads)) reasons.push('the reviewer has not approved the epic\'s current head');
+  if (!reviewCovers(f.review, f.heads).approved) reasons.push('the reviewer has not approved the epic\'s current head');
   for (const p of f.pulls) {
     if (p.crossRepository) reasons.push(`${p.repo}'s pull request comes from another repository`);
     else if (p.base !== p.defaultBranch) reasons.push(`${p.repo}'s pull request merges into ${p.base}, not ${p.defaultBranch}`);

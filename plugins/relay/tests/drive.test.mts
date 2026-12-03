@@ -25,8 +25,8 @@ import { ticketMerge, epicMerge, type RepoFacts, type TicketFacts, type EpicFact
 import { readiness } from '../scripts/run/rules/queue.mts';
 import { consecutiveFailures, outcomeOf, type RunFacts } from '../scripts/run/rules/stop.mts';
 import { view } from '../scripts/run/view.mts';
-import { CONTRACT, folder, repository, write } from './run-fixture.mts';
-import { DESIGNED, ROADMAP, call, drive, fakeGh, forge, git, publishedAt, scene, ticketRun, tracker, type Spec } from './drive-fixture.mts';
+import { folder, repository, write } from './run-fixture.mts';
+import { DESIGNED, ENV, LIVE_CONTRACT, ROADMAP, audited, call, drive, fakeGh, forge, git, liveBody, publishedAt, scene, ticketRun, tracker, type Spec } from './drive-fixture.mts';
 
 const [E1, E2, A, B, C, D] = ['acme/api#2', 'acme/api#3', 'acme/api#4', 'acme/api#5', 'acme/api#6', 'acme/api#7'];
 const at = shellWord(ROADMAP);
@@ -190,6 +190,7 @@ describe('stopping', () => {
     const d = drive({ epics: [{ id: E1, tickets: [{ id: A }, { id: B }] }, { id: E2, tickets: [{ id: C }] }] });
     ticketRun(d, A, E1, 'draft');
     d.record.append('merged', { ticket: B, epic: E1, heads: {} });
+    d.record.append('navigated', { epic: E1, reason: 'midpoint', crossed: [], heads: {}, verdict: 'continue', evidence: [], summary: 'x', launch: 'L1' });
     const v = driveView(d.record);
     expect(v.tickets.find((t) => t.id === A)!.state).toBe('unverified');
     expect(v.tickets.find((t) => t.id === C)!.ready).toBe(true);
@@ -306,6 +307,7 @@ describe('a ticket\'s run', () => {
   test('a ticket with live lines no drive designer posted is blocked and prints no start, and one with no design waits for the designer', async () => {
     const live = `${DESIGNED}\n### Live checks\n- the total\n  - role: staging\n  - access: read\n  - run: echo ok\n  - expect: exit 0, stdout /ok/\n`;
     const b = await begin({ epics: [{ id: E1, tickets: [{ id: B, body: live }, { id: C }] }] });
+    audited(b.record, E1);
     const r = await call(['run', ROADMAP, B], b.s.session, b.deps);
     expect(r.code).toBe(1);
     expect(r.out).toBe('');
@@ -419,17 +421,14 @@ describe('merging a ticket', () => {
   });
 });
 
-const LIVE_CONTRACT = JSON.stringify({ ...CONTRACT, live: { roles: { staging: { access: 'read', variable: 'STAGING' } } } });
-const liveBody = (command: string) => `${DESIGNED}\n### Live checks\n- the total\n  - role: staging\n  - access: read\n  - run: ${command}\n  - expect: exit 0, stdout /ok/\n`;
-const ENV = { ...process.env, STAGING: 'https://staging.example.test' };
-
 describe('a drive\'s live checks', () => {
   /** A ticket whose design the drive posted, run, approved, published green on its live line and merged. */
-  async function merged(command: string, flags: string[] = [], merge = true) {
+  async function merged(command: string, flags: string[] = [], merge = true, more: Spec['epics'][number]['tickets'] = []) {
     const body = liveBody(command);
-    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body }] }] }, { env: ENV, files: { 'relay.json': LIVE_CONTRACT }, flags });
+    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body }, ...more] }] }, { env: ENV, files: { 'relay.json': LIVE_CONTRACT }, flags });
     const lines = design(body).live;
     b.record.append('posted', { ticket: A, digest: liveDigest(lines), lines: {} });
+    audited(b.record, E1);
     const t = await startTicket(b, A);
     fs.writeFileSync(t.record.paths.brief, body);
     expect((await call(['approve', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
@@ -447,6 +446,7 @@ describe('a drive\'s live checks', () => {
     const body = liveBody('echo ok');
     const lines = design(body).live;
     const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body }] }] }, { env: ENV, files: { 'relay.json': LIVE_CONTRACT } });
+    audited(b.record, E1);
     expect((await call(['run', ROADMAP, A], b.s.session, b.deps)).err).toMatch(/live lines that no drive designer wrote/);
 
     b.record.append('posted', { ticket: A, digest: liveDigest(lines), lines: {} });
@@ -479,6 +479,7 @@ describe('a drive\'s live checks', () => {
     const body = liveBody('echo ok');
     const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body }] }] }, { env: ENV, files: { 'relay.json': LIVE_CONTRACT } });
     b.record.append('posted', { ticket: A, digest: liveDigest(design(body).live), lines: {} });
+    audited(b.record, E1);
     const t = await startTicket(b, A);
     commit(t.worktree, 'a.txt');
     publishedAt({ record: t.record, worktree: t.worktree } as any);
@@ -528,6 +529,8 @@ describe('a drive\'s live checks', () => {
     const deps = b.s.deps(fakeGh({ head: () => tip }).gh, one, ENV);
     expect((await call(['epic-pr', ROADMAP, E1], b.s.session, deps)).code).toBe(0);
     const step = () => nextStep(driveView(findDrive(b.s.session, ROADMAP)!));
+    expect(step()).toMatchObject({ do: 'navigate', reason: 'before-merge' });
+    b.record.append('navigated', { epic: E1, reason: 'before-merge', crossed: [], heads: { api: tip }, verdict: 'continue', evidence: [], summary: 'x', launch: 'L1' });
     expect(step()).toMatchObject({ do: 'review' });
     b.record.append('epic-review', { epic: E1, approved: true, heads: { api: 'an-older-head' } });
     expect(step()).toMatchObject({ do: 'review' });
@@ -561,6 +564,25 @@ describe('a drive\'s live checks', () => {
     const done = await merge();
     expect(done.code, done.err).toBe(0);
     expect(gh.calls.filter((c) => c[1] === 'merge')).toEqual([['pr', 'merge', url, '--merge', '--match-head-commit', tip]]);
+    expect(driveView(findDrive(b.s.session, ROADMAP)!).epics[0]!.merged).toBe(true);
+  });
+
+  test('a ticket the drive closed as superseded is never counted as done: the epic opens and merges without it', async () => {
+    let tip = '';
+    const { b, t } = await merged('echo ok', ['--merge-epics'], true, [{ id: B }]);
+    tip = git(b.s.origin, 'rev-parse', t.record.baseBranches.api!);
+    const gh = fakeGh({ head: () => tip });
+    const deps = b.s.deps(gh.gh, one, ENV);
+    const before = await call(['epic-pr', ROADMAP, E1], b.s.session, deps);
+    expect(before.err).toMatch(/is not complete: acme\/api#5 is planned/);
+
+    b.record.append('replan', { id: 'R1', epic: E1, source: 'navigate', launch: 'L1', writes: [{ id: 'R1.1', kind: 'supersede', ticket: B, replacement: A }] });
+    b.record.append('replan-posted', { write: 'R1.1', kind: 'supersede', ticket: B });
+    expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets.find((x) => x.id === B)!.state).toBe('superseded');
+    expect((await call(['epic-pr', ROADMAP, E1], b.s.session, deps)).code).toBe(0);
+    b.record.append('epic-review', { epic: E1, approved: true, heads: { api: tip } });
+    const done = await call(['merge-epic', ROADMAP, E1], b.s.session, deps);
+    expect(done.code, done.err).toBe(0);
     expect(driveView(findDrive(b.s.session, ROADMAP)!).epics[0]!.merged).toBe(true);
   });
 
@@ -605,7 +627,8 @@ describe('reading a drive', () => {
     expect(Object.keys(e.roles)).toEqual(expect.arrayContaining(['implementer', 'gate', 'reviewer', 'live-checker', 'verifier', 'fixer']));
     const r = ticketRun(d, A, E1, 'building')!;
     r.record.append('finding', { id: 'F1', place: 'p', node: 'review', agent: 'reviewer', repo: 'api', severity: 'high', where: 'a.rb:1', what: 'x' });
-    expect(signals(d.record)).toEqual([expect.objectContaining({ ticket: A, epic: E1, files: { 'a.rb': 1 } })]);
+    expect(signals(d.record).runs).toEqual([expect.objectContaining({ ticket: A, epic: E1, files: { 'a.rb': 1 } })]);
+    expect(signals(d.record).files).toEqual({ 'a.rb': [A] });
   });
 
   test('a drive ends only by an ended fact, and a stop is lifted by resume', async () => {

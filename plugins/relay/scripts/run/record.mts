@@ -262,6 +262,8 @@ export const epicBodyFile = (folder: string, epic: string, repo: string) => path
 export const briefFile = (folder: string, ticket: string) => path.join(driveLayout(folder).results, `brief-${folderOf(ticket)}.md`);
 export const designBodyFile = (folder: string, ticket: string) => path.join(driveLayout(folder).results, `design-${folderOf(ticket)}.md`);
 export const decisionsBodyFile = (folder: string) => path.join(driveLayout(folder).results, 'decisions.md');
+/** The description a re-plan's write asks the session to put on a ticket. */
+export const replanBodyFile = (folder: string, write: string) => path.join(driveLayout(folder).results, `replan-${folderOf(write)}.md`);
 
 export interface DriveStart {
   mergeEpics: boolean;

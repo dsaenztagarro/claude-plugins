@@ -3,33 +3,49 @@
 // outcome is written as the facts a real run would have left.
 import fs from 'node:fs';
 import path from 'node:path';
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
+import { decide as hook } from '../scripts/guard.mts';
 import { main } from '../scripts/drive.mts';
+import { design } from '../scripts/resolver.mts';
+import { driveView } from '../scripts/run/drive-view.mts';
 import type { Forge, Tracker } from '../scripts/ports.mts';
 import type { Deps } from '../scripts/run/drive.mts';
 import { type Gh } from '../scripts/run/forge-write.mts';
-import { roundFile, startDrive, type DriveRecord, type DriveStart } from '../scripts/run/record.mts';
-import { folder, git, repository, run, type Run } from './run-fixture.mts';
+import { liveDigest } from '../scripts/run/rules/live.mts';
+import { findDrive, roundFile, startDrive, type DriveRecord, type DriveStart } from '../scripts/run/record.mts';
+import { CONTRACT, folder, git, repository, run, type Run } from './run-fixture.mts';
 
 export const ROADMAP = 'acme/api#1';
 export const DESIGNED = '## Design\n\n**Signed off:** dev, today\n';
 
-export interface SpecTicket { id: string; blockers?: string[]; state?: 'open' | 'closed'; body?: string }
-export interface Spec { epics: { id: string; tickets: SpecTicket[] }[] }
+export const LIVE_CONTRACT = JSON.stringify({ ...CONTRACT, live: { roles: { staging: { access: 'read', variable: 'STAGING' } } } });
+export const liveBody = (command: string, role = 'staging') => `${DESIGNED}\n### Live checks\n- the total\n  - role: ${role}\n  - access: read\n  - run: ${command}\n  - expect: exit 0, stdout /ok/\n`;
+/** A signed-off design whose live step names no command and no oracle: a person would have to look. */
+export const MANUAL = `${DESIGNED}\n### Live checks\n- look at the total on the staging page\n  - role: staging\n  - access: read\n`;
+export const ENV = { ...process.env, STAGING: 'https://staging.example.test' };
+
+export interface SpecTicket { id: string; title?: string; blockers?: string[]; state?: 'open' | 'closed'; body?: string }
+export interface Spec { epics: { id: string; doneWhen?: string[]; tickets: SpecTicket[] }[] }
+
+const doneWhenBody = (lines: string[] = []) => (lines.length ? `## Done when\n\n${lines.map((l) => `- [ ] ${l}`).join('\n')}\n` : '');
 
 export function tracker(spec: Spec): Tracker {
-  const tickets = spec.epics.flatMap((e) => e.tickets);
-  const state = (id: string) => tickets.find((t) => t.id === id)?.state ?? 'open';
-  const child = (id: string, body = '') => ({ id, title: id, body, state: state(id), labels: [] as string[] });
+  const tickets = () => spec.epics.flatMap((e) => e.tickets);
+  const state = (id: string) => tickets().find((t) => t.id === id)?.state ?? 'open';
+  const child = (id: string, body = '') => ({ id, title: tickets().find((t) => t.id === id)?.title ?? id, body, state: state(id), labels: [] as string[] });
   return {
     name: 'GitHub', forms: [],
     parse: (arg) => (/^[\w.-]+\/[\w.-]+#\d+$/.test(arg) ? arg : null),
     inBranch: () => [],
     place: (id) => ({ repo: 'acme/api', number: Number(id.split('#')[1]) }),
     project: () => null,
-    lookup: async (id) => ({ kind: 'issue', state: state(id), body: tickets.find((t) => t.id === id)?.body ?? DESIGNED }),
-    children: async (id) => (id === ROADMAP ? spec.epics.map((e) => child(e.id)) : spec.epics.find((e) => e.id === id)?.tickets.map((t) => child(t.id, t.body ?? DESIGNED)) ?? []),
-    blockedBy: async (id) => (tickets.find((t) => t.id === id)?.blockers ?? []).map((b) => ({ id: b, title: b, state: state(b) })),
+    lookup: async (id) => {
+      const ticket = tickets().find((t) => t.id === id);
+      const epic = spec.epics.find((e) => e.id === id);
+      return { kind: 'issue', state: state(id), body: ticket ? ticket.body ?? DESIGNED : epic ? doneWhenBody(epic.doneWhen) : DESIGNED };
+    },
+    children: async (id) => (id === ROADMAP ? spec.epics.map((e) => child(e.id, doneWhenBody(e.doneWhen))) : spec.epics.find((e) => e.id === id)?.tickets.map((t) => child(t.id, t.body ?? DESIGNED)) ?? []),
+    blockedBy: async (id) => (tickets().find((t) => t.id === id)?.blockers ?? []).map((b) => ({ id: b, title: b, state: state(b) })),
   };
 }
 
@@ -83,8 +99,14 @@ export function drive(spec: Spec, terms: Partial<DriveStart> = {}): { dir: strin
   const record = startDrive(dir, ROADMAP, { mergeEpics: false, maxTickets: null, maxFailures: 2, decisions: null, ...terms });
   record.append('synced', {
     epics: spec.epics.map((e) => ({
-      id: e.id, title: e.id, state: 'open',
-      tickets: e.tickets.map((t) => ({ id: t.id, title: t.id, state: t.state ?? 'open', labels: [], blockers: (t.blockers ?? []).map((b) => ({ id: b, title: b, state: spec.epics.flatMap((x) => x.tickets).find((x) => x.id === b)?.state ?? 'open' })) })),
+      id: e.id, title: e.id, state: 'open', doneWhen: e.doneWhen ?? [],
+      tickets: e.tickets.map((t) => {
+        const read = design(t.body ?? DESIGNED);
+        return {
+          id: t.id, title: t.id, state: t.state ?? 'open', labels: [], designed: read.signedOff !== null, live: read.live, incomplete: read.openPoints,
+          blockers: (t.blockers ?? []).map((b) => ({ id: b, title: b, state: spec.epics.flatMap((x) => x.tickets).find((x) => x.id === b)?.state ?? 'open' })),
+        };
+      }),
     })),
   });
   return { dir, record };
@@ -132,3 +154,47 @@ export function scene(files: Record<string, string> = {}) {
 }
 
 export { git };
+
+
+/**
+ * Leave an epic audited as a drive would: every live line of a ticket still to build probed green by the drive and
+ * judged autonomous, and each done-when line mapped to the first line there is.
+ */
+export function audited(record: DriveRecord, epicId: string): void {
+  const { facts } = driveView(record).epics.find((e) => e.id === epicId)!.audit;
+  for (const l of facts.remaining) record.append('probed', { epic: epicId, ticket: l.ticket, line: l.line, digest: l.digest, ok: true, problems: [], notices: [], ref: {} });
+  record.append('audited', {
+    epic: epicId, launch: 'fixture', summary: 'every line is autonomous',
+    judged: facts.remaining.map((l) => ({ ticket: l.ticket, line: l.line, digest: l.digest, autonomous: true, why: 'a command drives it' })),
+    coverage: facts.doneWhen.map((done) => ({ done, covered: facts.lines.slice(0, 1) })),
+  });
+}
+
+export const SESSION = 'session-d';
+
+/** A begun drive over a fake tracker, and the hooks and ingest a drive-nodes launch goes through. */
+export async function beginDrive(spec: Spec, flags: string[] = [], over: { files?: Record<string, string>; env?: NodeJS.ProcessEnv } = {}) {
+  const s = scene(over.files);
+  const fake = fakeGh();
+  const deps = s.deps(fake.gh, spec, over.env);
+  expect((await call(['start', ROADMAP, ...flags], s.session, deps)).code).toBe(0);
+  expect((await call(['sync', ROADMAP], s.session, deps)).code).toBe(0);
+  const record = () => findDrive(s.session, ROADMAP)!;
+  /** Print the leg's arguments, start the workflow through the hook, let each agent answer through the hook, and ingest. */
+  async function launch(leg: string, subject: string | undefined, answers: (printed: any) => { label: string; agent: string; output: Record<string, unknown> }[]) {
+    const printed = await call(['args', ROADMAP, leg, ...(subject ? [subject] : [])], s.session, deps);
+    expect(printed.code, printed.err).toBe(0);
+    const given = JSON.parse(printed.out);
+    hook({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', session_id: SESSION, cwd: s.session, tool_input: { name: 'relay:drive-nodes', args: given, script: 'x' }, tool_response: { runId: 'wf' } });
+    answers(given).forEach((a, i) => hook({
+      hook_event_name: 'PostToolUse', tool_name: 'StructuredOutput', session_id: SESSION, cwd: s.session, agent_id: `a${i}`, agent_type: `relay:${a.agent}`,
+      tool_input: { label: a.label, launch: given.launch, ...a.output },
+    }));
+    const ingested = await call(['ingest', ROADMAP], s.session, deps);
+    expect(ingested.err, 'ingest').toBe('');
+    return { given, ingested };
+  }
+  return { s, deps, spec, record, launch, fake };
+}
+
+export { liveDigest };

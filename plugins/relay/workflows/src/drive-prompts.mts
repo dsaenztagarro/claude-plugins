@@ -35,3 +35,23 @@ export const review = (args: DriveArgs, label: string) => lines(
   'Answer `diffed` with each repository and the full head you diffed, exactly as named above.',
   `Each ticket's design:\n${list(args.epic!.tickets.map((t) => `${t.id}: ${t.brief}`))}`,
 );
+
+export const audit = (args: DriveArgs, label: string) => lines(
+  header(args, label),
+  `Audit the live lines of epic ${args.audit!.epic} before any ticket of it builds. Each line is listed with the probe the drive recorded for it; judge from the line and that probe, and report no probe result of your own.`,
+  `The epic's done-when lines, each to map to the live lines that prove it:\n${list(args.audit!.doneWhen)}`,
+  `Each ticket's design, and its live lines with their probes:\n${list(args.audit!.tickets.map((t) => `${t.id}: ${t.brief}\n${t.lines.map((l) => `  - ${l.id} ${l.title}: ${l.probe ? (l.probe.ok ? 'probe green' : `probe red (${l.probe.problems.join('; ')})`) : 'not probed (already built)'}`).join('\n')}`))}`,
+);
+
+export const navigate = (args: DriveArgs, label: string) => {
+  const n = args.navigate!;
+  return lines(
+    header(args, label),
+    `Look across epic ${n.epic} (${n.reason}${n.crossed.length ? `: ${n.crossed.join(', ')}` : ''}) and say whether its plan still fits the code: continue, amend, insert or redirect, with the evidence.`,
+    `The plan: ${n.plan}`,
+    `Each repository's epic branch head, in the drive's clone (diff the default branch against the commit):\n${list(Object.entries(n.heads).map(([name, head]) => `${name}: ${head}, clone ${n.repos.find((r) => r.name === name)?.clone ?? ''}`))}`,
+    `Run \`node ${args.scripts}/drive.mts signals ${args.roadmap}\` for what the runs and decisions show.`,
+    `The designs of the tickets still to build:\n${list(n.designs.map((t) => `${t.id}: ${t.brief}`))}`,
+    n.decisions && `The decisions ticket ${n.decisions.id}: ${n.decisions.brief}`,
+  );
+};

@@ -20,19 +20,14 @@ import { driveView, rawOrigin, type DriveView } from './drive-view.mts';
 import { next, nextStep, trackerOf, type Deps } from './drive.mts';
 import { vouchLaunch, type Workflow } from './ingest.mts';
 import { Refused, decide, dismiss, note } from './lifecycle.mts';
-import { cloneDir, briefFile, decisionsBodyFile, designBodyFile, driveLayout, type DriveRecord } from './record.mts';
+import { cloneDir, decisionsBodyFile, designBodyFile, driveLayout, type DriveRecord } from './record.mts';
+import { auditArgs, brief, navigateArgs, takeAudit, takeNavigate, takeReplan } from './drive-audit.mts';
+import { sameHeads } from './rules/merge.mts';
 import { attachProblems, pointProblems, standing } from './rules/decision.mts';
 import { lineDigests, liveDigest } from './rules/live.mts';
 import { shellWord } from './model.mts';
 
 const today = () => new Date().toISOString().slice(0, 10);
-
-function brief(drive: DriveRecord, id: string, body: string): string {
-  fs.mkdirSync(driveLayout(drive.folder).results, { recursive: true });
-  const file = briefFile(drive.folder, id);
-  fs.writeFileSync(file, body);
-  return file;
-}
 
 /**
  * The next launch's arguments, drawn once for the leg the drive is at. A launch printed and never started is printed
@@ -46,7 +41,7 @@ export async function args(drive: DriveRecord, leg: string, subject: string | un
   const step = nextStep(v);
   if (step.do !== leg) throw new Refused(`${leg} is not what the drive is at: ${next(v)}`);
   const id = crypto.randomBytes(6).toString('hex');
-  const built: Record<string, unknown> = { launch: id, leg, roadmap: drive.roadmap, folder: drive.folder, scripts, tickets: [], raw: [], known: v.tickets.map((t) => t.id), points: [], epic: null };
+  const built: Record<string, unknown> = { launch: id, leg, roadmap: drive.roadmap, folder: drive.folder, scripts, tickets: [], raw: [], known: v.tickets.map((t) => t.id), points: [], epic: null, audit: null, navigate: null };
   if (step.do === 'design') {
     if (subject !== undefined && subject !== step.epic.id) throw new Refused(`${subject} is not the epic the drive is at: ${step.epic.id}`);
     built.tickets = await Promise.all(step.tickets.map(async (t) => {
@@ -68,6 +63,12 @@ export async function args(drive: DriveRecord, leg: string, subject: string | un
         return { id: t.id, brief: brief(drive, t.id, item?.body ?? '') };
       })),
     };
+  } else if (step.do === 'audit') {
+    if (subject !== undefined && subject !== step.epic.id) throw new Refused(`${subject} is not the epic the drive is at: ${step.epic.id}`);
+    built.audit = await auditArgs(drive, step.epic, deps);
+  } else if (step.do === 'navigate') {
+    if (subject !== undefined && subject !== step.epic.id) throw new Refused(`${subject} is not the epic the drive is at: ${step.epic.id}`);
+    built.navigate = await navigateArgs(drive, v, step.epic, step.reason, step.crossed, deps);
   } else {
     throw new Refused(`no launch is drawn for ${leg}: ${next(v)}`);
   }
@@ -183,6 +184,11 @@ export function ingest(drive: DriveRecord, workflow: Workflow): Ingested {
           refused.push(`${a.label}: ${why}`);
           continue;
         }
+        const plan = takeReplan(drive, v, point, out.replan, launch.id);
+        if (plan) {
+          refused.push(`${a.label}: ${plan}`);
+          continue;
+        }
         drive.append('decided', { point: point.id, decision: out.decision, rationale: out.rationale, sources: out.sources, dismiss: out.dismiss === true, launch: launch.id });
         toRun(drive, v, point.from, out as { decision: string; rationale: string; dismiss?: boolean }, refused);
         break;
@@ -194,12 +200,27 @@ export function ingest(drive: DriveRecord, workflow: Workflow): Ingested {
           continue;
         }
         const diffed = Object.fromEntries((out.diffed as { repository: string; head: string }[]).map((d) => [d.repository, d.head]));
-        const heads = Object.entries(epic.heads);
-        if (Object.keys(diffed).length !== heads.length || heads.some(([name, head]) => diffed[name] !== head)) {
+        if (!sameHeads(diffed, epic.heads)) {
           refused.push(`${a.label}: the heads it diffed (${JSON.stringify(diffed)}) are not the epic's heads (${JSON.stringify(epic.heads)})`);
           continue;
         }
         drive.append('epic-review', { epic: epic.id, approved: out.approved === true, heads: epic.heads, summary: out.summary, launch: launch.id });
+        break;
+      }
+      case 'audit': {
+        const wrong = takeAudit(drive, launch, parts.epic!, out);
+        if (wrong.length) {
+          refused.push(`${a.label}: ${wrong.join('; ')}`);
+          continue;
+        }
+        break;
+      }
+      case 'navigate': {
+        const wrong = takeNavigate(drive, v, launch, parts.epic!, out);
+        if (wrong.length) {
+          refused.push(`${a.label}: ${wrong.join('; ')}`);
+          continue;
+        }
         break;
       }
     }

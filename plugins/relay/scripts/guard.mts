@@ -45,7 +45,7 @@ const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
 // Read on `script`, where the record's path and a quoted verb survive; the verb follows the path, or a variable that holds it.
 const VERBS = 'note|dismiss|decide|approve-live';
 // The drive's verbs, all of which a plugin agent is refused but the ones that write nothing.
-const DRIVE_VERBS = 'start|sync|estimate|next|run|approve|merge|epic-pr|merge-epic|signals|stop|resume|end|status|args|ingest|design-body|decisions-body|posted';
+const DRIVE_VERBS = 'start|sync|estimate|next|run|approve|merge|epic-pr|merge-epic|signals|stop|resume|end|status|args|ingest|design-body|decisions-body|posted|probe|replan';
 const DRIVE_READ_ONLY = new Set(['next', 'status', 'signals', 'estimate']);
 // The word after the drive's script, or after a variable run by node: only a verb spelled out that reads is let through.
 const DRIVE_WORD = /(?:\bdrive\.mts["']?|\bnode\s+(?:-\S+\s+)*["']?\$\{?\w+\}?["']?)[ \t]+([^\s;&|]+)/g;
