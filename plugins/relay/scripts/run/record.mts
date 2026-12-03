@@ -244,6 +244,8 @@ export interface DriveLayout {
   epics: string;
   /** Files the drive's scripts write: epic live runs and epic pull request bodies. */
   results: string;
+  /** The descriptions the drive prints for the session to write to the tracker: the session reads them, and the tracker is read back at `posted`. */
+  bodies: string;
 }
 
 export const driveLayout = (folder: string): DriveLayout => ({
@@ -251,6 +253,7 @@ export const driveLayout = (folder: string): DriveLayout => ({
   repos: path.join(folder, 'repos'),
   epics: path.join(folder, 'epics'),
   results: path.join(folder, 'results'),
+  bodies: path.join(folder, 'bodies'),
 });
 
 export const cloneDir = (folder: string, repo: string) => path.join(driveLayout(folder).repos, `${repo}.git`);
@@ -260,10 +263,10 @@ export const epicBodyFile = (folder: string, epic: string, repo: string) => path
 
 /** A ticket as the tracker showed it when a drive agent was handed it, and the description the drive means to write to it. */
 export const briefFile = (folder: string, ticket: string) => path.join(driveLayout(folder).results, `brief-${folderOf(ticket)}.md`);
-export const designBodyFile = (folder: string, ticket: string) => path.join(driveLayout(folder).results, `design-${folderOf(ticket)}.md`);
-export const decisionsBodyFile = (folder: string) => path.join(driveLayout(folder).results, 'decisions.md');
+export const designBodyFile = (folder: string, ticket: string) => path.join(driveLayout(folder).bodies, `design-${folderOf(ticket)}.md`);
+export const decisionsBodyFile = (folder: string) => path.join(driveLayout(folder).bodies, 'decisions.md');
 /** The description a re-plan's write asks the session to put on a ticket. */
-export const replanBodyFile = (folder: string, write: string) => path.join(driveLayout(folder).results, `replan-${folderOf(write)}.md`);
+export const replanBodyFile = (folder: string, write: string) => path.join(driveLayout(folder).bodies, `replan-${folderOf(write)}.md`);
 
 export interface DriveStart {
   mergeEpics: boolean;

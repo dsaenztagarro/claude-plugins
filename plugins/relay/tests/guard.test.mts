@@ -18,7 +18,9 @@ import { RunRecord, layout, roundFile } from '../scripts/run/record.mts';
 import { FINDING, buildLeg, folder, git, planLeg, run, take, write, type Run } from './run-fixture.mts';
 import { run as conduct } from '../workflows/src/legs.mts';
 import { SESSION, hook, leg, runtime, world, type Answerer } from './workflow-harness.mts';
-import { ROADMAP, drive } from './drive-fixture.mts';
+import { ROADMAP, drive, forge, tracker } from './drive-fixture.mts';
+import { decisionsBody } from '../scripts/run/drive-design.mts';
+import { printReplan } from '../scripts/run/drive-audit.mts';
 import { DriveRecord } from '../scripts/run/record.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
@@ -621,17 +623,29 @@ describe('the session while a run or a drive is open', () => {
     }
   });
 
-  test('the session makes the tracker writes the drive prints: a body in results is read by `--body-file`, never written', () => {
-    const d = drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });
+  test('the session makes the tracker writes the drive prints: its bodies live where the guard reads no run file, and results stay guarded', async () => {
+    const d = drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] }, { decisions: 'acme/api#9' });
+    const deps = { ports: { trackers: [tracker({ epics: [] })], forge }, gh: (() => ({ status: 0, stdout: '', stderr: '' })) as never, locate: () => ({ url: '' }), env: {} };
+    d.record.append('replan', { id: 'R1', epic: 'acme/api#2', source: 'navigate', launch: 'L1', writes: [{ id: 'R1.1', kind: 'amend', ticket: 'acme/api#4', body: 'a body' }] });
+    const printed = decisionsBody(d.record, deps);
+    const edit = /`(gh issue edit [^`]*)`/.exec(printed)![1]!;
+    expect(edit).toContain('--body-file');
+    expect(said(d.dir, edit), edit).toBeNull();
+    const replanned = /body in (\S+)/.exec(printReplan(d.record))![1]!;
+    expect(said(d.dir, `gh issue edit 4 --repo acme/api --body-file ${replanned}`)).toBeNull();
+
     const results = path.join(d.record.folder, 'results');
+    const record = path.join(d.record.folder, 'record.jsonl');
+    const refused = /^A run's or a drive's record and results are written only by its scripts/;
     for (const command of [
-      `gh issue edit 4 --repo acme/api --body-file ${results}/design-4.md`,
-      `gh issue edit 4 --repo acme/api --body-file=${results}/replan-R1.1.md`,
-    ]) expect(said(d.dir, command), command).toBeNull();
-    for (const command of [
+      `gh issue edit 4 --body-file ${results}/a.md>${record}`,
+      `gh issue edit 4 --body-file x>>${record}`,
+      `gh issue edit 4 --body-file "$(echo x >> ${record})"`,
+      `sh -c 'echo x >> "$2"' _ --body-file ${record}`,
       `gh issue edit 4 --body-file ${results}/design-4.md > ${results}/epic-live.1.json`,
-      `gh issue edit 4 --body-file ${results}/design-4.md; echo x >> ${d.record.folder}/record.jsonl`,
-    ]) expect(said(d.dir, command), command).toMatch(/^A run's or a drive's record and results are written only by its scripts/);
+      `gh issue edit 4 --body-file ${results}/design-4.md; echo x >> ${record}`,
+      `cp x ${results}/design-4.md`,
+    ]) expect(said(d.dir, command), command).toMatch(refused);
   });
 
   test('with no run or drive open, the session\'s shell is not held to the record\'s files', () => {

@@ -152,6 +152,8 @@ The decider's answers reach a run's checkpoint through that ingest alone, as `no
 
 The drive never writes to the tracker itself, since the Tracker port is read-only and a Jira write goes through an MCP server a script cannot call.
 `design-body` and `decisions-body` print each write, the session makes it, and `posted` records it.
+The bodies a drive prints, those of a re-plan too, are files in the drive's `bodies` folder, which the guard does not hold to the scripts: the session passes one to the tracker with `--body-file`, and a body edited there is caught at `posted`, which reads the tracker back.
+The `results` folder stays script-owned, and no `--body-file` argument is stripped from a command before the guard reads it.
 `posted` takes the digest of the live lines from the designer's ingested answer, never from a body the session passes, and is refused when the ticket read back from the tracker parses to other live lines.
 A ticket whose live lines differ from that digest later runs none of them and becomes a refused point, while any other edit of the body passes, since the drive writes its own outcome lines there.
 

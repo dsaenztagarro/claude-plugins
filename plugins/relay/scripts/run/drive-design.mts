@@ -255,7 +255,7 @@ export async function designBody(drive: DriveRecord, id: string, deps: Deps): Pr
   if (!item) throw new Refused(`no ticket ${id} in the tracker`);
   const outcomes = v.points.filter((p) => p.state === 'decided' && p.tickets.includes(id)).map((p) => `${p.id}: ${p.decision}`);
   const block = designBlock(ticket.design.answer, drive.roadmap, today(), outcomes);
-  fs.mkdirSync(driveLayout(drive.folder).results, { recursive: true });
+  fs.mkdirSync(driveLayout(drive.folder).bodies, { recursive: true });
   const file = designBodyFile(drive.folder, id);
   fs.writeFileSync(file, spliceDesign(item.body, block));
   return `${printWrite(id, file, deps)}\nThen record it: \`drive.mts posted ${shellWord(drive.roadmap)} ${shellWord(id)}\`.`;
@@ -265,7 +265,7 @@ export async function designBody(drive: DriveRecord, id: string, deps: Deps): Pr
 export function decisionsBody(drive: DriveRecord, deps: Deps): string {
   const v = driveView(drive);
   if (!v.terms.decisions) throw new Refused(`${drive.roadmap} names no decisions ticket: start the drive with --decisions <ticket>`);
-  fs.mkdirSync(driveLayout(drive.folder).results, { recursive: true });
+  fs.mkdirSync(driveLayout(drive.folder).bodies, { recursive: true });
   const file = decisionsBodyFile(drive.folder);
   fs.writeFileSync(file, renderDecisions(v));
   return printWrite(v.terms.decisions, file, deps);
