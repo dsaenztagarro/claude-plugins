@@ -73,6 +73,10 @@ function execute(command: string, cwd: string, env: NodeJS.ProcessEnv): Executed
   return { command, exit: done.status ?? 1, stdout: done.stdout ?? '', stderr: `${done.stderr ?? ''}${done.error ? `\n${done.error.message}` : ''}` };
 }
 
+/** The environment a line's commands run in: the machine's, plus the role, target and line they act on. */
+const lineEnvironment = (env: NodeJS.ProcessEnv, line: LiveLine, target: string): NodeJS.ProcessEnv =>
+  ({ ...env, RELAY_LIVE_ROLE: line.role, RELAY_LIVE_TARGET: target, RELAY_LIVE_LINE: line.id });
+
 const liveAt = (repo: Repo): LiveContract | undefined => {
   try {
     return read(git(repo.worktree, ['show', `${repo.base}:${CONTRACT_FILE}`])).contract?.live;
@@ -112,7 +116,7 @@ export function runLine(record: RunRecord, id: string, env: NodeJS.ProcessEnv = 
     const isolated = line.environment === 'isolated';
     if (!fault && isolated && !home.live!.environment) fail('environment-missing', `${line.id} runs in an isolated environment, and ${CONTRACT_FILE} declares none at its base`);
     if (!fault) {
-      const where = { ...env, RELAY_LIVE_ROLE: line.role, RELAY_LIVE_TARGET: target!, RELAY_LIVE_LINE: line.id };
+      const where = lineEnvironment(env, line, target!);
       const cwd = home.repo.worktree;
       if (isolated) {
         const setup = execute(home.live!.environment!.setup, cwd, where);
@@ -173,16 +177,19 @@ export function probe(checkouts: string[], lines: LiveLine[], env: NodeJS.Proces
     if (refusal) problems.push(refusal);
     for (const tool of line.run.map(toolOf)) if (tool !== undefined && !installed(tool)) problems.push(`${line.id} needs ${tool}, which is not installed`);
   }
-  const environments = new Set(lines.filter((l) => l.environment === 'isolated').map((l) => declared.find((d) => d.live.roles[l.role])?.checkout));
-  for (const checkout of environments) {
-    const environment = declared.find((d) => d.checkout === checkout)?.live.environment;
-    if (!checkout || !environment) {
-      problems.push(`a live line runs in an isolated environment, and no relay.json declares one`);
+  for (const line of lines.filter((l) => l.environment === 'isolated')) {
+    const home = declared.find((d) => d.live.roles[line.role]);
+    if (!home) continue;
+    const environment = home.live.environment;
+    if (!environment) {
+      problems.push(`${line.id} runs in an isolated environment, and no relay.json declares one`);
       continue;
     }
+    const target = targetOf(line.role, home.live.roles[line.role]!, home.local.targets, env);
+    if (!target) continue;
     for (const [name, command] of [['setup', environment.setup], ['teardown', environment.teardown]] as const) {
-      const done = execute(command, checkout, env);
-      if (done.exit !== 0) problems.push(`the ${name} of ${checkout}'s live environment exited ${done.exit}`);
+      const done = execute(command, home.checkout, lineEnvironment(env, line, target));
+      if (done.exit !== 0) problems.push(`the ${name} of ${line.id}'s live environment exited ${done.exit}`);
     }
   }
   return { problems, notices };

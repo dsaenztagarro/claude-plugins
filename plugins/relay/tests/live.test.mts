@@ -271,6 +271,20 @@ describe('preflight', () => {
     expect(probe([dir], line('named', { access: 'write' }), {}).problems).toEqual([expect.stringMatching(/^L1 writes to named, which relay\.json declares read-only/)]);
   });
 
+  test('preflight sets up and tears down an isolated environment with the variables a run gives it', () => {
+    const dir = folder();
+    const log = path.join(dir, 'env.log');
+    const sees = 'test "$RELAY_LIVE_TARGET" = https://x.test && test "$RELAY_LIVE_ROLE" = named && test "$RELAY_LIVE_LINE" = L1';
+    fs.writeFileSync(path.join(dir, 'relay.json'), JSON.stringify({ ...CONTRACT, live: { roles, environment: { setup: `${sees} && echo setup >> ${log}`, teardown: `${sees} && echo teardown >> ${log}` } } }));
+    const isolated = line('named', { environment: 'isolated' });
+    expect(probe([dir], isolated, { RELAY_TEST_NAMED: 'https://x.test' }).problems).toEqual([]);
+    expect(fs.readFileSync(log, 'utf-8')).toBe('setup\nteardown\n');
+    fs.rmSync(log);
+    const none = probe([dir], isolated, {});
+    expect(none.problems).toEqual([expect.stringMatching(/live role named has no target/)]);
+    expect(fs.existsSync(log)).toBe(false);
+  });
+
   test('preflight fails only for a live role the ticket\'s lines name', () => {
     const dir = checkout(roles);
     const named = probe([dir], line('named'), {});
