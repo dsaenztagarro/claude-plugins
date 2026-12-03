@@ -243,7 +243,7 @@ describe('each rule has one module', () => {
 
   test('only the checkpoint rule decides when a run stops at a checkpoint', () => {
     expect(outside('checkpoint.mts', /\bdrive\b[^\n]*&&[^\n]*\bquestions\b|\bquestions\b[^\n]*&&[^\n]*\bdrive\b/)).toEqual([]);
-    expect(read(path.join('scripts', 'run', 'lifecycle.mts'))).toMatch(/\bholdsAtFindings\(/);
+    expect(read(path.join('scripts', 'run', 'lifecycle.mts'))).toMatch(/\bheldByDrive\(/);
   });
 
   test('only the queue rule reads whether a blocker still holds a ticket', () => {

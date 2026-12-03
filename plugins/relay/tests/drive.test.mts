@@ -18,7 +18,7 @@ import { estimate, next, nextStep, run as runTicket, signals } from '../scripts/
 import { driveView } from '../scripts/run/drive-view.mts';
 import { findEpicPull, pullState, type Gh } from '../scripts/run/forge-write.mts';
 import { GitFailure, pushTo, remoteTip } from '../scripts/run/git.mts';
-import { args } from '../scripts/run/lifecycle.mts';
+import { args, checkpoint, next as runNext } from '../scripts/run/lifecycle.mts';
 import { shellWord } from '../scripts/run/model.mts';
 import { FormatRefused, drives, find, findDrive } from '../scripts/run/record.mts';
 import { liveDigest } from '../scripts/run/rules/live.mts';
@@ -26,7 +26,7 @@ import { ticketMerge, epicMerge, type RepoFacts, type TicketFacts, type EpicFact
 import { readiness } from '../scripts/run/rules/queue.mts';
 import { consecutiveFailures, outcomeOf, type RunFacts } from '../scripts/run/rules/stop.mts';
 import { view } from '../scripts/run/view.mts';
-import { folder, repository, write } from './run-fixture.mts';
+import { FINDING, buildLeg, folder, planLeg, repository, write } from './run-fixture.mts';
 import { DESIGNED, ENV, LIVE_CONTRACT, ROADMAP, audited, call, drive, fakeGh, forge, git, liveBody, publishedAt, scene, ticketRun, tracker, type Spec } from './drive-fixture.mts';
 
 const [E1, E2, A, B, C, D] = ['acme/api#2', 'acme/api#3', 'acme/api#4', 'acme/api#5', 'acme/api#6', 'acme/api#7'];
@@ -284,6 +284,25 @@ const commit = (dir: string, file: string) => {
 const one: Spec = { epics: [{ id: E1, tickets: [{ id: A }] }] };
 
 describe('a ticket\'s run', () => {
+  test('a drive\'s run at a due checkpoint sends the session through the checkpoint to the drive, never to a person', () => {
+    const d = drive({ epics: [{ id: E1, tickets: [{ id: A }] }] });
+    const r = ticketRun(d, A, E1, 'building')!;
+    planLeg(r);
+    buildLeg(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+    const due = runNext(r.record);
+    expect(due).toContain(`run-record.mts checkpoint ${shellWord(A)} findings`);
+    expect(due).toContain(`drive.mts next ${at}`);
+    expect(due).not.toMatch(/developer/);
+    expect(() => args(r.record, '/plugin/scripts')).toThrow(new RegExp(`drive\\.mts next ${at}`));
+    expect(() => args(r.record, '/plugin/scripts')).not.toThrow(/developer/);
+
+    checkpoint(r.record, 'findings');
+    const waiting = runNext(r.record);
+    expect(waiting).toContain(`drive.mts next ${at}`);
+    expect(waiting).not.toMatch(/`(?:run-record\.mts )?(?:note|dismiss|decide)\b/);
+    expect(nextStep(driveView(d.record))).toMatchObject({ do: 'clarify' });
+  });
+
   test('a drive cuts each ticket\'s worktree from its own bare clone and never writes to the person\'s checkout', async () => {
     const b = await begin(one);
     const before = git(b.s.checkout, 'for-each-ref');
