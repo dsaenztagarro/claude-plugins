@@ -35,7 +35,7 @@ export function tracker(spec: Spec): Tracker {
 
 export const forge: Forge = { name: 'GitHub', repoOf: () => 'acme/api', closes: async () => [], pullRequests: async () => [] };
 
-export interface Pull { state: 'OPEN' | 'MERGED' | 'CLOSED'; cwd: string; clean: boolean; checks: boolean }
+export interface Pull { state: 'OPEN' | 'MERGED' | 'CLOSED'; cwd: string; clean: boolean; checks: boolean; base: string }
 
 /** The forge's command line as a script: pull requests are opened and read back from `pulls`, and a merge lands unless `queue` is set. */
 export function fakeGh(options: { queue?: boolean; head?: (clone: string, pull: string) => string } = {}) {
@@ -47,12 +47,12 @@ export function fakeGh(options: { queue?: boolean; head?: (clone: string, pull: 
     if (a === 'pr' && b === 'list') return '';
     if (a === 'pr' && b === 'create') {
       const url = `https://example.test/${path.basename(cwd)}/pull/${pulls.size + 1}`;
-      pulls.set(url, { state: 'OPEN', cwd, clean: true, checks: true });
+      pulls.set(url, { state: 'OPEN', cwd, clean: true, checks: true, base: args[args.indexOf('--base') + 1] ?? '' });
       return url;
     }
     const pull = pulls.get(args[2]!)!;
     if (a === 'pr' && b === 'view') {
-      return JSON.stringify({ state: pull.state, headRefOid: options.head?.(pull.cwd, args[2]!) ?? '', mergeStateStatus: pull.clean ? 'CLEAN' : 'BLOCKED', statusCheckRollup: [{ status: 'COMPLETED', conclusion: pull.checks ? 'SUCCESS' : 'FAILURE' }] });
+      return JSON.stringify({ state: pull.state, headRefOid: options.head?.(pull.cwd, args[2]!) ?? '', mergeStateStatus: pull.clean ? 'CLEAN' : 'BLOCKED', baseRefName: pull.base, isCrossRepository: false, statusCheckRollup: [{ status: 'COMPLETED', conclusion: pull.checks ? 'SUCCESS' : 'FAILURE' }] });
     }
     if (a === 'pr' && b === 'merge') {
       if (!options.queue) pull.state = 'MERGED';

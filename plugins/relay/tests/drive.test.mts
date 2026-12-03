@@ -16,6 +16,7 @@ import { runLine } from '../scripts/live.mts';
 import { design } from '../scripts/resolver.mts';
 import { estimate, next, nextStep, run as runTicket, signals } from '../scripts/run/drive.mts';
 import { driveView } from '../scripts/run/drive-view.mts';
+import { findEpicPull, pullState, type Gh } from '../scripts/run/forge-write.mts';
 import { GitFailure, pushTo, remoteTip } from '../scripts/run/git.mts';
 import { shellWord } from '../scripts/run/model.mts';
 import { FormatRefused, drives, find, findDrive } from '../scripts/run/record.mts';
@@ -106,6 +107,7 @@ describe('what is next', () => {
   });
 });
 
+const pull = (name = 'api'): EpicFacts['pulls'][number] => ({ repo: name, head: 'h1', clean: true, checksGreen: true, crossRepository: false, base: 'main', defaultBranch: 'main' });
 const green = (name = 'api'): RepoFacts => ({ name, published: 'p1', draft: false, current: 'p1', gate: 'p1', gateGreen: true, base: 'b0', tip: 'b0', placed: true });
 const ready = (over: Partial<TicketFacts> = {}): TicketFacts => ({ closed: true, driven: true, started: ['api'], repos: [green()], liveGreen: true, blocking: [], ...over });
 
@@ -131,7 +133,7 @@ describe('the merge rule', () => {
   test('an epic merges only on an approval of its current head, clean, with checks and live checks green', async () => {
     const ok = (): EpicFacts => ({
       mergeEpics: true, tickets: [{ id: A, merged: true }], heads: { api: 'h1' }, live: { expected: 2, green: 2 },
-      review: { approved: true, heads: { api: 'h1' } }, pulls: [{ repo: 'api', head: 'h1', clean: true, checksGreen: true }],
+      review: { approved: true, heads: { api: 'h1' } }, pulls: [pull()],
     });
     expect(epicMerge(ok())).toEqual({ merge: true, reasons: [] });
     const no = (over: Partial<EpicFacts>) => epicMerge({ ...ok(), ...over });
@@ -141,9 +143,28 @@ describe('the merge rule', () => {
     expect(no({ review: null }).merge).toBe(false);
     expect(no({ review: { approved: false, heads: { api: 'h1' } } }).merge).toBe(false);
     expect(no({ review: { approved: true, heads: { api: 'old' } } }).reasons).toEqual([expect.stringMatching(/current head/)]);
-    expect(no({ pulls: [{ repo: 'api', head: 'h1', clean: false, checksGreen: true }] }).reasons).toEqual([expect.stringMatching(/not clean/)]);
-    expect(no({ pulls: [{ repo: 'api', head: 'h1', clean: true, checksGreen: false }] }).reasons).toEqual([expect.stringMatching(/checks/)]);
-    expect(no({ pulls: [{ repo: 'api', head: 'h2', clean: true, checksGreen: true }] }).merge).toBe(false);
+    expect(no({ pulls: [{ ...pull(), clean: false }] }).reasons).toEqual([expect.stringMatching(/not clean/)]);
+    expect(no({ pulls: [{ ...pull(), checksGreen: false }] }).reasons).toEqual([expect.stringMatching(/checks/)]);
+    expect(no({ pulls: [{ ...pull(), head: 'h2' }] }).merge).toBe(false);
+    expect(no({ pulls: [{ ...pull(), crossRepository: true }] }).reasons).toEqual([expect.stringMatching(/another repository/)]);
+    expect(no({ pulls: [{ ...pull(), base: 'release' }] }).reasons).toEqual([expect.stringMatching(/into release, not main/)]);
+  });
+});
+
+describe('finding an epic\'s pull request', () => {
+  const listed = (rows: object[]): Gh => () => JSON.stringify(rows);
+  const row = (url: string, over: object = {}) => ({ url, baseRefName: 'main', isCrossRepository: false, ...over });
+
+  test('only a pull request of this repository into the default branch is the epic\'s, whatever its branch is called', () => {
+    expect(findEpicPull(listed([row('fork', { isCrossRepository: true }), row('other', { baseRefName: 'release' }), row('mine')]), '/x', 'relay-epic/e', 'main')).toBe('mine');
+    expect(findEpicPull(listed([row('fork', { isCrossRepository: true })]), '/x', 'relay-epic/e', 'main')).toBe('');
+    expect(findEpicPull(() => '', '/x', 'relay-epic/e', 'main')).toBe('');
+  });
+
+  test('a pull request read back says whether it came from a fork and where it merges', () => {
+    const view = (over: object): Gh => () => JSON.stringify({ state: 'OPEN', headRefOid: 'h', mergeStateStatus: 'CLEAN', statusCheckRollup: [], baseRefName: 'main', isCrossRepository: false, ...over });
+    expect(pullState(view({}), '/x', 'u')).toMatchObject({ base: 'main', crossRepository: false });
+    expect(pullState(view({ isCrossRepository: true, baseRefName: 'dev' }), '/x', 'u')).toMatchObject({ base: 'dev', crossRepository: true });
   });
 });
 

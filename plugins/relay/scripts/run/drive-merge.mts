@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import { driveView, type EpicView } from './drive-view.mts';
 import type { Deps } from './drive.mts';
-import { findOpen, mergeApproved, open as openPullRequest, pullState } from './forge-write.mts';
+import { findEpicPull, mergeApproved, open as openPullRequest, pullState } from './forge-write.mts';
 import { GitFailure, defaultBranch, head, pushTo, remoteTip } from './git.mts';
 import { Refused } from './lifecycle.mts';
 import { blocking } from './rules/blocking.mts';
@@ -105,7 +105,8 @@ export function epicPr(drive: DriveRecord, epicId: string, deps: Deps): string[]
     ].join('\n');
     const file = epicBodyFile(drive.folder, epic.id, repo);
     fs.writeFileSync(file, body);
-    const url = findOpen(deps.gh, clone, branch) || openPullRequest(deps.gh, clone, { branch, title: `feat: ${epic.title}`, bodyFile: file, base: defaultBranch(clone) });
+    const into = defaultBranch(clone);
+    const url = findEpicPull(deps.gh, clone, branch, into) || openPullRequest(deps.gh, clone, { branch, title: `feat: ${epic.title}`, bodyFile: file, base: into });
     out.push(`${repo}: ${url}`);
     const known = epic.pulls[repo];
     if (!known || known.url !== url || !sameHeads(known.heads, heads)) drive.append('epic-pr', { epic: epic.id, repo, url, heads });
@@ -157,7 +158,7 @@ export function mergeEpic(drive: DriveRecord, epicId: string, deps: Deps): strin
     tickets: epic.tickets.map((t) => ({ id: t.id, merged: t.state === 'merged' || t.state === 'done' })),
     heads, live: { expected: epic.lines.length, green: epic.liveGreen(heads) },
     review: epic.review,
-    pulls: pending.map((p) => ({ repo: p.repo, head: p.pr.head, clean: p.pr.clean, checksGreen: p.pr.checksGreen })),
+    pulls: pending.map((p) => ({ repo: p.repo, head: p.pr.head, clean: p.pr.clean, checksGreen: p.pr.checksGreen, crossRepository: p.pr.crossRepository, base: p.pr.base, defaultBranch: defaultBranch(cloneDir(drive.folder, p.repo)) })),
   });
   if (!decision.merge) throw new Refused(`${epicId} is not merged: ${decision.reasons.join('; ')}`);
   const out: string[] = [];
