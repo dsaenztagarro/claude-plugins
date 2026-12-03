@@ -172,6 +172,16 @@ describe('outward steps', () => {
     for (const command of ['gh pr -R o/r view 3', 'gh pr --repo o/r comment 3 --body merge', 'gh pr -R o/r list']) expect(bash(r, command, session), command).toBeNull();
   });
 
+  test('the merge endpoint is refused whatever names the pull request, a number or a variable', () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    for (const command of ['gh api -X PUT repos/o/r/pulls/$PR/merge', 'gh api -X PUT repos/o/r/pulls/${n}/merge', 'gh api --method PUT "repos/o/r/pulls/$PR/merge"']) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+      expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    expect(bash(r, 'gh api repos/o/r/pulls/$PR/comments', session)).toBeNull();
+  });
+
   test('an agent never answers at a checkpoint as the developer', () => {
     const r = run();
     const record = path.join(plugin, 'scripts', 'run-record.mts');

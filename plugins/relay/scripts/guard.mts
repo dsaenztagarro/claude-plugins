@@ -33,7 +33,7 @@ const PUSH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b/;
 const PR_FLAGS = String.raw`(?:\s+--?[\w-]+(?:=\S*|\s+(?!-)\S+)?)*`;
 const PR_MERGE = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+merge\b`);
 const PR_READY = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+ready\b`);
-const API_MERGE = /\/pulls\/\d+\/merge\b/;
+const API_MERGE = /\/pulls\/[^/\s'"]+\/merge\b/;
 // A merge, an auto-merge or a draft made ready, spelled as a GraphQL mutation; the first two merge, so an agent is refused them too.
 const GRAPHQL_MERGE = /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
 const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
