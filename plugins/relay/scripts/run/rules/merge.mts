@@ -16,7 +16,8 @@
 // An epic merges into the default branch only with --merge-epics, with every
 // ticket merged, its live lines green again on the epic's head, the
 // reviewer's approval of that very head, and the forge reporting each pull
-// request clean with its checks green.
+// request clean with its checks green, from this repository into the default
+// branch.
 
 export interface RepoFacts {
   name: string;
@@ -89,7 +90,11 @@ export interface EpicFacts {
   live: { expected: number; green: number };
   /** The reviewer's latest answer. */
   review: { approved: boolean; heads: Record<string, string> } | null;
-  pulls: { repo: string; head: string; clean: boolean; checksGreen: boolean }[];
+  pulls: {
+    repo: string; head: string; clean: boolean; checksGreen: boolean;
+    /** Whether it comes from a fork, the branch it merges into, and the repository's default branch. */
+    crossRepository: boolean; base: string; defaultBranch: string;
+  }[];
 }
 
 export function epicMerge(f: EpicFacts): { merge: boolean; reasons: string[] } {
@@ -101,7 +106,9 @@ export function epicMerge(f: EpicFacts): { merge: boolean; reasons: string[] } {
   const same = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
   if (!f.review?.approved || !same(f.review.heads, f.heads)) reasons.push('the reviewer has not approved the epic\'s current head');
   for (const p of f.pulls) {
-    if (p.head !== f.heads[p.repo]) reasons.push(`${p.repo}'s pull request is at another head than the epic branch`);
+    if (p.crossRepository) reasons.push(`${p.repo}'s pull request comes from another repository`);
+    else if (p.base !== p.defaultBranch) reasons.push(`${p.repo}'s pull request merges into ${p.base}, not ${p.defaultBranch}`);
+    else if (p.head !== f.heads[p.repo]) reasons.push(`${p.repo}'s pull request is at another head than the epic branch`);
     else if (!p.clean) reasons.push(`${p.repo}'s pull request is not clean`);
     else if (!p.checksGreen) reasons.push(`${p.repo}'s required checks are not green`);
   }
