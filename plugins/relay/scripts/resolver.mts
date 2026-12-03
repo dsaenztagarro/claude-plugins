@@ -23,6 +23,7 @@ const REPOSITORIES = /^#{2,4}\s+Repositories\s*$([\s\S]*?)(?=^#{1,4}\s|(?![\s\S]
 const REPO = /^([\w.-]+\/[\w.-]+)(?=$|[\s,:;(])/;
 const DESIGN = /^##\s+Design\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m;
 const SIGNED_OFF = /^\s*(?:[-*]\s*)?\*\*Signed off:\*\*[ \t]*(\S.*)$/m;
+const AUTONOMOUS = /^\s*(?:[-*]\s*)?\*\*Autonomous:\*\*[ \t]*(\S.*)$/m;
 const LIVE_CHECKS = /^#{3,4}\s+Live checks\s*$([\s\S]*?)(?=^#{1,4}\s|(?![\s\S]))/m;
 const KIND = /^\s*(?:[-*]\s*)?\*\*Kind:\*\*\s*(story|bug)\b/im;
 
@@ -51,6 +52,8 @@ export interface ResolvedTicket {
 export interface Design {
   /** Who signed it off and when, as the line says; null while nobody has. */
   signedOff: string | null;
+  /** The drive that wrote it without a person, as the line says; never a sign-off. */
+  autonomous: string | null;
   /** A bug's design names its kind; every other ticket is a story. */
   kind: 'story' | 'bug';
   /** The live checks the `### Live checks` section states completely: each has a role, an access, a command and an oracle. */
@@ -104,6 +107,7 @@ export function design(body: string): Design {
   const section = DESIGN.exec(body)?.[1] ?? '';
   return {
     signedOff: SIGNED_OFF.exec(section)?.[1]!.trim() ?? null,
+    autonomous: AUTONOMOUS.exec(section)?.[1]!.trim() ?? null,
     kind: (KIND.exec(section)?.[1]?.toLowerCase() as Design['kind'] | undefined) ?? 'story',
     ...liveChecks(LIVE_CHECKS.exec(section)?.[1] ?? ''),
   };

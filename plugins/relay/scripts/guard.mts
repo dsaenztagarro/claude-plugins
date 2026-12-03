@@ -53,7 +53,7 @@ const DEVELOPER_WORD = new RegExp(`(?:\\brun-record\\.mts["']?|\\bnode\\s+(?:-\\
 // The shell's way to the files only the scripts write (`scriptOwned`): the record file and the gate's results by name or by path below a run.
 const RUN_FILES = /\brecord\.jsonl\b|\bgate[\\/]+(?:round|live)\.|\.relay[\\/]+runs[\\/]+[^\\/\s'"]+[\\/]+gate\b|\.relay[\\/]+drives[\\/]+[^\\/\s'"]+[\\/]+results\b/i;
 // What only reads: a segment of a command that names those files and starts with one of these, without redirecting, writes nothing.
-const READERS = new Set(['cat', 'tail', 'head', 'grep', 'ls', 'wc']);
+const READERS = new Set(['cat', 'tail', 'head', 'grep', 'ls', 'wc', 'jq']);
 // The modules that write them, named by the plugin's own folder or by the variable that holds it, or imported by a relative path from an evaluated script.
 const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const RUN_MODULES = new RegExp(`(?:CLAUDE_PLUGIN_ROOT\\}?|${PLUGIN_ROOT})[\\\\/]+scripts[\\\\/]+run[\\\\/]|(?:\\s-e|\\s-p|--eval|--print|--import|\\bimport\\b|\\brequire\\b)[^\\n]*\\bscripts[\\\\/]+run[\\\\/]`, 'i');
@@ -77,6 +77,9 @@ const API_PULLS = /\bgh\s+api\b(?![^\n]*(?:-X|--method)\s*=?\s*["']?GET\b)(?=[^\
 /** The run whose latest launch has this id. */
 const launchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? openRuns(cwd).find((r) => view(r).launch?.event.id === id) ?? null : null);
 
+/** The drive whose latest drive-nodes launch has this id. */
+const driveLaunchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? openDrives(cwd).find((d) => driveView(d).launch?.id === id) ?? null : null);
+
 /** The runs still open with a launch started and not yet ingested. */
 const reading = (cwd: string) => openRuns(cwd).filter((r) => {
   const launch = view(r).launch;
@@ -86,7 +89,7 @@ const reading = (cwd: string) => openRuns(cwd).filter((r) => {
 function recorded(event: any, cwd: string): Decision {
   const input = event.tool_input ?? {};
   if (event.tool_name === 'Workflow' && !event.agent_id) {
-    const record = launchedAs(cwd, input.args?.launch);
+    const record = launchedAs(cwd, input.args?.launch) ?? driveLaunchedAs(cwd, input.args?.launch);
     if (!record) return null;
     record.append('workflow-started', {
       ...(typeof input.name === 'string' ? { name: input.name } : {}),
@@ -98,7 +101,7 @@ function recorded(event: any, cwd: string): Decision {
     return null;
   }
   if (event.tool_name === 'StructuredOutput' && event.agent_id) {
-    const record = launchedAs(cwd, input.launch);
+    const record = launchedAs(cwd, input.launch) ?? driveLaunchedAs(cwd, input.launch);
     record?.append('answer', { agentType: event.agent_type ?? null, agentId: event.agent_id, output: input });
   }
   return null;
@@ -245,6 +248,10 @@ function bash(raw: string, event: any, cwd: string): Decision {
     if (word) return deny(`\`run-record.mts ${word[1]}\` records the developer's word: a plugin agent never runs it, and the question stays with the person.`);
     if (STASH.test(command)) return deny('The stash is shared by every worktree of the checkout: commit the work instead, or leave it in the worktree.');
     return null;
+  }
+  // The session is held to the record's files like an agent while anything below it is open: one shell line could append a fact only a script may.
+  if (writesRunFiles(said.text) && (openRuns(cwd).length || openDrives(cwd).length)) {
+    return deny('A run\'s or a drive\'s record and results are written only by its scripts while one is open: `run-record.mts`, `gate.mts`, `live.mts` and `drive.mts` write them, and a shell line that writes them or imports `scripts/run/` would record facts outside them. Read them with `cat`, `tail`, `grep` or `jq`.');
   }
   if (!PUSH.test(command) && !opensPullRequest(said) && !merges(said, GRAPHQL_MERGE, GRAPHQL_READY) && !PR_READY.test(command)) return null;
   // Which run a command belongs to cannot be read from its text, so every open run below the session holds it.

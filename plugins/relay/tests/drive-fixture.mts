@@ -28,7 +28,7 @@ export function tracker(spec: Spec): Tracker {
     place: (id) => ({ repo: 'acme/api', number: Number(id.split('#')[1]) }),
     project: () => null,
     lookup: async (id) => ({ kind: 'issue', state: state(id), body: tickets.find((t) => t.id === id)?.body ?? DESIGNED }),
-    children: async (id) => (id === ROADMAP ? spec.epics.map((e) => child(e.id)) : spec.epics.find((e) => e.id === id)?.tickets.map((t) => child(t.id, t.body)) ?? []),
+    children: async (id) => (id === ROADMAP ? spec.epics.map((e) => child(e.id)) : spec.epics.find((e) => e.id === id)?.tickets.map((t) => child(t.id, t.body ?? DESIGNED)) ?? []),
     blockedBy: async (id) => (tickets.find((t) => t.id === id)?.blockers ?? []).map((b) => ({ id: b, title: b, state: state(b) })),
   };
 }

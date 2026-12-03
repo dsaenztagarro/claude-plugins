@@ -21,7 +21,7 @@ import { blocking } from './rules/blocking.mts';
 import { describeRed } from './rules/live.mts';
 import { gateResult, remainingNodes, view } from './view.mts';
 
-const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
+export const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
   v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
 
 /** A script's identity whatever line endings a checkout gave it. */
@@ -35,9 +35,11 @@ export interface Workflow { name: string; file: string }
  * ships, started with the arguments the record printed: a script edited on the way, or arguments changed by hand,
  * would decide the run's order outside the record.
  */
-export function vouch(record: RunRecord, workflow: Workflow): string | null {
-  const last = view(record).launch;
-  if (!last) return 'no launch is recorded: `run-record.mts args` prints one';
+export const vouch = (record: RunRecord, workflow: Workflow): string | null => vouchLaunch(view(record).launch, workflow, 'run-record.mts args');
+
+/** The same vouching for a launch held by any record: its latest launch event, and the workflow start that followed it. */
+export function vouchLaunch(last: { event: Event; started: Event | null } | null, workflow: Workflow, printer: string): string | null {
+  if (!last) return `no launch is recorded: \`${printer}\` prints one`;
   const started = last.started;
   if (!started) return `no workflow was started with launch ${last.event.id}`;
   const named = started.name === workflow.name;

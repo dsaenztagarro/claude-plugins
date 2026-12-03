@@ -258,6 +258,11 @@ export const epicWorktree = (folder: string, repo: string) => path.join(driveLay
 export const epicLiveFile = (folder: string, n: number) => path.join(driveLayout(folder).results, `epic-live.${n}.json`);
 export const epicBodyFile = (folder: string, epic: string, repo: string) => path.join(driveLayout(folder).results, `epic-${folderOf(epic)}.${repo}.md`);
 
+/** A ticket as the tracker showed it when a drive agent was handed it, and the description the drive means to write to it. */
+export const briefFile = (folder: string, ticket: string) => path.join(driveLayout(folder).results, `brief-${folderOf(ticket)}.md`);
+export const designBodyFile = (folder: string, ticket: string) => path.join(driveLayout(folder).results, `design-${folderOf(ticket)}.md`);
+export const decisionsBodyFile = (folder: string) => path.join(driveLayout(folder).results, 'decisions.md');
+
 export interface DriveStart {
   mergeEpics: boolean;
   /** At most this many tickets started in a stretch, or no cap. */

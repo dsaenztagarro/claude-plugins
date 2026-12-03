@@ -134,6 +134,33 @@ A drive's live approval is pinned from what the drive posted, never from the ses
 While a drive is open, stopped or not, the guard refuses the session's raw push and pull request, a merge in any spelling, `gh pr ready` and the GraphQL merge, auto-merge and ready mutations, naming `drive.mts merge` and `merge-epic`; a drive guards until its `ended` fact.
 The drive's record and result files are script-owned like a run's, and a plugin agent runs only `drive.mts`'s read-only `next`, `status`, `signals` and `estimate`, every other verb being refused, so a verb added later is refused by default.
 
+### A drive designs and decides what a ticket leaves open, autonomously
+
+A ticket with no signed-off design is designed by `relay:designer`, which follows the design skill's procedure and answers with structured output instead of asking; what only a decision settles it returns as an open point.
+`drive.mts design-body` renders the design block with `**Autonomous:** relay:drive <roadmap>, <date>` where a person's `**Signed off:**` would stand, so an autonomous design is never read as signed off.
+`relay:clarifier` merges the raw points (a design's open points, a plan the record refused, a question the verifier sent back) and attaches every ticket each affects; each point carries the `path:line` of the code it touches and a theme, the file name of one of the adopter's decision records or `none`, so that a later look across the epic can count them.
+`relay:decider` decides each point with a rationale and sources, researching the code, the records and the web, and `relay:epic-reviewer` reviews an epic's diff against every ticket's design.
+Agents that write and agents that judge run on different models.
+
+`rules/decision.mts` alone decides that a decision stands: with a rationale and at least one source, a `path:line`, a decision-record path or an `https://` URL.
+Anything less is refused, and a refused point blocks only the tickets it names; the drive goes on with every independent one.
+A ticket named by a point not yet decided is `deferred-on-decision`, and one with no design waits as `designing`.
+
+The `drive-nodes` workflow conducts these agents one leg at a time, from arguments `drive.mts args` draws and records with a launch id.
+The hooks record the workflow's start and each answer in the drive's record by that id, as a run's are, and `drive.mts ingest` vouches for the launch before it takes any answer: the shipped workflow, the printed arguments, the agent type the label names, the shape the drive contract gives the answer.
+The decider's answers reach a run's checkpoint through that ingest alone, as `note`, `dismiss` or `decide` with `by: relay:decider`; the command line takes no `--by` and refuses a drive's run, and a source test refuses any other module naming the decider's word.
+
+The drive never writes to the tracker itself, since the Tracker port is read-only and a Jira write goes through an MCP server a script cannot call.
+`design-body` and `decisions-body` print each write, the session makes it, and `posted` records it.
+`posted` takes the digest of the live lines from the designer's ingested answer, never from a body the session passes, and is refused when the ticket read back from the tracker parses to other live lines.
+A ticket whose live lines differ from that digest later runs none of them and becomes a refused point, while any other edit of the body passes, since the drive writes its own outcome lines there.
+
+While a run or a drive below the session is open, the session's own shell is refused what a plugin agent's is: a write to a record or to the gate's or the drive's results, and an import of `scripts/run/`.
+A single shell line could otherwise append a fact only a script may, `posted` or a hook-style answer as the decider's, and an unattended drive's threat is the session itself steered by ticket text.
+The scripts' own verbs and the readers, `jq` among them, pass, and with nothing open the session's shell is untouched.
+The guard reads text, so a script written then run, a path built from a variable, `eval` or an alias still pass; the boundary that holds an unattended `--merge-epics` is the forge's branch protection, which `merge-epic` never bypasses.
+Signing each fact was rejected, since the session can read any key the scripts can.
+
 ### A run posts its status on the ticket when it closes
 
 The status is what two pipelines are compared on: each leg with its wall-clock, the fix rounds each node took, and the findings raised, refuted, fixed, dismissed and left open.

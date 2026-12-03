@@ -12,6 +12,7 @@ import { notNeeded, triageOf } from '../scripts/run/rules/triage.mts';
 import { NO_ROUND } from '../scripts/run/rules/rounds.mts';
 import type { Args } from '../workflows/src/args.mts';
 import { run as conduct, type Result } from '../workflows/src/legs.mts';
+import { run as conductDrive } from '../workflows/src/drive-legs.mts';
 import type { AgentOptions, Runtime } from '../workflows/src/runtime.mts';
 import { STEP, take, write, type Run } from './run-fixture.mts';
 
@@ -117,3 +118,23 @@ export function argsFor(overrides: Partial<Args> = {}): Args {
 
 export const kinds = (calls: Call[]) => calls.map((c) => c.label.split(':')[0]);
 export const labels = (calls: Call[]) => calls.map((c) => c.label);
+
+const driveBase = { launch: 'L1', roadmap: 'acme/api#1', folder: '/drives/x', scripts: '/plugin/scripts', tickets: [], raw: [], known: ['acme/api#4'], points: [], epic: null };
+export const driveLegs = {
+  design: { ...driveBase, leg: 'design', tickets: [{ id: 'acme/api#4', brief: '/b/4.md' }, { id: 'acme/api#5', brief: '/b/5.md' }] },
+  clarify: { ...driveBase, leg: 'clarify', raw: [{ id: 'r1', ticket: 'acme/api#4', source: 'design', what: 'which cap?', paths: ['a.rb:1'] }] },
+  decide: { ...driveBase, leg: 'decide', points: [{ id: 'D1', question: 'which cap?', tickets: ['acme/api#4'], paths: [], theme: 'none' }, { id: 'D2', question: 'which name?', tickets: ['acme/api#4'], paths: [], theme: 'none' }] },
+  review: { ...driveBase, leg: 'review', epic: { id: 'acme/api#2', title: 'e', heads: { api: 'h1' }, repos: [{ name: 'api', clone: '/c/api.git', branch: 'relay-epic/x' }], tickets: [{ id: 'acme/api#4', brief: '/b/4.md' }] } },
+};
+
+
+/** The agent types every leg of the drive-nodes workflow asks, each leg played once. */
+export async function driveDispatched(): Promise<string[]> {
+  const types = new Set<string>();
+  for (const args of Object.values(driveLegs)) {
+    const played = runtime(() => ({}));
+    await conductDrive(args, played.rt);
+    for (const call of played.calls) types.add(call.options.agentType!);
+  }
+  return [...types];
+}
