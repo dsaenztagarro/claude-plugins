@@ -91,7 +91,15 @@ function answersOf(drive: DriveRecord, launch: string, refused: string[]): Taken
   return [...byLabel.values()];
 }
 
-const without = ({ label: _l, launch: _n, ...rest }: Record<string, any>) => rest;
+const FORGED = /\*\*Signed off:\*\*|\*\*Autonomous:\*\*|<!-- design:|[\r\n]/;
+
+/** Every string of a designer's answer that would break out of its line in the rendered block. */
+const forgedLines = (value: unknown): string[] =>
+  typeof value === 'string' ? (FORGED.test(value) ? [value] : [])
+    : Array.isArray(value) ? value.flatMap(forgedLines)
+      : value && typeof value === 'object' ? Object.values(value).flatMap(forgedLines) : [];
+
+const without =({ label: _l, launch: _n, ...rest }: Record<string, any>) => rest;
 
 /** Hand a decision to the run it came from, as the decider's: the only place that word is passed. */
 function toRun(drive: DriveRecord, v: DriveView, from: string[], out: { decision: string; rationale: string; dismiss?: boolean }, refused: string[]): void {
@@ -138,6 +146,7 @@ export function ingest(drive: DriveRecord, workflow: Workflow): Ingested {
           continue;
         }
         const problems = [
+          ...forgedLines(out).map((s) => `${JSON.stringify(s.slice(0, 40))} cannot be a line of the design block: it holds a newline or a sign-off, autonomous or design marker`),
           ...(out.repositories as string[]).filter((r) => !/^[\w.-]+\/[\w.-]+$/.test(r)).map((r) => `${r} is not owner/repo`),
           ...(out.open as { question: string; paths: string[]; theme?: string }[]).flatMap((o) => pointProblems({ ...o, tickets: [parts.ticket!] }, new Set([parts.ticket!]))),
         ];
