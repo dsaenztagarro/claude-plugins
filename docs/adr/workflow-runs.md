@@ -62,6 +62,7 @@ An agent runs the lines but is trusted for nothing about them: the record raises
 Targets are read at the base, as the gate's contract is.
 `relay.json`'s `live` declares each role, its access and the variable naming its target, and an isolated environment's setup and teardown; the uncommitted `relay.local.json` supplies targets only and is refused whole if it sets a role's access, so a change or a machine cannot make a read-only role writable.
 `live.mts` refuses a write line on a read-only role before running anything.
+A command declared `read` is not sandboxed, so a read-only role should be given read-only credentials.
 Preflight checks both, and fails only for a role a line of the ticket names, saying of any other that it has no target.
 
 A red line is a finding the fix rounds take and rechecks by running it again; publish holds while one is red with rounds left, and publishes as a draft with it under Still open once they are spent.
