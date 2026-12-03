@@ -120,9 +120,53 @@ function read(command: string): { words: string; text: string; script: string } 
   const quoted = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
   // `script` keeps a quoted path to the record's script, a quoted variable and a quoted verb of the developer's word, and empties every other quoted word.
   const kept = new RegExp(`run-record\\.mts["']$|^["'](?:\\$\\{?\\w+\\}?|${VERBS})["']$`);
-  // A command substitution inside double quotes runs, so its command is read as a word of its own beside the emptied quote.
-  const emptied = (word: string) => "''" + (word.startsWith('"') ? [...word.matchAll(/\$\(([^)]*)|`([^`]*)`?/g)].map((m) => ` ; ${m[1] ?? m[2]}`).join('') : '');
-  return { words: bare.replace(quoted, emptied), text: command, script: bare.replace(quoted, (word) => (kept.test(word) ? word : emptied(word))) };
+  // A command substitution runs even inside double quotes, so each body is read as a command of its own, after the quoted words of the line are emptied.
+  const source = bare + substitutions(bare).map((body) => ` ; ${body}`).join('');
+  return { words: source.replace(quoted, "''"), text: command, script: source.replace(quoted, (word) => (kept.test(word) ? word : "''")) };
+}
+
+/** The body of every `$(...)` and backtick substitution a shell runs, nested ones too, found by balancing quotes and parentheses; a single-quoted one is text. */
+function substitutions(source: string): string[] {
+  const found: string[] = [];
+  const walk = (from: number, mode: 'top' | 'double' | 'paren'): number => {
+    let depth = 0;
+    let i = from;
+    while (i < source.length) {
+      const c = source[i]!;
+      if (c === '\\') { i += 2; continue; }
+      if (mode === 'double') {
+        if (c === '"') return i;
+      } else if (c === "'") {
+        const end = source.indexOf("'", i + 1);
+        i = end < 0 ? source.length : end + 1;
+        continue;
+      } else if (c === '"') {
+        i = walk(i + 1, 'double') + 1;
+        continue;
+      }
+      if (c === '$' && source[i + 1] === '(') {
+        const end = walk(i + 2, 'paren');
+        found.push(source.slice(i + 2, end));
+        i = end + 1;
+        continue;
+      }
+      if (c === '`') {
+        let end = i + 1;
+        while (end < source.length && source[end] !== '`') end += source[end] === '\\' ? 2 : 1;
+        found.push(source.slice(i + 1, end));
+        i = end + 1;
+        continue;
+      }
+      if (mode === 'paren') {
+        if (c === '(') depth++;
+        else if (c === ')' && depth-- === 0) return i;
+      }
+      i++;
+    }
+    return source.length;
+  };
+  walk(0, 'top');
+  return found;
 }
 
 /** A GraphQL call whose query is read from a file or standard input, which the guard cannot see: refused while a run is open, and always to an agent. */

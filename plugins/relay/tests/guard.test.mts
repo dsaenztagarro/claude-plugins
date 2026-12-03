@@ -220,7 +220,16 @@ describe('outward steps', () => {
     expect(bash(r, 'x="$(git push origin HEAD)"', AGENT)).toMatch(/^Only the session/);
     expect(bash(r, `x="$(node ${record} note 12 F1 later)"`, AGENT)).toMatch(/^`run-record\.mts note` records the developer's word/);
     expect(bash(r, `x="$(node ${record} note 12 F1 later)"`)).toBeNull();
-    for (const command of ['echo "gh pr merge later"', 'echo "$(date) gh pr ready"', 'git commit -m "run $(git rev-parse HEAD) merged"']) expect(bash(r, command, session), command).toBeNull();
+    const noted = [`x="$(node "${record}" note 12 F1 later)"`, `R=${record}; x="$(node "$R" note 12 F1 later)"`, 'x=`node "' + record + '" dismiss 12 F1 later`', `x="$(echo "$(node "${record}" decide 12 F1)")"`];
+    for (const command of noted) {
+      expect(bash(r, command, AGENT), command).toMatch(/^`run-record\.mts (note|dismiss|decide)` records the developer's word/);
+      expect(bash(r, command), command).toBeNull();
+    }
+    for (const command of ['x="$(gh pr merge "3" --squash)"', 'x="$(echo "a (b)" && gh pr merge 3)"', 'echo "$(gh pr ready "3")"']) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+    }
+    expect(bash(r, 'x="$(gh pr merge "3")"', AGENT)).toBe('Nothing in a relay run merges a pull request: a person does.');
+    for (const command of ['echo "gh pr merge later"', 'echo "$(echo "a (b)") gh pr ready"','echo "$(date) gh pr ready"', 'git commit -m "run $(git rev-parse HEAD) merged"']) expect(bash(r, command, session), command).toBeNull();
   });
 
   test('the merge queue and the branch merge endpoint are merges too', () => {
