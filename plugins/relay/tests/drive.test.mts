@@ -303,20 +303,25 @@ describe('a ticket\'s run', () => {
     expect((await call(['run', ROADMAP, A], b.s.session, b.deps)).err).toMatch(/is not what the drive is at/);
   });
 
-  test('a ticket with no design, or live lines no drive designer posted, is blocked and prints no start', async () => {
+  test('a ticket with live lines no drive designer posted is blocked and prints no start, and one with no design waits for the designer', async () => {
     const live = `${DESIGNED}\n### Live checks\n- the total\n  - role: staging\n  - access: read\n  - run: echo ok\n  - expect: exit 0, stdout /ok/\n`;
-    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body: 'no design here' }, { id: B, body: live }, { id: C }] }] });
-    for (const id of [A, B]) {
-      const r = await call(['run', ROADMAP, id], b.s.session, b.deps);
-      expect(r.code).toBe(1);
-      expect(r.out).toBe('');
-      expect(r.err).toMatch(/is blocked/);
-    }
+    const b = await begin({ epics: [{ id: E1, tickets: [{ id: B, body: live }, { id: C }] }] });
+    const r = await call(['run', ROADMAP, B], b.s.session, b.deps);
+    expect(r.code).toBe(1);
+    expect(r.out).toBe('');
+    expect(r.err).toMatch(/is blocked/);
     const v = driveView(findDrive(b.s.session, ROADMAP)!);
-    expect(v.tickets.map((t) => t.state)).toEqual(['blocked', 'blocked', 'planned']);
-    expect(v.tickets[0]!.why).toMatch(/no design/);
-    expect(v.tickets[1]!.why).toMatch(/live lines/);
+    expect(v.tickets.map((t) => t.state)).toEqual(['blocked', 'planned']);
+    expect(v.tickets[0]!.why).toMatch(/live lines/);
     expect(nextStep(v)).toMatchObject({ do: 'run', ticket: expect.objectContaining({ id: C }) });
+
+    const bare = await begin({ epics: [{ id: E1, tickets: [{ id: A, body: 'no design here' }] }] });
+    const waiting = driveView(findDrive(bare.s.session, ROADMAP)!);
+    expect(waiting.tickets[0]!.state).toBe('designing');
+    expect(nextStep(waiting)).toMatchObject({ do: 'design' });
+    const refused = await call(['run', ROADMAP, A], bare.s.session, bare.deps);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toMatch(/have no design/);
   });
 
   test('a push of a given commit to a branch is a plain fast-forward that sets no upstream', () => {
@@ -444,16 +449,15 @@ describe('a drive\'s live checks', () => {
     const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body }] }] }, { env: ENV, files: { 'relay.json': LIVE_CONTRACT } });
     expect((await call(['run', ROADMAP, A], b.s.session, b.deps)).err).toMatch(/live lines that no drive designer wrote/);
 
-    b.record.append('posted', { ticket: A, digest: 'f'.repeat(64), lines: {} });
+    b.record.append('posted', { ticket: A, digest: liveDigest(lines), lines: {} });
     expect((await call(['resume', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
     const t = await startTicket(b, A);
-    fs.writeFileSync(t.record.paths.brief, body);
+    fs.writeFileSync(t.record.paths.brief, liveBody('echo another'));
     const wrong = await call(['approve', ROADMAP, A], b.s.session, b.deps);
     expect(wrong.code).toBe(1);
     expect(wrong.err).toMatch(/is not the digest/);
     expect(view(find(b.s.session, A)!).live.approval).toBeNull();
-
-    b.record.append('posted', { ticket: A, digest: liveDigest(lines), lines: {} });
+    fs.writeFileSync(t.record.paths.brief, body);
     expect((await call(['resume', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
     expect((await call(['approve', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
     expect(view(find(b.s.session, A)!).live.approval).toMatchObject({ digest: liveDigest(lines), by: `relay:drive ${ROADMAP}` });

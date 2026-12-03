@@ -6,16 +6,19 @@
 // default branch, and to stop or end; nothing else writes the drive's record,
 // and `next` names the one action that is due.
 import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaults } from './item.mts';
 import { folderOf } from './resolver.mts';
 import { approve, end, estimate, next, resume, run, signals, status, stop, sync, type Deps } from './run/drive.mts';
+import { DRIVE_WORKFLOW } from './run/drive-contract.mts';
+import { args, decisionsBody, designBody, ingest, posted } from './run/drive-design.mts';
 import { epicPr, mergeEpic, mergeTicket } from './run/drive-merge.mts';
 import { driveView } from './run/drive-view.mts';
 import { gh } from './run/forge-write.mts';
 import { GitFailure } from './run/git.mts';
 import { Refused } from './run/lifecycle.mts';
-import { DEFAULT_MAX_FAILURES } from './run/model.mts';
+import { DEFAULT_MAX_FAILURES, PLUGIN } from './run/model.mts';
 import { FormatRefused, findDrive, startDrive } from './run/record.mts';
 
 const USAGE = `usage: drive.mts <command> <roadmap> ...
@@ -23,6 +26,8 @@ const USAGE = `usage: drive.mts <command> <roadmap> ...
   sync | estimate | next | status | signals <roadmap>
   run <roadmap> <ticket> | approve <roadmap> <ticket> | merge <roadmap> <ticket>
   epic-pr <roadmap> <epic> | merge-epic <roadmap> <epic>
+  args <roadmap> design|clarify|decide|review [<epic>] | ingest <roadmap>
+  design-body <roadmap> <ticket> | decisions-body <roadmap> | posted <roadmap> <ticket>
   stop <roadmap> <why> | resume <roadmap> [<ticket>...] | end <roadmap> <why>
 `;
 
@@ -40,7 +45,10 @@ export function locator(cwd: string, deps: () => Deps['ports']): Deps['locate'] 
   };
 }
 
-export async function main(argv: string[], cwd = process.cwd(), deps?: Deps): Promise<number> {
+const scripts = path.dirname(fileURLToPath(import.meta.url));
+const SHIPPED = { name: `${PLUGIN}:${DRIVE_WORKFLOW}`, file: path.resolve(scripts, '..', 'workflows', `${DRIVE_WORKFLOW}.js`) };
+
+export async function main(argv: string[], cwd = process.cwd(), deps?: Deps, workflow = SHIPPED): Promise<number> {
   const [command, roadmap, ...rest] = argv;
   const out = (text: string) => process.stdout.write(`${text}\n`);
   const fail = (text: string, code = 1) => {
@@ -112,6 +120,30 @@ export async function main(argv: string[], cwd = process.cwd(), deps?: Deps): Pr
       case 'merge-epic':
         if (!subject) return needs();
         out(mergeEpic(drive, subject, using).join('\n'));
+        return 0;
+      case 'args': {
+        if (!subject) return needs();
+        out(JSON.stringify(await args(drive, subject, rest[1], scripts, using)));
+        return 0;
+      }
+      case 'ingest': {
+        const { took, refused } = ingest(drive, workflow);
+        out(`took ${took.length}: ${took.join(' ') || 'none'}`);
+        if (refused.length) out(`could not take:\n${refused.map((r) => `- ${r}`).join('\n')}`);
+        out(next(driveView(drive)));
+        return 0;
+      }
+      case 'design-body':
+        if (!subject) return needs();
+        out(await designBody(drive, subject, using));
+        return 0;
+      case 'decisions-body':
+        out(decisionsBody(drive, using));
+        return 0;
+      case 'posted':
+        if (!subject) return needs();
+        await posted(drive, subject, using);
+        out(`${subject}'s design is recorded as posted.\n${next(driveView(drive))}`);
         return 0;
       case 'stop':
         stop(drive, rest.join(' '));

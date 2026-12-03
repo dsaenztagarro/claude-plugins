@@ -19,6 +19,7 @@ import { FINDING, buildLeg, folder, git, planLeg, run, take, write, type Run } f
 import { run as conduct } from '../workflows/src/legs.mts';
 import { SESSION, hook, leg, runtime, world, type Answerer } from './workflow-harness.mts';
 import { ROADMAP, drive } from './drive-fixture.mts';
+import { DriveRecord } from '../scripts/run/record.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
 const fixture = (name: string) => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', `${name}.json`), 'utf-8'));
@@ -274,10 +275,7 @@ describe('outward steps', () => {
       `node -e "import('${plugin}/scripts/run/lifecycle.mts').then((m) => m.note())"`,
       `node --input-type=module -e "import { note } from '${plugin}/scripts/run/record.mts'"`,
     ];
-    for (const command of forged) {
-      expect(bash(r, command, AGENT), command).toMatch(refused);
-      expect(bash(r, command), command).toBeNull();
-    }
+    for (const command of forged) expect(bash(r, command, AGENT), command).toMatch(refused);
     const scripts = path.join(plugin, 'scripts');
     const own = [
       `cd "${folder}" && node "${scripts}/gate.mts" round 12`,
@@ -519,7 +517,6 @@ describe('a drive is open', () => {
     const folder = d.record.folder;
     for (const command of [`echo '{"event":"merged"}' >> ${folder}/record.jsonl`, `cp x ${folder}/results/epic-live.1.json`, `cd ${folder} && echo x >> record.jsonl`]) {
       expect(said(d, command, AGENT), command).toMatch(/^A run's record and the gate's results/);
-      expect(said(d, command), command).toBeNull();
     }
     for (const command of [`cat ${folder}/record.jsonl`, `tail -3 ${folder}/record.jsonl`]) expect(said(d, command, AGENT), command).toBeNull();
   });
@@ -540,5 +537,68 @@ describe('a drive is open', () => {
     for (const verb of ['next', 'status', 'signals', 'estimate']) {
       for (const command of [`node ${script} ${verb} ${ROADMAP}`, `node "${script}" '${verb}' x`, `R=${script}; node "$R" ${verb} x`]) expect(said(d, command, AGENT), command).toBeNull();
     }
+  });
+});
+
+describe('a drive-nodes launch', () => {
+  test('a drive\'s answers are recorded by its launch id', () => {
+    const d = drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });
+    d.record.append('launch', { id: 'L9', leg: 'design', args: { launch: 'L9', leg: 'design' } });
+    const event = (e: Record<string, unknown>) => decide({ session_id: SESSION, cwd: d.dir, ...e });
+    event({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', tool_input: { name: 'relay:drive-nodes', args: { launch: 'L9', leg: 'design' }, script: 'x' }, tool_response: { runId: 'wf_9' } });
+    event({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', tool_input: { name: 'relay:drive-nodes', args: { launch: 'other' }, script: 'x' } });
+    const answer = { label: 'design:acme/api#4', launch: 'L9', acceptance: ['a'] };
+    event({ hook_event_name: 'PostToolUse', tool_name: 'StructuredOutput', agent_id: 'a1', agent_type: 'relay:designer', tool_input: answer });
+    event({ hook_event_name: 'PostToolUse', tool_name: 'StructuredOutput', agent_id: 'a2', agent_type: 'relay:designer', tool_input: { ...answer, launch: 'other' } });
+    const events = new DriveRecord(d.record.folder).events;
+    expect(events.filter((e) => e.event === 'workflow-started')).toEqual([expect.objectContaining({ name: 'relay:drive-nodes', args: { launch: 'L9', leg: 'design' }, runId: 'wf_9' })]);
+    expect(events.filter((e) => e.event === 'answer')).toEqual([expect.objectContaining({ agentType: 'relay:designer', output: answer })]);
+  });
+});
+
+describe('the session while a run or a drive is open', () => {
+  const said = (cwd: string, command: string, who: Record<string, string> = {}) =>
+    refusal(decide({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: SESSION, cwd, tool_input: { command }, ...who }));
+  const forgeries = (folder: string) => [
+    `echo '{"event":"posted"}' >> ${folder}/record.jsonl`,
+    `cd ${folder} && echo '{}' >> record.jsonl`,
+    `cp x ${folder}/gate/round.2.json`,
+    `cp x ${folder}/results/epic-live.1.json`,
+    `sed -i s/a/b/ ${folder}/record.jsonl`,
+    `jq . ${folder}/record.jsonl > ${folder}/record.jsonl`,
+    `node -e "import('${plugin}/scripts/run/record.mts')"`,
+    'node -e "import(\'${CLAUDE_PLUGIN_ROOT}/scripts/run/lifecycle.mts\')"',
+  ];
+
+  test('while a run or a drive is open, the session never writes its record or results through the shell, nor imports the scripts that do', () => {
+    const r = run();
+    const d = drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });
+    for (const command of forgeries(r.record.folder).filter((c) => !c.includes('/results/'))) expect(said(r.record.folder, command), command).toMatch(/^A run's or a drive's record and results are written only by its scripts/);
+    for (const command of forgeries(d.record.folder).filter((c) => !c.includes('/gate/'))) expect(said(d.dir, command), command).toMatch(/^A run's or a drive's record and results are written only by its scripts/);
+  });
+
+  test('the session runs the scripts\' verbs and reads the record while a run or a drive is open', () => {
+    const r = run();
+    const d = drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });
+    const scripts = path.join(plugin, 'scripts');
+    for (const [cwd, folder] of [[r.record.folder, r.record.folder], [d.dir, d.record.folder]] as const) {
+      for (const command of [
+        `node ${scripts}/run-record.mts next 12`, `node ${scripts}/drive.mts next ${ROADMAP}`, `node ${scripts}/drive.mts posted ${ROADMAP} acme/api#4`,
+        `cd "${folder}" && node "${scripts}/gate.mts" round 12`, `node ${scripts}/live.mts run 12 L1`,
+        `cat ${folder}/record.jsonl`, `tail -3 ${folder}/record.jsonl`, `jq -c . ${folder}/record.jsonl`, `grep posted ${folder}/record.jsonl | wc -l`,
+      ]) expect(said(cwd, command), command).toBeNull();
+    }
+  });
+
+  test('with no run or drive open, the session\'s shell is not held to the record\'s files', () => {
+    const r = run();
+    r.record.append('closed');
+    const d = drive({ epics: [] });
+    d.record.append('ended', { why: 'finished' });
+    for (const [cwd, folder] of [[r.record.folder, r.record.folder], [d.dir, d.record.folder]] as const) {
+      for (const command of forgeries(folder)) expect(said(cwd, command), command).toBeNull();
+    }
+    const other = folder();
+    expect(said(other, `node -e "import('./scripts/run/seed.mts')"`)).toBeNull();
   });
 });

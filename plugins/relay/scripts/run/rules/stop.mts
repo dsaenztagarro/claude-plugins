@@ -16,7 +16,7 @@
 // merged, or a live line red on its head.
 
 export type Outcome = 'building' | 'published' | 'failed' | 'unverified';
-export type TicketState = 'planned' | 'building' | 'published' | 'merged' | 'unverified' | 'failed' | 'blocked' | 'done';
+export type TicketState = 'planned' | 'designing' | 'deferred-on-decision' | 'building' | 'published' | 'merged' | 'unverified' | 'failed' | 'blocked' | 'done';
 
 export interface RunFacts {
   abandoned: boolean;

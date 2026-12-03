@@ -25,7 +25,7 @@ export const LABEL_PARTS = {
 } as const;
 export type LabelKind = keyof typeof LABEL_PARTS;
 /** The agent that answers a label of a kind whose label does not name one. */
-const KIND_AGENT: Partial<Record<LabelKind, string>> = { plan: 'planner', replan: 'planner', gate: 'gate', fix: 'fixer', verdict: 'verifier' };
+export const KIND_AGENT: Partial<Record<LabelKind, string>> = { plan: 'planner', replan: 'planner', gate: 'gate', fix: 'fixer', verdict: 'verifier' };
 
 export interface Label { kind: LabelKind; parts: Record<string, string> }
 

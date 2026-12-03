@@ -9,7 +9,9 @@ import { driveView, type DriveView, type EpicView, type TicketView } from './dri
 import { type Gh } from './forge-write.mts';
 import { defaultBranch, pushTo, remoteTip, revParse } from './git.mts';
 import { Refused, approveLive } from './lifecycle.mts';
-import { CHECK_NODES, NODE_AGENTS, DEFAULT_FIX_ROUNDS, shellWord } from './model.mts';
+import { DRIVE_WORKFLOW } from './drive-contract.mts';
+import { liveDigest } from './rules/live.mts';
+import { CHECK_NODES, NODE_AGENTS, DEFAULT_FIX_ROUNDS, PLUGIN, shellWord } from './model.mts';
 import { cloneDir, type DriveRecord } from './record.mts';
 import { beforeStart, leaveEpic } from './rules/stop.mts';
 import { GATE_LOOP } from './rules/rounds.mts';
@@ -29,6 +31,12 @@ export type Step =
   | { do: 'ended' }
   | { do: 'resume'; why: string }
   | { do: 'sync' }
+  | { do: 'launch' | 'ingest'; id: string; leg: string }
+  | { do: 'clarify'; count: number }
+  | { do: 'decide'; count: number }
+  | { do: 'design'; epic: EpicView; tickets: TicketView[] }
+  | { do: 'post'; ticket: TicketView }
+  | { do: 'review'; epic: EpicView }
   | { do: 'build'; ticket: TicketView }
   | { do: 'merge'; ticket: TicketView }
   | { do: 'run'; ticket: TicketView }
@@ -47,6 +55,16 @@ export function nextStep(v: DriveView): Step {
   const epic = v.epics.find((e) => !e.merged && !e.tickets.every((t) => t.state === 'done'));
   if (!epic) return { do: 'end' };
 
+  // What a decision waits on comes first: a run at a checkpoint is held by it, and a ticket without a design is held by the designer.
+  if (v.launch && !v.launch.ingested) return { do: v.launch.started ? 'ingest' : 'launch', id: v.launch.id, leg: v.launch.leg };
+  if (v.raw.length) return { do: 'clarify', count: v.raw.length };
+  const open = v.points.filter((p) => p.state === 'open');
+  if (open.length) return { do: 'decide', count: open.length };
+  const designing = epic.tickets.filter((t) => t.state === 'designing');
+  const undesigned = designing.filter((t) => t.design === null);
+  if (undesigned.length) return { do: 'design', epic, tickets: undesigned };
+  if (designing.length) return { do: 'post', ticket: designing[0]! };
+
   const building = epic.tickets.find((t) => t.state === 'building');
   if (building) return { do: 'build', ticket: building };
   const published = epic.tickets.find((t) => t.state === 'published');
@@ -64,7 +82,11 @@ export function nextStep(v: DriveView): Step {
   const pulled = Object.values(epic.pulls);
   if (!pulled.length || epic.liveGreen(pulled[0]!.heads) < epic.lines.length) return { do: 'epic-pr', epic };
   if (!v.terms.mergeEpics) return { do: 'stop', why: `epic boundary: ${epic.id} is complete, and a person merges its pull requests` };
-  if (epic.review?.approved && sameHeads(epic.review.heads, pulled[0]!.heads)) return { do: 'merge-epic', epic };
+  if (epic.review && sameHeads(epic.review.heads, pulled[0]!.heads)) {
+    if (epic.review.approved) return { do: 'merge-epic', epic };
+    return { do: 'stop', why: `the reviewer did not approve ${epic.id}'s head` };
+  }
+  if (!epic.review) return { do: 'review', epic };
   return { do: 'stop', why: `${epic.id} awaits the reviewer's approval of its head` };
 }
 
@@ -78,6 +100,13 @@ export function next(v: DriveView): string {
     case 'ended': return `${v.roadmap} is ended: ${v.ended}`;
     case 'resume': return `The drive is stopped: ${plain(step.why)}. Once that is settled, \`drive.mts resume ${at}\`.`;
     case 'sync': return `The tracker was not read yet: \`drive.mts sync ${at}\`.`;
+    case 'launch': return `Launch ${step.id} (${step.leg}) was printed and never started: \`drive.mts args ${at} ${step.leg}\` prints its arguments again; start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
+    case 'ingest': return `Launch ${step.id} (${step.leg}) is not ingested: \`drive.mts ingest ${at}\`.`;
+    case 'clarify': return `${step.count} raw point(s) are not clarified: \`drive.mts args ${at} clarify\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
+    case 'decide': return `${step.count} point(s) are undecided: \`drive.mts args ${at} decide\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
+    case 'design': return `${step.tickets.map((t) => t.id).join(' ')} have no design: \`drive.mts args ${at} design ${shellWord(step.epic.id)}\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
+    case 'post': return `${step.ticket.id}'s design is written: \`drive.mts design-body ${at} ${shellWord(step.ticket.id)}\` prints the tracker write to make, which \`posted\` then records.`;
+    case 'review': return `${step.epic.id}'s pull requests are open: \`drive.mts args ${at} review ${shellWord(step.epic.id)}\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
     case 'build': return step.ticket.started
       ? `${step.ticket.id} is building: \`run-record.mts next ${shellWord(step.ticket.runKey!)}\` names what is due.`
       : `${step.ticket.id} has no run: \`drive.mts run ${at} ${shellWord(step.ticket.id)}\` prints its start.`;
@@ -95,7 +124,7 @@ const slug = (id: string) => id.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, ''
 /** An epic's branch name in every repository: its own namespace, apart from the runs' `relay/`. */
 export const epicBranchName = (epic: string) => `relay-epic/${slug(epic)}`;
 
-const trackerOf = (id: string, ports: Ports): Tracker => {
+export const trackerOf = (id: string, ports: Ports): Tracker => {
   const found = ports.trackers.find((t) => t.parse(id) === id);
   if (!found) throw new Refused(`no tracker here reads ${id}`);
   return found;
@@ -112,7 +141,7 @@ export async function sync(drive: DriveRecord, ports: Ports): Promise<{ epics: n
     : [{ id: drive.roadmap, title: drive.roadmap, state: 'open' as const, tickets: kids }];
   const epics = await Promise.all(groups.map(async (g) => ({
     id: g.id, title: g.title, state: g.state,
-    tickets: await Promise.all(g.tickets.map(async (t) => ({ id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id) }))),
+    tickets: await Promise.all(g.tickets.map(async (t) => ({ id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id), designed: design(t.body).signedOff !== null || design(t.body).autonomous !== null }))),
   })));
   drive.append('synced', { epics });
   return { epics: epics.length, tickets: epics.reduce((n, e) => n + e.tickets.length, 0) };
@@ -125,6 +154,14 @@ const startLine = (drive: DriveRecord, ticket: TicketView, kind: string, clones:
   ...Object.entries(clones).flatMap(([name, dir]) => ['--source', shellWord(`${name}=${dir}`)]),
   ...Object.entries(bases).flatMap(([name, branch]) => ['--base', shellWord(`${name}=${branch}`)]),
 ].join(' ');
+
+/** A ticket the drive cannot build on becomes a point nobody decided: it is refused and blocks only that ticket. */
+export function refusePoint(drive: DriveRecord, ticket: string, question: string, why: string): never {
+  const id = `D${driveView(drive).points.length + 1}`;
+  drive.append('point', { id, from: [], question, tickets: [ticket], paths: [], theme: 'none', launch: null });
+  drive.append('point-refused', { point: id, why });
+  throw new Refused(`${ticket} is blocked: ${why}`);
+}
 
 function refuse(drive: DriveRecord, ticket: string, why: string): never {
   drive.append('blocked', { ticket, why });
@@ -150,6 +187,10 @@ export async function run(drive: DriveRecord, id: string, deps: Deps): Promise<s
   const designed = design(item.body);
   if (designed.signedOff === null && ticket.posted === null) refuse(drive, id, 'it has no design: nothing a person signed off, and nothing the drive posted');
   if (designed.live.length && ticket.posted === null) refuse(drive, id, 'its design has live lines that no drive designer wrote, and the session approves none');
+
+  if (ticket.posted !== null && liveDigest(designed.live) !== ticket.posted.digest) {
+    refusePoint(drive, id, `The live lines of ${id} differ from the ones the drive posted`, 'its live lines changed after the drive posted its design, so none of them runs');
+  }
 
   const repos = repositories(tracker.place(id)?.repo ?? null, item.body);
   if (!repos.length) throw new Refused(`${id} names no repository`);
