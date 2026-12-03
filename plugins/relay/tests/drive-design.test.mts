@@ -95,6 +95,17 @@ describe('writing a design without a person', () => {
     expect(nextStep(driveView(b.record()))).toMatchObject({ do: 'design', tickets: [expect.objectContaining({ id: A })] });
   });
 
+  test('an edit after the designer answered by a user without write access refuses the body the drive would write', async () => {
+    const spec = bare();
+    const b = await begin(spec);
+    await b.launch('design', E1, () => [{ label: `design:${A}`, agent: 'designer', output: DESIGN }]);
+    spec.people = { [A]: [{ id: 'dev', kind: 'user' }, { id: 'mallory', kind: 'user' }] };
+    spec.writers = { mallory: false };
+    const written = await call(['design-body', ROADMAP, A], b.s.session, b.deps);
+    expect(written.code).toBe(1);
+    expect(written.err).toMatch(/acme\/api#4 is blocked: .*mallory, who has no write access/);
+  });
+
   test('posted takes its digest from the designer\'s answer and refuses a ticket that reads back otherwise', async () => {
     const spec = bare();
     const b = await begin(spec);

@@ -256,6 +256,12 @@ describe('each rule has one module', () => {
     const reading = sources.filter((file) => /\.lookup\(/.test(read(file)) && file.startsWith(path.join('scripts', 'run', 'drive')));
     // Besides `liveBody` in drive.mts, only the two read-backs of what the session itself just wrote read a ticket.
     expect(reading.sort()).toEqual([path.join('scripts', 'run', 'drive-audit.mts'), path.join('scripts', 'run', 'drive-design.mts'), path.join('scripts', 'run', 'drive.mts')]);
+    const reads = (file: string) => read(path.join('scripts', 'run', file)).split('\n').filter((line) => /\.(?:lookup|children)\(/.test(line)).map((line) => line.trim());
+    expect(reads('drive-audit.mts')).toEqual([
+      'const child = (await tracker.children(write.parent)).find((c) => c.id === ticket);',
+      'const item = await trackerOf(write.ticket, deps.ports).lookup(write.ticket);',
+    ]);
+    expect(reads('drive-design.mts')).toEqual(['const item = await trackerOf(id, deps.ports).lookup(id);']);
   });
 
   test('only the merge rule decides a merge', () => {
