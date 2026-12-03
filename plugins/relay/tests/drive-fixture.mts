@@ -103,7 +103,7 @@ export function drive(spec: Spec, terms: Partial<DriveStart> = {}): { dir: strin
       tickets: e.tickets.map((t) => {
         const read = design(t.body ?? DESIGNED);
         return {
-          id: t.id, title: t.id, state: t.state ?? 'open', labels: [], designed: read.signedOff !== null, live: read.live, incomplete: read.openPoints,
+          id: t.id, title: t.id, state: t.state ?? 'open', labels: [], designed: read.signedOff !== null, live: read.live, incomplete: read.openPoints, home: 'acme/api', repos: ['acme/api'],
           blockers: (t.blockers ?? []).map((b) => ({ id: b, title: b, state: spec.epics.flatMap((x) => x.tickets).find((x) => x.id === b)?.state ?? 'open' })),
         };
       }),

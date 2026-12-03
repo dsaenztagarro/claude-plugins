@@ -117,7 +117,7 @@ export function takeAudit(drive: DriveRecord, launch: Launch, epic: string, out:
 }
 
 const planTickets = (v: DriveView): Map<string, PlanTicket> =>
-  new Map(v.tickets.map((t) => [t.id, { signedOff: t.signedOff, merged: t.state === 'merged' || t.state === 'done', superseded: t.state === 'superseded' }]));
+  new Map(v.tickets.map((t) => [t.id, { signedOff: t.signedOff, merged: t.state === 'merged' || t.state === 'done', superseded: t.state === 'superseded', repos: t.sites, home: t.home }]));
 
 /** Record a re-plan the rules allow, as the writes it asks for; or the problems that refuse it. */
 function replanned(drive: DriveRecord, v: DriveView, epic: string, source: string, launch: string, plan: ReturnType<typeof normalise>): string[] {

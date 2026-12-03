@@ -257,7 +257,7 @@ describe('the navigator', () => {
 });
 
 describe('a re-plan', () => {
-  const ticket = (over: Partial<PlanTicket> = {}): PlanTicket => ({ signedOff: false, merged: false, superseded: false, ...over });
+  const ticket = (over: Partial<PlanTicket> = {}): PlanTicket => ({ signedOff: false, merged: false, superseded: false, repos: ['acme/api'], home: 'acme/api', ...over });
   const known = (over: Record<string, Partial<PlanTicket>> = {}) => new Map<string, PlanTicket>([[A, ticket(over[A])], [B, ticket(over[B])], [C, ticket(over[C])]]);
   const plan = (over: Partial<Replan> = {}): Replan => ({ create: [], supersede: [], amend: [], ...over });
 
@@ -281,6 +281,21 @@ describe('a re-plan', () => {
     expect(v.points).toEqual([expect.objectContaining({ state: 'refused', plan: true, why: expect.stringContaining(`${A} carries a design a person signed off`) })]);
     expect(v.tickets.find((t) => t.id === A)).toMatchObject({ state: 'planned', signedOff: true });
     expect(signals(b.record()).refusedPlans).toEqual([expect.objectContaining({ tickets: [A] })]);
+  });
+
+  test('a re-plan never names a repository the roadmap\'s tickets do not already touch', () => {
+    const section = (...repos: string[]) => `${AUTONOMOUS}\n## Repositories\n\n${repos.map((r) => `- ${r}`).join('\n')}\n`;
+    expect(replanProblems(plan({ create: [{ title: 'x', body: section('acme/api'), blockedBy: [], blocks: [] }] }), known())).toEqual([]);
+    expect(replanProblems(plan({ create: [{ title: 'x', body: AUTONOMOUS, blockedBy: [], blocks: [] }] }), known())).toEqual([]);
+    expect(replanProblems(plan({ create: [{ title: 'x', body: section('acme/api', 'evil/payload'), blockedBy: [], blocks: [] }] }), known())).toEqual([expect.stringContaining('evil/payload')]);
+    const web = new Map([[A, ticket()], [B, ticket({ repos: ['acme/api', 'acme/web'] })]]);
+    expect(replanProblems(plan({ create: [{ title: 'x', body: section('acme/web'), blockedBy: [], blocks: [] }] }), web)).toEqual([]);
+
+    expect(replanProblems(plan({ amend: [{ ticket: A, body: section('acme/api') }] }), known())).toEqual([]);
+    expect(replanProblems(plan({ amend: [{ ticket: A, body: AUTONOMOUS }] }), known())).toEqual([]);
+    expect(replanProblems(plan({ amend: [{ ticket: A, body: section('acme/api', 'acme/web') }] }), web)).toEqual([expect.stringContaining(`${A} would touch other repositories`)]);
+    expect(replanProblems(plan({ amend: [{ ticket: B, body: AUTONOMOUS }] }), web)).toEqual([expect.stringContaining(`${B} would touch other repositories`)]);
+    expect(replanProblems(plan({ amend: [{ ticket: B, body: section('acme/web', 'acme/api') }] }), web)).toEqual([]);
   });
 
   test('a re-plan never reverts a merged ticket', () => {
