@@ -10,7 +10,7 @@ import { liveBody as readBody, nextStep } from '../scripts/run/drive.mts';
 import { driveView } from '../scripts/run/drive-view.mts';
 import { decisionsBody } from '../scripts/run/drive-render.mts';
 import { findDrive } from '../scripts/run/record.mts';
-import { ROADMAP, beginDrive, call, drive, fakeGh, scene, type Spec } from './drive-fixture.mts';
+import { ENV, LIVE_CONTRACT, ROADMAP, beginDrive, call, drive, fakeGh, liveBody, scene, type Spec } from './drive-fixture.mts';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -197,5 +197,72 @@ describe('the decisions ticket', () => {
     const { given } = await b.launch('navigate', E1, () => [{ label: `navigate:${E1}`, agent: 'navigator', output: { verdict: 'continue', evidence: [], summary: 'fine' } }]);
     expect(given.navigate.decisions.id).toBe(DECISIONS);
     expect(fs.readFileSync(given.navigate.decisions.brief, 'utf-8')).toBe(decisionsBody(driveView(b.record())));
+  });
+});
+
+describe('every later read of a body is judged again', () => {
+  const edited = (spec: Spec, who: Spec['people']) => {
+    spec.people = who;
+    spec.writers = { mallory: false };
+  };
+  const refusesWith = async (b: Awaited<ReturnType<typeof beginDrive>>, argv: string[], pattern: RegExp) => {
+    const out = await call(argv, b.s.session, b.deps);
+    expect(out.code, `${argv.join(' ')}: ${out.out}`).toBe(1);
+    expect(out.err).toMatch(pattern);
+  };
+
+  test('an edit after sync by a user without write access refuses the ticket at probe and at audit', async () => {
+    const spec: Spec = { epics: [{ id: E1, tickets: [{ id: B }, { id: A, body: liveBody('echo ok') }] }] };
+    const b = await beginDrive(spec, [], { files: { 'relay.json': LIVE_CONTRACT }, env: ENV });
+    edited(spec, { [A]: [dev, mallory] });
+    await refusesWith(b, ['probe', ROADMAP, E1], /acme\/api#4 is blocked: .*mallory/);
+
+    const later: Spec = { epics: [{ id: E1, tickets: [{ id: B }, { id: A, body: liveBody('echo ok') }] }] };
+    const c = await beginDrive(later, [], { files: { 'relay.json': LIVE_CONTRACT }, env: ENV });
+    expect((await call(['probe', ROADMAP, E1], c.s.session, c.deps)).code).toBe(0);
+    expect(nextStep(driveView(c.record()))).toMatchObject({ do: 'audit' });
+    edited(later, { [B]: [dev, mallory] });
+    await refusesWith(c, ['args', ROADMAP, 'audit', E1], /acme\/api#5 is blocked: .*mallory/);
+  });
+
+  test("an edit after sync refuses the ticket or the epic at the navigator's read", async () => {
+    const make = async () => {
+      const spec: Spec = { epics: [{ id: E1, tickets: [{ id: A }, { id: B }] }] };
+      const b = await beginDrive(spec);
+      b.record().append('merged', { ticket: A, epic: E1, heads: {} });
+      expect(nextStep(driveView(b.record()))).toMatchObject({ do: 'navigate' });
+      return { spec, b };
+    };
+    const ticket = await make();
+    edited(ticket.spec, { [B]: [dev, mallory] });
+    await refusesWith(ticket.b, ['args', ROADMAP, 'navigate', E1], /acme\/api#5 is blocked: .*mallory/);
+
+    const epic = await make();
+    edited(epic.spec, { [E1]: [dev, mallory] });
+    await refusesWith(epic.b, ['args', ROADMAP, 'navigate', E1], /mallory, who has no write access/);
+    expect(driveView(epic.b.record()).stopped).toMatch(/mallory/);
+  });
+
+  test("an edit after sync refuses a ticket the drive never built at the epic reviewer's read", async () => {
+    const spec: Spec = { epics: [{ id: E1, tickets: [{ id: A }, { id: B, state: 'closed' }] }] };
+    const b = await beginDrive(spec, ['--merge-epics']);
+    const record = b.record();
+    record.append('merged', { ticket: A, epic: E1, heads: {} });
+    record.append('epic-pr', { epic: E1, repo: 'api', url: 'https://example.test/pull/1', heads: { api: 'h1' } });
+    for (let i = 0; i < 4 && nextStep(driveView(record)).do === 'navigate'; i++) {
+      const step = nextStep(driveView(record)) as { reason: string; crossed: string[] };
+      record.append('navigated', { epic: E1, reason: step.reason, crossed: step.crossed, heads: { api: 'h1' }, verdict: 'continue', evidence: [], summary: 'x', launch: `L${i}` });
+    }
+    expect(nextStep(driveView(record))).toMatchObject({ do: 'review' });
+    edited(spec, { [B]: [dev, mallory] });
+    await refusesWith(b, ['args', ROADMAP, 'review', E1], /mallory, who has no write access/);
+  });
+
+  test('an epic edited after sync by a user without write access refuses its tickets at the next read', async () => {
+    const spec: Spec = { epics: [{ id: E1, tickets: [{ id: A, body: PLAIN }, { id: B }] }] };
+    const b = await beginDrive(spec);
+    edited(spec, { [E1]: [dev, mallory] });
+    await refusesWith(b, ['args', ROADMAP, 'design', E1], /its epic: .*mallory, who has no write access/);
+    expect(driveView(b.record()).tickets.find((t) => t.id === A)!.state).toBe('blocked');
   });
 });
