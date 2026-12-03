@@ -140,7 +140,7 @@ export async function sync(drive: DriveRecord, ports: Ports): Promise<{ epics: n
     : [{ id: drive.roadmap, title: drive.roadmap, state: 'open' as const, tickets: kids }];
   const epics = await Promise.all(groups.map(async (g) => ({
     id: g.id, title: g.title, state: g.state,
-    tickets: await Promise.all(g.tickets.map(async (t) => ({ id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id), designed: design(t.body).signedOff !== null || design(t.body).autonomous !== null }))),
+    tickets: await Promise.all(g.tickets.map(async (t) => ({ id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id), designed: design(t.body).signedOff !== null }))),
   })));
   drive.append('synced', { epics });
   return { epics: epics.length, tickets: epics.reduce((n, e) => n + e.tickets.length, 0) };
