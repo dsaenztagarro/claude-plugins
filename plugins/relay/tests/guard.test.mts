@@ -175,7 +175,7 @@ describe('outward steps', () => {
   test('the merge endpoint is refused whatever names the pull request, a number or a variable', () => {
     const r = run();
     const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
-    for (const command of ['gh api -X PUT repos/o/r/pulls/$PR/merge', 'gh api -X PUT repos/o/r/pulls/${n}/merge', 'gh api --method PUT "repos/o/r/pulls/$PR/merge"', 'gh api -X PUT repos/o/r/pulls/"$PR"/merge', 'gh api -X PUT repos/o/r/pulls/$(cat n)/merge', 'gh api -X PUT "repos/o/r/pulls/"$PR"/merge"', 'gh api -X PUT repos/o/r/pulls/3/mer""ge']) {
+    for (const command of ['gh api -X PUT repos/o/r/pulls/$PR/merge', 'gh api -X PUT repos/o/r/pulls/${n}/merge', 'gh api --method PUT "repos/o/r/pulls/$PR/merge"', 'gh api -X PUT repos/o/r/pulls/"$PR"/merge', 'gh api -X PUT repos/o/r/pulls/$(cat n)/merge', 'gh api -X PUT "repos/o/r/pulls/"$PR"/merge"', 'gh api -X PUT repos/o/r/pulls/3/mer""ge', 'gh api -X PUT repos/o/r/pulls/$(cat ./n)/merge', 'gh api -X PUT repos/o/r/pulls/`cat a/n`/merge', 'gh api -X PUT repos/o/r/pulls/$(cat "$D/n")/merge', 'gh api -X PUT repos/o/r/pulls/${PR##*/}/merge']) {
       expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
       expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
     }

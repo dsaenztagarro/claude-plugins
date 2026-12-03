@@ -121,13 +121,17 @@ function read(command: string): { words: string; text: string; script: string } 
   // `script` keeps a quoted path to the record's script, a quoted variable and a quoted verb of the developer's word, and empties every other quoted word.
   const kept = new RegExp(`run-record\\.mts["']$|^["'](?:\\$\\{?\\w+\\}?|${VERBS})["']$`);
   // A command substitution runs even inside double quotes, so each body is read as a command of its own, after the quoted words of the line are emptied.
-  const source = bare + substitutions(bare).map((body) => ` ; ${body}`).join('');
+  const source = bare + expansions(bare).bodies.map((body) => ` ; ${body}`).join('');
   return { words: source.replace(quoted, "''"), text: command, script: source.replace(quoted, (word) => (kept.test(word) ? word : "''")) };
 }
 
-/** The body of every `$(...)` and backtick substitution a shell runs, nested ones too, found by balancing quotes and parentheses; a single-quoted one is text. */
-function substitutions(source: string): string[] {
+/**
+ * The body of every `$(...)` and backtick substitution a shell runs, nested ones too, found by balancing quotes and parentheses; a single-quoted one is text.
+ * `spans` also holds each `${...}` expansion, as the [from, to) range of every expansion written in the source.
+ */
+function expansions(source: string): { bodies: string[]; spans: [number, number][] } {
   const found: string[] = [];
+  const spans: [number, number][] = [];
   const walk = (from: number, mode: 'top' | 'double' | 'paren'): number => {
     let depth = 0;
     let i = from;
@@ -147,13 +151,28 @@ function substitutions(source: string): string[] {
       if (c === '$' && source[i + 1] === '(') {
         const end = walk(i + 2, 'paren');
         found.push(source.slice(i + 2, end));
+        spans.push([i, end + 1]);
         i = end + 1;
+        continue;
+      }
+      if (c === '$' && source[i + 1] === '{') {
+        let level = 1;
+        let end = i + 2;
+        while (end < source.length && level > 0) {
+          if (source[end] === '\\') end++;
+          else if (source[end] === '{') level++;
+          else if (source[end] === '}') level--;
+          end++;
+        }
+        spans.push([i, end]);
+        i += 2;
         continue;
       }
       if (c === '`') {
         let end = i + 1;
         while (end < source.length && source[end] !== '`') end += source[end] === '\\' ? 2 : 1;
         found.push(source.slice(i + 1, end));
+        spans.push([i, end + 1]);
         i = end + 1;
         continue;
       }
@@ -166,7 +185,19 @@ function substitutions(source: string): string[] {
     return source.length;
   };
   walk(0, 'top');
-  return found;
+  return { bodies: found, spans };
+}
+
+/** The text with every expansion a shell runs replaced by one placeholder word, so a slash inside one does not end the word it sits in. */
+function maskExpansions(text: string): string {
+  let out = '';
+  let at = 0;
+  for (const [from, to] of expansions(text).spans.sort((a, b) => a[0] - b[0])) {
+    if (from < at) continue;
+    out += text.slice(at, from) + 'EXPANSION';
+    at = to;
+  }
+  return out + text.slice(at);
 }
 
 /** A GraphQL call whose query is read from a file or standard input, which the guard cannot see: refused while a run is open, and always to an agent. */
@@ -177,7 +208,7 @@ const opensPullRequest = ({ words, text }: { words: string; text: string }) =>
 
 /** Whether a command merges a pull request: `gh pr merge`, the REST endpoint, or a GraphQL mutation among `mutations`. */
 const merges = ({ words, text }: { words: string; text: string }, ...mutations: RegExp[]) =>
-  PR_MERGE.test(words) || (GH_API.test(words) && (API_MERGE.test(text.replace(/["']/g, '')) || mutations.some((m) => m.test(text)) || fileQuery(text)));
+  PR_MERGE.test(words) || (GH_API.test(words) && (API_MERGE.test(maskExpansions(text).replace(/["']/g, '')) || mutations.some((m) => m.test(text)) || fileQuery(text)));
 
 function bash(raw: string, event: any, cwd: string): Decision {
   const said = read(raw);
