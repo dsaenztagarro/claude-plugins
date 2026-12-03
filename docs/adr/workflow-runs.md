@@ -104,6 +104,8 @@ The same hooks refuse the session's `gh pr merge`, the REST merge endpoint, `gh 
 A plugin agent is refused every merge, the GraphQL merge and auto-merge mutations included, whatever is open, and is refused `run-record.mts note`, `dismiss`, `decide` and `approve-live`, so `by: developer` always means the session's person.
 The merge and GraphQL patterns are read on the command as written, heredoc bodies included; a `gh api graphql` call whose query comes from `--input` or a `-F name=@file` field cannot be read, so it is refused to the session while a run is open and always to an agent.
 The verb is read with or without quotes, after the script's path or after `node` and a variable holding it; a path built by a command substitution is a limit the hooks do not read.
+A plugin agent is also refused any Bash command naming `record.jsonl`, the gate's `round.*` and `live.*` files or an import of `scripts/run/`, the shell's counterpart of the refusal to edit those files by hand; the scripts agents are told to run (`gate.mts round`, `live.mts run`, `run-record.mts` read-only verbs) pass.
+The guard reads text, so it does not close every spelling: `sh -c`, `eval`, an alias, a script written then run, `curl` to the API and a query built from pieces stay open, and the record keeps a note of the limit.
 The hooks start below any folder holding `.relay`, so a drive with no run yet is guarded too.
 A closed or abandoned run guards nothing.
 

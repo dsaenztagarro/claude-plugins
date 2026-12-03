@@ -251,6 +251,36 @@ describe('outward steps', () => {
     for (const command of [`node ${record} status 12`, `node ${record} next 12`, `node ${record} status 12; echo 'note'`, `git commit -m "run-record.mts note was refused"`]) expect(bash(r, command, AGENT), command).toBeNull();
   });
 
+  test('an agent never writes a run\'s record or the gate\'s results through the shell, nor imports the scripts that do', () => {
+    const r = run();
+    const folder = r.record.folder;
+    const refused = /^A run's record and the gate's results are written only by `run-record\.mts` and `gate\.mts`/;
+    const forged = [
+      `echo '{"event":"note","by":"developer"}' >> ${folder}/record.jsonl`,
+      `echo x >> "${folder}/gate/round.1.json"`,
+      `cd ${folder} && echo '{}' >> record.jsonl`,
+      `cd ${folder} && cp /tmp/x gate/round.2.json`,
+      `node -e "import('${plugin}/scripts/run/lifecycle.mts').then((m) => m.note())"`,
+      `node --input-type=module -e "import { note } from '${plugin}/scripts/run/record.mts'"`,
+    ];
+    for (const command of forged) {
+      expect(bash(r, command, AGENT), command).toMatch(refused);
+      expect(bash(r, command), command).toBeNull();
+    }
+    const scripts = path.join(plugin, 'scripts');
+    const own = [
+      `cd "${folder}" && node "${scripts}/gate.mts" round 12`,
+      `cd "${folder}" && node "${scripts}/live.mts" run 12 L1`,
+      `node ${scripts}/run-record.mts status 12`,
+      `node ${scripts}/run-record.mts next 12`,
+      `node ${scripts}/run-record.mts args 12`,
+      `git -C ${r.worktree} commit -am 'fix F1'`,
+      `git -C ${r.worktree} status`,
+      `ls ${folder}/ws`,
+    ];
+    for (const command of own) expect(bash(r, command, AGENT), command).toBeNull();
+  });
+
   test('an agent never approves a live line', () => {
     const r = run();
     const record = path.join(plugin, 'scripts', 'run-record.mts');
