@@ -237,24 +237,24 @@ describe('the navigator', () => {
     expect(nextStep(driveView(b.record()))).toMatchObject({ do: 'run' });
   });
 
-  test('two tickets that fight over one file make the navigator amend or insert a ticket', async () => {
+  test('a file in findings from three tickets makes the navigator amend or insert a ticket', async () => {
     const spec: Spec = { epics: [{ id: E1, tickets: [{ id: A }, { id: B }, { id: C }, { id: D, body: AUTONOMOUS }, { id: E }] }] };
     const b = await beginDrive(spec);
+    const at = { dir: b.s.session, record: b.record() };
     b.record().append('posted', { ticket: D, digest: 'x', lines: {} });
-    for (const t of [A, B, C]) {
-      b.record().append('run-started', { ticket: t, key: t, epic: E1, repos: ['api'] });
+    for (const [i, t] of [A, B, C].entries()) {
+      ticketRun(at, t, E1, 'published')!.record.append('finding', { id: `F${i}`, place: 'p', node: 'review', agent: 'reviewer', repo: 'api', severity: 'high', where: 'a.rb:1', what: 'the same fix' });
       b.record().append('merged', { ticket: t, epic: E1, heads: {} });
+      if (i < 2) expect(nextStep(driveView(b.record())), `${i + 1} tickets`).not.toMatchObject({ do: 'navigate', reason: 'crossing' });
     }
-    const s = signals(b.record());
-    expect(s.runs).toEqual([]);
-    const navigating = nextStep(driveView(b.record()));
-    expect(navigating).toMatchObject({ do: 'navigate', reason: 'midpoint' });
+    expect(signals(b.record()).files).toEqual({ 'a.rb': [A, B, C] });
+    expect(nextStep(driveView(b.record()))).toMatchObject({ do: 'navigate', reason: 'crossing', crossed: ['file:a.rb'] });
     await b.launch('navigate', E1, (given) => {
-      expect(given.navigate).toMatchObject({ epic: E1, reason: 'midpoint', designs: [expect.objectContaining({ id: D }), expect.objectContaining({ id: E })] });
+      expect(given.navigate).toMatchObject({ epic: E1, reason: 'crossing', crossed: ['file:a.rb'], designs: [expect.objectContaining({ id: D }), expect.objectContaining({ id: E })] });
       return [{ label: `navigate:${E1}`, agent: 'navigator', output: { verdict: 'amend', evidence: ['a.rb:1', A], summary: 'D repeats the fix of a.rb', replan: { amend: [{ ticket: D, body: `${AUTONOMOUS}\nShare the fix of a.rb with the earlier tickets.\n` }] } } }];
     });
-    expect(b.record().events.filter((e) => e.event === 'navigated')).toEqual([expect.objectContaining({ verdict: 'amend', evidence: ['a.rb:1', A] })]);
-    expect(nextStep(driveView(b.record()))).toMatchObject({ do: 'replan', writes: [expect.objectContaining({ kind: 'amend', ticket: D })] });
+    expect(b.record().events.filter((e) => e.event === 'navigated')).toEqual([expect.objectContaining({ reason: 'crossing', crossed: ['file:a.rb'], verdict: 'amend', evidence: ['a.rb:1', A] })]);
+    expect(nextStep(driveView(b.record()))).toMatchObject({ do: 'replan', writes: [expect.objectContaining({ kind: 'amend', ticket: D, body: expect.stringContaining('Share the fix of a.rb') })] });
   });
 });
 
