@@ -521,6 +521,20 @@ describe('a drive\'s live checks', () => {
     expect(b.fake.calls.some((c) => c[1] === 'merge')).toBe(false);
   });
 
+  test('an epic whose heads moved after its review is reviewed again, not stopped on', async () => {
+    let tip = '';
+    const { b, t } = await merged('echo ok', ['--merge-epics']);
+    tip = git(b.s.origin, 'rev-parse', t.record.baseBranches.api!);
+    const deps = b.s.deps(fakeGh({ head: () => tip }).gh, one, ENV);
+    expect((await call(['epic-pr', ROADMAP, E1], b.s.session, deps)).code).toBe(0);
+    const step = () => nextStep(driveView(findDrive(b.s.session, ROADMAP)!));
+    expect(step()).toMatchObject({ do: 'review' });
+    b.record.append('epic-review', { epic: E1, approved: true, heads: { api: 'an-older-head' } });
+    expect(step()).toMatchObject({ do: 'review' });
+    b.record.append('epic-review', { epic: E1, approved: true, heads: { api: tip } });
+    expect(step()).toMatchObject({ do: 'merge-epic' });
+  });
+
   test('an epic merges into the default branch through a merge commit on the reviewer\'s approval of its head', async () => {
     let tip = '';
     const { b, t } = await merged('echo ok', ['--merge-epics']);

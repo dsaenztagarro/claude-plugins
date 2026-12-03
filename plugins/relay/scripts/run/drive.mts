@@ -86,8 +86,7 @@ export function nextStep(v: DriveView): Step {
     if (epic.review.approved) return { do: 'merge-epic', epic };
     return { do: 'stop', why: `the reviewer did not approve ${epic.id}'s head` };
   }
-  if (!epic.review) return { do: 'review', epic };
-  return { do: 'stop', why: `${epic.id} awaits the reviewer's approval of its head` };
+  return { do: 'review', epic };
 }
 
 const plain = (text: string) => text.replace(/`/g, "'");
