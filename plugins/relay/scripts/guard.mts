@@ -33,9 +33,10 @@ const PUSH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b/;
 const PR_FLAGS = String.raw`(?:\s+--?[\w-]+(?:=\S*|\s+(?!-)\S+)?)*`;
 const PR_MERGE = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+merge\b`);
 const PR_READY = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+ready\b`);
-const API_MERGE = /\/pulls\/[^/\s'"]+\/merge\b/;
-// A merge, an auto-merge or a draft made ready, spelled as a GraphQL mutation; the first two merge, so an agent is refused them too.
-const GRAPHQL_MERGE = /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
+// A pull request merged by number, and a branch merged into another by the repository's merges endpoint.
+const API_MERGE = /\/pulls\/[^/\s'"]+\/merge\b|(?:^|[\s\/'"])repos\/[^/\s'"]+\/[^/\s'"]+\/merges\b/;
+// A merge, an auto-merge, a queued merge or a draft made ready, spelled as a GraphQL mutation; all but the draft merge, so an agent is refused them too.
+const GRAPHQL_MERGE = /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b/;
 const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
 // What records the developer's word: a plugin agent never runs it.
 // Read on `script`, where the record's path and a quoted verb survive; the verb follows the path, or a variable that holds it.

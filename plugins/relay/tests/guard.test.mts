@@ -222,6 +222,17 @@ describe('outward steps', () => {
     for (const command of ['echo "gh pr merge later"', 'echo "$(date) gh pr ready"', 'git commit -m "run $(git rev-parse HEAD) merged"']) expect(bash(r, command, session), command).toBeNull();
   });
 
+  test('the merge queue and the branch merge endpoint are merges too', () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    for (const command of [graphql('enqueuePullRequest'), 'gh api repos/o/r/merges -f base=main -f head=feature', 'gh api -X POST /repos/o/r/merges -f base=main -f head=x']) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+      expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    expect(bash(r, 'gh api repos/o/r/merge-upstream', session)).toBeNull();
+    expect(bash(r, 'gh api repos/o/r/branches', session)).toBeNull();
+  });
+
   test('an agent never answers at a checkpoint as the developer', () => {
     const r = run();
     const record = path.join(plugin, 'scripts', 'run-record.mts');
