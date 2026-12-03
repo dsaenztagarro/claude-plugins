@@ -2,14 +2,18 @@
 // order them, and amend or close a ticket the drive designed itself; it never
 // edits, supersedes or closes a ticket whose design carries a person's
 // sign-off, never touches a merged or superseded ticket, and never writes a
-// sign-off of its own.
+// sign-off of its own. A repository is cloned and its environment set up from a
+// ticket's `Repositories` section, so a plan names no repository the tickets of
+// the roadmap do not already touch, and an amendment keeps its ticket's.
+import { repositories } from '../../resolver.mts';
 
 export interface Create { title: string; body: string; blockedBy: string[]; blocks: string[] }
 export interface Supersede { ticket: string; replacement: string }
 export interface Amend { ticket: string; body: string }
 export interface Replan { create: Create[]; supersede: Supersede[]; amend: Amend[] }
 
-export interface PlanTicket { signedOff: boolean; merged: boolean; superseded: boolean }
+/** What a re-plan knows of a ticket: its state, the repositories it touches and the repository it lives in. */
+export interface PlanTicket { signedOff: boolean; merged: boolean; superseded: boolean; repos: string[]; home: string | null }
 
 export type Write =
   | { id: string; kind: 'create'; title: string; body: string; parent: string; blockedBy: string[]; blocks: string[] }
@@ -29,11 +33,14 @@ export const isEmpty = (p: Replan) => !p.create.length && !p.supersede.length &&
 /** Every existing ticket the plan edits, closes or orders. */
 export const touched = (p: Replan): string[] => [...new Set([...p.supersede.map((s) => s.ticket), ...p.amend.map((a) => a.ticket), ...p.create.flatMap((c) => [...c.blockedBy, ...c.blocks])])];
 
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+
 const FORGED = /\*\*Signed off:\*\*/;
 
 /** Where the plan breaks a rule, in words. */
 export function replanProblems(p: Replan, tickets: ReadonlyMap<string, PlanTicket>): string[] {
   const problems: string[] = [];
+  const touching = new Set([...tickets.values()].flatMap((t) => t.repos));
   const known = (id: string) => {
     const t = tickets.get(id);
     if (!t) problems.push(`${id} is no ticket of this drive`);
@@ -55,9 +62,12 @@ export function replanProblems(p: Replan, tickets: ReadonlyMap<string, PlanTicke
   for (const a of p.amend) {
     edited(a.ticket);
     if (FORGED.test(a.body)) problems.push(`the body for ${a.ticket} holds a sign-off line, which only a person writes`);
+    const t = tickets.get(a.ticket);
+    if (t && !sameSet(repositories(t.home, a.body), t.repos)) problems.push(`${a.ticket} would touch other repositories than ${t.repos.join(', ')}, which a re-plan never changes`);
   }
   for (const c of p.create) {
     if (FORGED.test(c.body)) problems.push(`the ticket "${c.title}" holds a sign-off line, which only a person writes`);
+    for (const repo of repositories(null, c.body)) if (!touching.has(repo)) problems.push(`the ticket "${c.title}" names ${repo}, which no ticket of this roadmap touches`);
     for (const id of c.blocks) {
       const t = known(id);
       if (t?.merged) problems.push(`${id} is merged, which a re-plan never reverts`);

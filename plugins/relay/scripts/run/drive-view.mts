@@ -131,6 +131,9 @@ export interface TicketView {
   needsDesign: boolean;
   /** A person signed its design off, so no re-plan touches it. */
   signedOff: boolean;
+  /** The repository it lives in, and every repository its description says it touches, as the tracker showed them. */
+  home: string | null;
+  sites: string[];
 }
 
 export interface EpicView {
@@ -331,7 +334,7 @@ export function driveView(drive: DriveRecord): DriveView {
         runKey: placed?.key ?? null, started: placed !== undefined && drive.run(placed.key) !== null, repos: placed?.repos ?? [],
         posted: posted ? { digest: posted.digest, lines: posted.lines ?? {} } : null,
         merged: mergedIds.has(t.id),
-        design: designs.get(t.id) ?? null, needsDesign: needsDesign(t.id), signedOff: t.designed === true,
+        design: designs.get(t.id) ?? null, needsDesign: needsDesign(t.id), signedOff: t.designed === true, home: t.home ?? null, sites: t.repos ?? [],
       };
       return view;
     });

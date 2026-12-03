@@ -175,7 +175,8 @@ export async function sync(drive: DriveRecord, ports: Ports): Promise<{ epics: n
     id: g.id, title: g.title, state: g.state, doneWhen: doneWhen(g.body),
     tickets: await Promise.all(g.tickets.map(async (t) => {
       const read = design(t.body);
-      return { id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id), designed: read.signedOff !== null, live: read.live, incomplete: read.openPoints };
+      const home = tracker.place(t.id)?.repo ?? null;
+      return { id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id), designed: read.signedOff !== null, live: read.live, incomplete: read.openPoints, home, repos: repositories(home, t.body) };
     })),
   })));
   drive.append('synced', { epics });
