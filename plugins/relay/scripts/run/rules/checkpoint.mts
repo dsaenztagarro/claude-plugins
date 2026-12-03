@@ -25,9 +25,9 @@ export interface CheckpointFacts {
 /** Whether a run at its findings checkpoint stays there with no leg left to launch: a drive's open question is the decider's to answer. */
 export const holdsAtFindings = (facts: { drive: boolean; questions: boolean }): boolean => facts.drive && facts.questions;
 
-/** Whether a drive's run waiting at a checkpoint is held for the drive to answer: a plan the record refused, or a question still open at the findings. */
-export const heldByDrive = (facts: { drive: boolean; waitingAt: Checkpoint | null; planRefused: boolean; questions: boolean }): boolean =>
-  facts.drive && ((facts.waitingAt === 'plan' && facts.planRefused) || (facts.waitingAt === 'findings' && holdsAtFindings(facts)));
+/** Whether a drive's run waiting at a checkpoint is held for the drive to answer: a plan the record refused and no answer is recorded for, or a question still open at the findings. */
+export const heldByDrive = (facts: { drive: boolean; waitingAt: Checkpoint | null; planRefused: boolean; planAnswered: boolean; questions: boolean }): boolean =>
+  facts.drive && ((facts.waitingAt === 'plan' && facts.planRefused && !facts.planAnswered) || (facts.waitingAt === 'findings' && holdsAtFindings(facts)));
 
 /** The checkpoint due after a finished leg, or null. */
 export function checkpointAfter(facts: CheckpointFacts): Checkpoint | null {
