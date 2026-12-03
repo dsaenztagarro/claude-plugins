@@ -43,8 +43,23 @@ const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
 // Read on `script`, where the record's path and a quoted verb survive; the verb follows the path, or a variable that holds it.
 const VERBS = 'note|dismiss|decide|approve-live';
 const DEVELOPER_WORD = new RegExp(`(?:\\brun-record\\.mts["']?|\\bnode\\s+(?:-\\S+\\s+)*["']?\\$\\{?\\w+\\}?["']?)\\s+["']?(${VERBS})["']?(?![\\w-])`);
-// The shell's way to the files only the scripts write (`scriptOwned`), and to the modules that write them: the record file and the gate's results by name or by path below a run, and an import of the run modules.
-const RUN_FILES = /\brecord\.jsonl\b|\bgate[\\/]+(?:round|live)\.|\.relay[\\/]+runs[\\/]+[^\\/\s'"]+[\\/]+gate\b|\bscripts[\\/]+run[\\/]/i;
+// The shell's way to the files only the scripts write (`scriptOwned`): the record file and the gate's results by name or by path below a run.
+const RUN_FILES = /\brecord\.jsonl\b|\bgate[\\/]+(?:round|live)\.|\.relay[\\/]+runs[\\/]+[^\\/\s'"]+[\\/]+gate\b/i;
+// What only reads: a segment of a command that names those files and starts with one of these, without redirecting, writes nothing.
+const READERS = new Set(['cat', 'tail', 'head', 'grep', 'ls', 'wc']);
+// The modules that write them, named by the plugin's own folder or by the variable that holds it, or imported by a relative path from an evaluated script.
+const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const RUN_MODULES = new RegExp(`(?:CLAUDE_PLUGIN_ROOT\\}?|${PLUGIN_ROOT})[\\\\/]+scripts[\\\\/]+run[\\\\/]|(?:\\s-e|\\s-p|--eval|--print|--import|\\bimport\\b|\\brequire\\b)[^\\n]*\\bscripts[\\\\/]+run[\\\\/]`, 'i');
+
+/** Whether a command writes the record or the gate's results, or imports the modules that do. */
+function writesRunFiles(text: string): boolean {
+  if (RUN_MODULES.test(text)) return true;
+  return text.split(/[;&|\n]+/).some((segment) => {
+    if (!RUN_FILES.test(segment)) return false;
+    const [word = ''] = segment.trim().replace(/^(?:\w+=\S*\s+)+/, '').split(/\s+/);
+    return !READERS.has(word) || />/.test(segment.replace(/\d?>&\d/g, '')) || /\$\(|`/.test(segment);
+  });
+}
 const STASH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+stash\b(?!\s+(?:list|show)\b)/;
 const PR_CREATE = /\bgh\s+pr\s+create\b/;
 const GH_API = /\bgh\s+api\b/;
@@ -216,7 +231,7 @@ function bash(raw: string, event: any, cwd: string): Decision {
   if (ours(event.agent_type)) {
     if (PUSH.test(command)) return deny('Only the session that conducts the run pushes: leave the commit in the worktree.');
     if (merges(said, GRAPHQL_MERGE)) return deny('Nothing in a relay run merges a pull request: a person does.');
-    if (RUN_FILES.test(said.text)) return deny('A run\'s record and the gate\'s results are written only by `run-record.mts` and `gate.mts`: a plugin agent never writes them through the shell nor imports the modules that do, since that would record the developer\'s word.');
+    if (writesRunFiles(said.text)) return deny('A run\'s record and the gate\'s results are written only by `run-record.mts` and `gate.mts`: a plugin agent never writes them through the shell nor imports the modules that do, since that would record the developer\'s word.');
     const word = DEVELOPER_WORD.exec(said.script);
     if (word) return deny(`\`run-record.mts ${word[1]}\` records the developer's word: a plugin agent never runs it, and the question stays with the person.`);
     if (STASH.test(command)) return deny('The stash is shared by every worktree of the checkout: commit the work instead, or leave it in the worktree.');

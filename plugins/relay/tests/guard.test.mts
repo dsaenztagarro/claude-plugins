@@ -291,6 +291,27 @@ describe('outward steps', () => {
     for (const command of own) expect(bash(r, command, AGENT), command).toBeNull();
   });
 
+  test('an agent reads a run\'s record and the gate\'s results, and runs its own project\'s scripts under any scripts/run folder', () => {
+    const r = run();
+    const folder = r.record.folder;
+    for (const command of [
+      `tail -50 ${folder}/gate/round.3.test.log`,
+      `cat ${folder}/gate/live.2.json`,
+      `grep -n FAIL ${folder}/gate/round.1.json | head`,
+      `cd ${folder} && wc -l record.jsonl`,
+      `ls ${folder}/gate`,
+      'node "${CLAUDE_PLUGIN_ROOT}/scripts/run-record.mts" status 12',
+      'bash scripts/run/seed.sh',
+      'npx vitest app/scripts/run/x.test.ts',
+    ]) expect(bash(r, command, AGENT), command).toBeNull();
+    for (const command of [
+      `tail -5 ${folder}/gate/round.1.json | tee ${folder}/record.jsonl`,
+      `cat x > ${folder}/gate/live.1.json`,
+      `sed -i s/a/b/ ${folder}/record.jsonl`,
+      'node -e "import(\'${CLAUDE_PLUGIN_ROOT}/scripts/run/record.mts\')"',
+    ]) expect(bash(r, command, AGENT), command).toMatch(/^A run's record/);
+  });
+
   test('an agent never approves a live line', () => {
     const r = run();
     const record = path.join(plugin, 'scripts', 'run-record.mts');
