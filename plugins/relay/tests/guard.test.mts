@@ -621,6 +621,19 @@ describe('the session while a run or a drive is open', () => {
     }
   });
 
+  test('the session makes the tracker writes the drive prints: a body in results is read by `--body-file`, never written', () => {
+    const d = drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });
+    const results = path.join(d.record.folder, 'results');
+    for (const command of [
+      `gh issue edit 4 --repo acme/api --body-file ${results}/design-4.md`,
+      `gh issue edit 4 --repo acme/api --body-file=${results}/replan-R1.1.md`,
+    ]) expect(said(d.dir, command), command).toBeNull();
+    for (const command of [
+      `gh issue edit 4 --body-file ${results}/design-4.md > ${results}/epic-live.1.json`,
+      `gh issue edit 4 --body-file ${results}/design-4.md; echo x >> ${d.record.folder}/record.jsonl`,
+    ]) expect(said(d.dir, command), command).toMatch(/^A run's or a drive's record and results are written only by its scripts/);
+  });
+
   test('with no run or drive open, the session\'s shell is not held to the record\'s files', () => {
     const r = run();
     r.record.append('closed');
