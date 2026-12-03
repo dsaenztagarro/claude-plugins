@@ -18,7 +18,7 @@ import { Refused } from './lifecycle.mts';
 import { shellWord } from './model.mts';
 import { briefFile, cloneDir, driveLayout, replanBodyFile, type DriveRecord } from './record.mts';
 import { verdictOf } from './rules/navigate.mts';
-import { isEmpty, normalise, replanProblems, touched, writesOf, type PlanTicket } from './rules/replan.mts';
+import { auditPlanProblems, isEmpty, normalise, replanProblems, touched, writesOf, type PlanTicket } from './rules/replan.mts';
 import { AUDIT_RAW } from './rules/verifiable.mts';
 import { ensureClone } from './workspace.mts';
 
@@ -137,7 +137,9 @@ export function takeReplan(drive: DriveRecord, v: DriveView, point: PointView, r
   const audit = point.from.some((id) => AUDIT_RAW.test(id));
   if (isEmpty(plan) && !audit) return null;
   const epic = v.tickets.find((t) => t.id === point.tickets[0])?.epic ?? '';
-  const problems = isEmpty(plan) ? ['a decision about a failing live line must re-plan: no decision without a re-plan makes it autonomous'] : replanned(drive, v, epic, point.id, launch, plan);
+  const keys = point.from.filter((id) => AUDIT_RAW.test(id));
+  const problems = isEmpty(plan) ? ['a decision about a failing live line must re-plan: no decision without a re-plan makes it autonomous']
+    : auditPlanProblems(plan, keys).length ? auditPlanProblems(plan, keys) : replanned(drive, v, epic, point.id, launch, plan);
   if (!problems.length) return null;
   drive.append('point-refused', { point: point.id, why: problems.join('; '), plan: !isEmpty(plan) });
   return problems.join('; ');

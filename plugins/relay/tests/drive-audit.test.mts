@@ -17,7 +17,7 @@ import { shellWord } from '../scripts/run/model.mts';
 import { findDrive } from '../scripts/run/record.mts';
 import { audit, type AuditFacts } from '../scripts/run/rules/verifiable.mts';
 import { crossed, navigateDue, verdictOf } from '../scripts/run/rules/navigate.mts';
-import { replanProblems, type PlanTicket, type Replan } from '../scripts/run/rules/replan.mts';
+import { auditPlanProblems, replanProblems, type PlanTicket, type Replan } from '../scripts/run/rules/replan.mts';
 import { DESIGNED, ENV, LIVE_CONTRACT, MANUAL, ROADMAP, audited, beginDrive, call, drive, liveBody, ticketRun, type Spec } from './drive-fixture.mts';
 
 const [E1, A, B, C, D, E, F, G, H, N] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#6', 'acme/api#7', 'acme/api#8', 'acme/api#9', 'acme/api#11', 'acme/api#12', 'acme/api#20'];
@@ -385,6 +385,76 @@ describe('a re-plan', () => {
     d.record.append('merged', { ticket: D, epic: E1, heads: {} });
     expect(nextStep(view()), 'the epic is complete without it').toMatchObject({ do: 'epic-pr' });
     expect(view().epics[0]!.tickets.filter((t) => t.state === 'done')).toEqual([]);
+  });
+  describe('a failing live line', () => {
+    const sync = (d: ReturnType<typeof drive>, tickets: { id: string; state?: string; blockers?: string[]; body?: string }[]) => d.record.append('synced', { epics: [{ id: E1, title: E1, state: 'open', doneWhen: [], tickets: tickets.map((t) => {
+      const read = design(t.body ?? DESIGNED);
+      return { id: t.id, title: t.id, state: t.state ?? 'open', labels: [], blockers: (t.blockers ?? []).map((b) => ({ id: b, title: b, state: 'open' })), designed: true, live: read.live, incomplete: read.openPoints, home: 'acme/api', repos: ['acme/api'] };
+    }) }] });
+    /** A decided audit point over the epic's one raw line, and a re-plan of it the tracker holds: one ticket created, blocking `blocks`. */
+    const decided = (d: ReturnType<typeof drive>, blocks: string[]) => {
+      const key = driveView(d.record).raw[0]!.id;
+      d.record.append('point', { id: 'D1', from: [key], question: 'q', tickets: [A], paths: [], theme: 'none', launch: 'L1' });
+      d.record.append('decided', { point: 'D1', decision: 'x', rationale: 'y', sources: SOURCE, dismiss: false, launch: 'L2' });
+      d.record.append('replan', { id: 'R1', epic: E1, source: 'D1', launch: 'L2', writes: [{ id: 'R1.1', kind: 'create', title: 'enable', body: AUTONOMOUS, parent: E1, blockedBy: [], blocks }] });
+      d.record.append('replan-posted', { write: 'R1.1', kind: 'create', ticket: N });
+      return key;
+    };
+
+    test('stays failing when the re-plan of its point creates a ticket that blocks nothing', () => {
+      const d = drive({ epics: [{ id: E1, tickets: [{ id: A, body: MANUAL }, { id: B }] }] });
+      decided(d, []);
+      sync(d, [{ id: A, body: MANUAL }, { id: B }, { id: N, body: AUTONOMOUS }]);
+      audited(d.record, E1);
+      expect(nextStep(driveView(d.record))).toMatchObject({ do: 'stop', why: expect.stringContaining(A) });
+    });
+
+    test('a manual step of a signed-off ticket stays failing even when an enabling ticket blocks it', async () => {
+      const d = drive({ epics: [{ id: E1, tickets: [{ id: A, body: MANUAL }, { id: B }] }] });
+      decided(d, [A]);
+      sync(d, [{ id: A, body: MANUAL, blockers: [N] }, { id: B }, { id: N, body: AUTONOMOUS }]);
+      audited(d.record, E1);
+      expect(nextStep(driveView(d.record))).toMatchObject({ do: 'stop', why: expect.stringContaining(A) });
+    });
+
+    test('is adapted by an enabling ticket only until that ticket merges, and its line is probed and audited again before its ticket builds', () => {
+      const body = liveBody('echo ok');
+      const d = drive({ epics: [{ id: E1, tickets: [{ id: A, body }, { id: B }] }] });
+      const [line] = driveView(d.record).epics[0]!.audit.facts.remaining;
+      d.record.append('probed', { epic: E1, ticket: A, line: 'L1', digest: line!.digest, ok: false, problems: ['staging has no target'], notices: [], ref: {} });
+      decided(d, [A]);
+      sync(d, [{ id: A, body, blockers: [N] }, { id: B }, { id: N, body: AUTONOMOUS }]);
+      d.record.append('audited', { epic: E1, launch: 'fixture', summary: 'x', judged: [{ ticket: A, line: 'L1', digest: line!.digest, autonomous: true, why: 'a command drives it' }], coverage: [] });
+      expect(nextStep(driveView(d.record)), 'the enabling ticket may build').toMatchObject({ do: 'run' });
+
+      d.record.append('merged', { ticket: N, epic: E1, heads: {} });
+      sync(d, [{ id: A, body }, { id: B }, { id: N, body: AUTONOMOUS, state: 'closed' }]);
+      expect(nextStep(driveView(d.record)), 'the old red probe is not the line\'s answer').toMatchObject({ do: 'probe', lines: [expect.objectContaining({ ticket: A })] });
+      d.record.append('probed', { epic: E1, ticket: A, line: 'L1', digest: line!.digest, ok: true, problems: [], notices: [], ref: {} });
+      expect(nextStep(driveView(d.record)), 'the old audit does not stand').toMatchObject({ do: 'audit' });
+      audited(d.record, E1);
+      expect(nextStep(driveView(d.record))).toMatchObject({ do: 'run' });
+    });
+
+    test('is refused a re-plan that touches neither its ticket nor blocks it', async () => {
+      const key = `${A}:live:open@abc12345`;
+      const create = (blocks: string[]) => plan({ create: [{ title: 'x', body: AUTONOMOUS, blockedBy: [], blocks }] });
+      expect(auditPlanProblems(create([]), [key])).toEqual([expect.stringContaining(A)]);
+      expect(auditPlanProblems(create([B]), [key])).toEqual([expect.stringContaining(A)]);
+      expect(auditPlanProblems(create([A]), [key])).toEqual([]);
+      expect(auditPlanProblems(plan({ amend: [{ ticket: A, body: AUTONOMOUS }] }), [key])).toEqual([]);
+      expect(auditPlanProblems(plan({ supersede: [{ ticket: A, replacement: B }] }), [key])).toEqual([]);
+      expect(auditPlanProblems(create([]), [`${E1}:done:abc12345`])).toEqual([]);
+      expect(auditPlanProblems(plan({ supersede: [{ ticket: A, replacement: B }] }), [`${E1}:done:abc12345`])).toEqual([expect.stringContaining('done-when')]);
+
+      const spec: Spec = { epics: [{ id: E1, tickets: [{ id: A, body: MANUAL }, { id: B }] }] };
+      const b = await beginDrive(spec, [], { env: ENV });
+      await b.launch('clarify', undefined, (given) => [{ label: 'clarify', agent: 'clarifier', output: { points: [{ question: 'how is the total checked without a person?', from: given.raw.map((r: any) => r.id), tickets: [A], paths: [], theme: 'none' }] } }]);
+      await b.launch('decide', undefined, () => [{ label: 'decide:D1', agent: 'decider', output: { decision: 'x', rationale: 'y', sources: SOURCE, replan: { create: [{ title: 'unrelated', body: AUTONOMOUS, blockedBy: [], blocks: [] }] } } }]);
+      expect(b.record().events.filter((e) => e.event === 'replan')).toEqual([]);
+      expect(driveView(b.record()).points).toEqual([expect.objectContaining({ id: 'D1', state: 'refused', why: expect.stringContaining(A) })]);
+      expect((await call(['run', ROADMAP, A], b.s.session, b.deps)).err).toMatch(/is not what the drive is at|may not start/);
+    });
   });
 });
 

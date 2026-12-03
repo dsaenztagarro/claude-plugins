@@ -169,7 +169,9 @@ After it has designed every ticket and settled their points, the drive probes ea
 `rules/verifiable.mts` alone decides: a line is autonomous only when its structure is complete (a step with no command or oracle is manual), the drive's probe is green and the auditor judged it so; a done-when line mapped to no ticket's live line fails the same way.
 
 A failing line is a raw point like any other, and its decision must be a re-plan: an autonomous equivalent as a new ticket, an enabling ticket placed first, or a redesign of a ticket the drive designed.
-The line stands adapted once that re-plan is in the tracker and the audit has run again; a decision without a re-plan is refused, which blocks the ticket the line belongs to and stops the drive at that epic.
+The re-plan must touch the line's ticket (amend or supersede it) or create a ticket that blocks it; a plan that does neither is refused, as is a decision without a re-plan, which blocks the ticket the line belongs to and stops the drive at that epic.
+A line stays failing until its digest changes or its ticket is superseded: an unrelated ticket never adapts it.
+An enabling ticket holds the failure off only while it is unbuilt, and once it is built the line is probed and audited again before its ticket builds; a step that states no command or oracle is never held off by one.
 A manual step in a ticket a person signed off therefore always stops the drive: nothing may edit it, and the person who wrote it is the one to change it.
 
 `relay:navigator`, fresh on every dispatch, looks across the epic with the plan, the remaining designs, the decisions ticket, each repository's epic branch head and `drive.mts signals`, and answers `continue`, `amend`, `insert` or `redirect` with its evidence; an answer with no evidence is `continue`.
@@ -178,7 +180,7 @@ Signals are derived from the records when read and never stored: each run's fix 
 `audit` and `navigate` are legs of the `drive-nodes` workflow, drawn by `drive.mts args` and vouched for by `ingest` like the others.
 
 A re-plan is a decision applied through the tracker: `drive.mts replan` prints each write (a ticket to create with its parent and blockers, a ticket to close as superseded with the comment linking its replacement, a description to replace), the session makes it, and `posted <write>` records it only after reading the tracker back.
-`rules/replan.mts` refuses a plan that edits, supersedes or closes a ticket whose design carries `**Signed off:**`, that touches a merged ticket, or that writes a sign-off; a navigator's refused plan is a refused point that blocks nothing.
+`rules/replan.mts` refuses a plan that names a repository no ticket of the roadmap touches, amends a ticket's repositories, gives a title a shell would expand, edits, supersedes or closes a ticket whose design carries `**Signed off:**`, that touches a merged ticket, or that writes a sign-off; a navigator's refused plan is a refused point that blocks nothing.
 A ticket the drive closed as superseded is `superseded`, never `done`: the epic merge skips it, and neither the done-when mapping nor the midpoint counts it.
 Once a write is read back the drive reads the tracker again, and the audit runs again before another ticket builds.
 Whether a review covers an epic's heads is `rules/merge.mts`' to answer, and `nextStep` asks it; a source test refuses any other file comparing heads.
