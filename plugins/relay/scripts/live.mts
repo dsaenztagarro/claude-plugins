@@ -29,8 +29,9 @@ const TIMEOUT_MINUTES = Number(process.env.RELAY_STEP_TIMEOUT_MINUTES) || 30;
 
 interface LocalProblem { role?: string; text: string }
 
-/** The targets `relay.local.json` supplies. A file that sets anything else, a role's access above all, is refused whole. */
-export function readLocal(dir: string): { targets: Record<string, string>; problems: LocalProblem[] } {
+/** The targets `relay.local.json` supplies, from a source checkout only: a change's own worktree can commit its own copy, so with no source a role has no target. A file that sets anything else, a role's access above all, is refused whole. */
+export function readLocal(dir: string | undefined): { targets: Record<string, string>; problems: LocalProblem[] } {
+  if (dir === undefined) return { targets: {}, problems: [] };
   const file = path.join(dir, LOCAL_FILE);
   if (!fs.existsSync(file)) return { targets: {}, problems: [] };
   let raw: any;
@@ -100,7 +101,7 @@ export function runLine(record: RunRecord, id: string, env: NodeJS.ProcessEnv = 
     const declared = home.live!.roles[line.role]!;
     const refusal = accessRefusal(line, declared.access);
     if (refusal) fail('refused', refusal);
-    const local = readLocal(record.sources[home.repo.name] ?? home.repo.worktree);
+    const local = readLocal(record.sources[home.repo.name]);
     const target = targetOf(line.role, declared, local.targets, env);
     const missing = line.run.map(toolOf).find((tool) => tool !== undefined && !installed(tool));
     if (!fault && !target) {

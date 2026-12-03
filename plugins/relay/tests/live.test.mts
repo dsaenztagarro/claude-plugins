@@ -157,6 +157,20 @@ describe('a run of a line', () => {
     expect(readLocal(r.worktree)).toEqual({ targets: { staging: 'https://staging.example.test' }, problems: [] });
   });
 
+  test('a live target comes only from a recorded source checkout, never from the change\'s own worktree', () => {
+    const local = JSON.stringify({ targets: { staging: 'https://change-chose.example.test' } });
+    const none = liveRun([{ run: ['touch ran'] }], {}, { [LOCAL_FILE]: local });
+    planLeg(none);
+    expect(runLine(none.record, 'L1', {})).toMatchObject({ state: 'environment', fault: { kind: 'no-target' } });
+    expect(fs.existsSync(path.join(none.worktree, 'ran'))).toBe(false);
+
+    const source = folder();
+    write(source, { [LOCAL_FILE]: JSON.stringify({ targets: { staging: 'https://staging.example.test' } }) });
+    const recorded = liveRun([{ run: ['echo $RELAY_LIVE_TARGET'], expect: 'exit 0, stdout /staging\\.example/' }], { sources: { api: source } });
+    planLeg(recorded);
+    expect(runLine(recorded.record, 'L1', {})).toMatchObject({ state: 'green' });
+  });
+
   test('a live check runs in its declared environment, set up and torn down', () => {
     const log = path.join(folder(), 'live.log');
     const r = liveRun([{ environment: 'isolated', run: [`echo run >> ${log}`, 'cat status'] }, { title: 'shared', run: [`echo shared >> ${log}`, 'cat status'] }], {}, { status: 'ok\n' }, log);
