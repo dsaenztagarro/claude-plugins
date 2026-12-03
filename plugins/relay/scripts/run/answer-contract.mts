@@ -14,11 +14,11 @@ export type Schema =
   | { type: 'string'; description?: string; enum?: readonly string[] }
   | { type: 'boolean' | 'integer'; description?: string };
 
-const text = (description: string): Schema => ({ type: 'string', description });
+export const text = (description: string): Schema => ({ type: 'string', description });
 const summary = text('What was done, in a sentence or two.');
 
 /** Every answer carries the label it answers and the launch it belongs to; ingest takes no other. */
-const answer = (properties: Record<string, Schema> = {}, required: readonly string[] = []): Schema => ({
+export const answer = (properties: Record<string, Schema> = {}, required: readonly string[] = []): Schema => ({
   type: 'object',
   properties: { label: text('The label this answer was asked for, verbatim.'), launch: text('The launch id this answer was asked for, verbatim.'), ...properties },
   required: ['label', 'launch', ...required],

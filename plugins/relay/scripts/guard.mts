@@ -15,9 +15,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scriptHash } from './run/ingest.mts';
+import { driveView } from './run/drive-view.mts';
+import { next as driveNext } from './run/drive.mts';
 import { next } from './run/lifecycle.mts';
 import { PLUGIN, shellWord } from './run/model.mts';
-import { openRuns, scriptOwned } from './run/record.mts';
+import { openDrives, openRuns, scriptOwned } from './run/record.mts';
 import { view } from './run/view.mts';
 
 export type Decision = Record<string, unknown> | null;
@@ -42,11 +44,16 @@ const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
 // What records the developer's word: a plugin agent never runs it.
 // Read on `script`, where the record's path and a quoted verb survive; the verb follows the path, or a variable that holds it.
 const VERBS = 'note|dismiss|decide|approve-live';
+// The drive's verbs, all of which a plugin agent is refused but the ones that write nothing.
+const DRIVE_VERBS = 'start|sync|estimate|next|run|approve|merge|epic-pr|merge-epic|signals|stop|resume|end|status|args|ingest|design-body|decisions-body|posted|probe|replan';
+const DRIVE_READ_ONLY = new Set(['next', 'status', 'signals', 'estimate']);
+// The word after the drive's script, or after a variable run by node: only a verb spelled out that reads is let through.
+const DRIVE_WORD = /(?:\bdrive\.mts["']?|\bnode\s+(?:-\S+\s+)*["']?\$\{?\w+\}?["']?)[ \t]+([^\s;&|]+)/g;
 const DEVELOPER_WORD = new RegExp(`(?:\\brun-record\\.mts["']?|\\bnode\\s+(?:-\\S+\\s+)*["']?\\$\\{?\\w+\\}?["']?)\\s+["']?(${VERBS})["']?(?![\\w-])`);
 // The shell's way to the files only the scripts write (`scriptOwned`): the record file and the gate's results by name or by path below a run.
-const RUN_FILES = /\brecord\.jsonl\b|\bgate[\\/]+(?:round|live)\.|\.relay[\\/]+runs[\\/]+[^\\/\s'"]+[\\/]+gate\b/i;
+const RUN_FILES = /\brecord\.jsonl\b|\bgate[\\/]+(?:round|live)\.|\.relay[\\/]+runs[\\/]+[^\\/\s'"]+[\\/]+gate\b|\.relay[\\/]+drives[\\/]+[^\\/\s'"]+[\\/]+results\b/i;
 // What only reads: a segment of a command that names those files and starts with one of these, without redirecting, writes nothing.
-const READERS = new Set(['cat', 'tail', 'head', 'grep', 'ls', 'wc']);
+const READERS = new Set(['cat', 'tail', 'head', 'grep', 'ls', 'wc', 'jq']);
 // The modules that write them, named by the plugin's own folder or by the variable that holds it, or imported by a relative path from an evaluated script.
 const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const RUN_MODULES = new RegExp(`(?:CLAUDE_PLUGIN_ROOT\\}?|${PLUGIN_ROOT})[\\\\/]+scripts[\\\\/]+run[\\\\/]|(?:\\s-e|\\s-p|--eval|--print|--import|\\bimport\\b|\\brequire\\b)[^\\n]*\\bscripts[\\\\/]+run[\\\\/]`, 'i');
@@ -70,6 +77,9 @@ const API_PULLS = /\bgh\s+api\b(?![^\n]*(?:-X|--method)\s*=?\s*["']?GET\b)(?=[^\
 /** The run whose latest launch has this id. */
 const launchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? openRuns(cwd).find((r) => view(r).launch?.event.id === id) ?? null : null);
 
+/** The drive whose latest drive-nodes launch has this id. */
+const driveLaunchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? openDrives(cwd).find((d) => driveView(d).launch?.id === id) ?? null : null);
+
 /** The runs still open with a launch started and not yet ingested. */
 const reading = (cwd: string) => openRuns(cwd).filter((r) => {
   const launch = view(r).launch;
@@ -79,7 +89,7 @@ const reading = (cwd: string) => openRuns(cwd).filter((r) => {
 function recorded(event: any, cwd: string): Decision {
   const input = event.tool_input ?? {};
   if (event.tool_name === 'Workflow' && !event.agent_id) {
-    const record = launchedAs(cwd, input.args?.launch);
+    const record = launchedAs(cwd, input.args?.launch) ?? driveLaunchedAs(cwd, input.args?.launch);
     if (!record) return null;
     record.append('workflow-started', {
       ...(typeof input.name === 'string' ? { name: input.name } : {}),
@@ -91,7 +101,7 @@ function recorded(event: any, cwd: string): Decision {
     return null;
   }
   if (event.tool_name === 'StructuredOutput' && event.agent_id) {
-    const record = launchedAs(cwd, input.launch);
+    const record = launchedAs(cwd, input.launch) ?? driveLaunchedAs(cwd, input.launch);
     record?.append('answer', { agentType: event.agent_type ?? null, agentId: event.agent_id, output: input });
   }
   return null;
@@ -111,7 +121,7 @@ function guarded(event: any, cwd: string): Decision {
     case 'NotebookEdit': {
       const target = input.file_path ?? input.notebook_path;
       return typeof target === 'string' && scriptOwned(path.resolve(cwd, target))
-        ? deny('Only relay\'s scripts write a run\'s record and the gate\'s results: `run-record.mts` and `gate.mts` change them, and an edit by hand would decide the run outside them.')
+        ? deny('Only relay\'s scripts write a run\'s or a drive\'s record and results: `run-record.mts`, `gate.mts`, `live.mts` and `drive.mts` change them, and an edit by hand would decide the run outside them.')
         : null;
     }
     case 'Agent':
@@ -134,7 +144,7 @@ function read(command: string): { words: string; text: string; script: string } 
   const bare = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, (heredoc) => heredoc.slice(0, heredoc.indexOf('\n')));
   const quoted = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
   // `script` keeps a quoted path to the record's script, a quoted variable and a quoted verb of the developer's word, and empties every other quoted word.
-  const kept = new RegExp(`run-record\\.mts["']$|^["'](?:\\$\\{?\\w+\\}?|${VERBS})["']$`);
+  const kept = new RegExp(`(?:run-record|drive)\\.mts["']$|^["'](?:\\$\\{?\\w+\\}?|${VERBS}|${DRIVE_VERBS})["']$`);
   // A command substitution runs even inside double quotes, so each body is read as a command of its own, after the quoted words of the line are emptied.
   const source = bare + expansions(bare).bodies.map((body) => ` ; ${body}`).join('');
   return { words: source.replace(quoted, "''"), text: command, script: source.replace(quoted, (word) => (kept.test(word) ? word : "''")) };
@@ -232,17 +242,28 @@ function bash(raw: string, event: any, cwd: string): Decision {
     if (PUSH.test(command)) return deny('Only the session that conducts the run pushes: leave the commit in the worktree.');
     if (merges(said, GRAPHQL_MERGE)) return deny('Nothing in a relay run merges a pull request: a person does.');
     if (writesRunFiles(said.text)) return deny('A run\'s record and the gate\'s results are written only by `run-record.mts` and `gate.mts`: a plugin agent never writes them through the shell nor imports the modules that do, since that would record the developer\'s word.');
+    const driving = /\bdrive\.mts\b/.test(said.script) ? [...said.script.matchAll(DRIVE_WORD)].find((m) => !DRIVE_READ_ONLY.has(m[1]!.replace(/^(["'])(.*)\1$/, '$2'))) : undefined;
+    if (driving) return deny(`\`drive.mts ${driving[1]!.replace(/["']/g, '')}\` changes the drive: a plugin agent runs only \`next\`, \`status\`, \`signals\` and \`estimate\`, each spelled out as the first word after the script.`);
     const word = DEVELOPER_WORD.exec(said.script);
     if (word) return deny(`\`run-record.mts ${word[1]}\` records the developer's word: a plugin agent never runs it, and the question stays with the person.`);
     if (STASH.test(command)) return deny('The stash is shared by every worktree of the checkout: commit the work instead, or leave it in the worktree.');
     return null;
   }
+  // The session is held to the record's files like an agent while anything below it is open: one shell line could append a fact only a script may.
+  if (writesRunFiles(said.text) && (openRuns(cwd).length || openDrives(cwd).length)) {
+    return deny('A run\'s or a drive\'s record and results are written only by its scripts while one is open: `run-record.mts`, `gate.mts`, `live.mts` and `drive.mts` write them, and a shell line that writes them or imports `scripts/run/` would record facts outside them. Read them with `cat`, `tail`, `grep` or `jq`.');
+  }
   if (!PUSH.test(command) && !opensPullRequest(said) && !merges(said, GRAPHQL_MERGE, GRAPHQL_READY) && !PR_READY.test(command)) return null;
   // Which run a command belongs to cannot be read from its text, so every open run below the session holds it.
   const open = openRuns(cwd);
-  if (!open.length) return null;
+  const driving = openDrives(cwd);
+  if (!open.length && !driving.length) return null;
   const keys = open.map((r) => r.key);
   const merging = merges(said, GRAPHQL_MERGE, GRAPHQL_READY) || PR_READY.test(command);
+  if (driving.length) {
+    const runs = keys.length ? ` A run's own branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} ...\`.` : '';
+    return deny(`A relay drive is open here (${driving.map((d) => d.roadmap).join(', ')}), stopped or not: a ticket joins its epic's branch only through \`drive.mts merge <roadmap> <ticket>\`, an epic joins the default branch only through \`drive.mts merge-epic <roadmap> <epic>\`, and nothing else pushes, opens a pull request, merges or marks one ready. \`drive.mts end <roadmap> "<why>"\` ends the drive.${runs}`);
+  }
   return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} --title "<title>" <repo>=<body file>...\`, which refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.${merging ? ' A session merges nothing and marks nothing ready while a run is open: a person merges the published pull request.' : ''}`);
 }
 
@@ -254,7 +275,9 @@ function held(event: any, cwd: string): Decision {
     const by = view(r).launch!.started!.sessionId;
     return by === undefined || by === event.session_id;
   });
-  return left.length ? block(left.map((r) => `${r.key}: ${next(r)}`).join('\n')) : null;
+  const waiting = openDrives(cwd).map((d) => ({ d, v: driveView(d) })).filter(({ v }) => v.stopped === null);
+  const lines = [...left.map((r) => `${r.key}: ${next(r)}`), ...waiting.map(({ d, v }) => `${d.roadmap}: the drive is open and not stopped: \`drive.mts next ${shellWord(d.roadmap)}\` names what is due. ${driveNext(v)}`)];
+  return lines.length ? block(lines.join('\n')) : null;
 }
 
 export function decide(event: any): Decision {

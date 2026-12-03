@@ -23,6 +23,7 @@ const REPOSITORIES = /^#{2,4}\s+Repositories\s*$([\s\S]*?)(?=^#{1,4}\s|(?![\s\S]
 const REPO = /^([\w.-]+\/[\w.-]+)(?=$|[\s,:;(])/;
 const DESIGN = /^##\s+Design\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m;
 const SIGNED_OFF = /^\s*(?:[-*]\s*)?\*\*Signed off:\*\*[ \t]*(\S.*)$/m;
+const AUTONOMOUS = /^\s*(?:[-*]\s*)?\*\*Autonomous:\*\*[ \t]*(\S.*)$/m;
 const LIVE_CHECKS = /^#{3,4}\s+Live checks\s*$([\s\S]*?)(?=^#{1,4}\s|(?![\s\S]))/m;
 const KIND = /^\s*(?:[-*]\s*)?\*\*Kind:\*\*\s*(story|bug)\b/im;
 
@@ -51,6 +52,8 @@ export interface ResolvedTicket {
 export interface Design {
   /** Who signed it off and when, as the line says; null while nobody has. */
   signedOff: string | null;
+  /** The drive that wrote it without a person, as the line says; never a sign-off. */
+  autonomous: string | null;
   /** A bug's design names its kind; every other ticket is a story. */
   kind: 'story' | 'bug';
   /** The live checks the `### Live checks` section states completely: each has a role, an access, a command and an oracle. */
@@ -104,9 +107,18 @@ export function design(body: string): Design {
   const section = DESIGN.exec(body)?.[1] ?? '';
   return {
     signedOff: SIGNED_OFF.exec(section)?.[1]!.trim() ?? null,
+    autonomous: AUTONOMOUS.exec(section)?.[1]!.trim() ?? null,
     kind: (KIND.exec(section)?.[1]?.toLowerCase() as Design['kind'] | undefined) ?? 'story',
     ...liveChecks(LIVE_CHECKS.exec(section)?.[1] ?? ''),
   };
+}
+
+const DONE_WHEN = /^#{2,4}\s+Done when\s*$([\s\S]*?)(?=^#{1,4}\s|(?![\s\S]))/im;
+
+/** The lines of an epic's `Done when` section, one per bullet, its checkbox taken off. */
+export function doneWhen(body: string): string[] {
+  const section = DONE_WHEN.exec(body)?.[1] ?? '';
+  return section.split('\n').flatMap((line) => /^[-*]\s+(?:\[[ xX]\]\s+)?(\S.*?)\s*$/.exec(line)?.[1] ?? []);
 }
 
 function git(dir: string, args: string[]): string | null {
@@ -140,7 +152,7 @@ function checkouts(workspace: string): string[] {
 const repoOf = (dir: string, forge: Forge) => forge.repoOf(git(dir, ['remote', 'get-url', 'origin']) ?? '');
 
 /** The folder here that holds `repo`: the checkout itself, or a sub-folder of the workspace. */
-function folderOf(cwd: string, repo: string, forge: Forge): string | null {
+export function folderOf(cwd: string, repo: string, forge: Forge): string | null {
   const top = toplevel(cwd);
   if (top) return repoOf(top, forge) === repo ? top : null;
   const name = checkouts(cwd).find((folder) => repoOf(path.join(cwd, folder), forge) === repo);

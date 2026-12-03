@@ -211,6 +211,14 @@ describe('the findings checkpoint and a question', () => {
     expect(checkpointDue(r.record)).toBeNull();
   });
 
+  test('a drive\'s run with no leg left and a question open ends next at the decision step', () => {
+    const r = questioned({ drive: 'roadmap' });
+    expect(nextLeg(r.record)).toBeNull();
+    checkpoint(r.record, 'findings');
+    expect(next(r.record)).toMatch(/for a question\.$/);
+    expect(next(r.record)).not.toMatch(/then `run-record\.mts args/);
+  });
+
   test('a person\'s straight run publishes with its questions under Still open', () => {
     const r = questioned({});
     expect(checkpointDue(r.record)).toBeNull();
@@ -233,12 +241,12 @@ describe('the findings checkpoint and a question', () => {
 
   test('a decided question becomes fixable and its decision reaches the fixer', async () => {
     const r = questioned({ drive: 'roadmap' });
-    expect(() => decideQuestion(r.record, 'F1', 'zero', 'developer')).toThrow(/findings checkpoint only/);
+    expect(() => decideQuestion(r.record, 'F1', 'zero', 'relay:decider')).toThrow(/findings checkpoint only/);
     checkpoint(r.record, 'findings');
-    expect(() => decideQuestion(r.record, 'F9', 'zero', 'developer')).toThrow(/not an open question/);
-    decideQuestion(r.record, 'F1', 'an empty cart totals zero', 'developer');
+    expect(() => decideQuestion(r.record, 'F9', 'zero', 'relay:decider')).toThrow(/not an open question/);
+    decideQuestion(r.record, 'F1', 'an empty cart totals zero', 'relay:decider');
     expect(nextLeg(r.record)).toBe('fix');
-    expect(r.record.events.findLast((e) => e.event === 'decided')).toMatchObject({ id: 'F1', decision: 'an empty cart totals zero', by: 'developer' });
+    expect(r.record.events.findLast((e) => e.event === 'decided')).toMatchObject({ id: 'F1', decision: 'an empty cart totals zero', by: 'relay:decider' });
 
     const fixing = await leg(r, world(r, { fix: () => (write(r.worktree, { 'a.rb': 'total = 0\n' }), { summary: 'fixed' }) }));
     expect(fixing.printed.findings).toEqual([expect.objectContaining({ id: 'F1', decision: 'an empty cart totals zero' })]);
@@ -251,7 +259,7 @@ describe('the findings checkpoint and a question', () => {
   test('a decided question with no fix round left stays under Still open', () => {
     const r = questioned({ drive: 'roadmap', rounds: 0 });
     checkpoint(r.record, 'findings');
-    decideQuestion(r.record, 'F1', 'an empty cart totals zero', 'developer');
+    decideQuestion(r.record, 'F1', 'an empty cart totals zero', 'relay:decider');
     expect(nextLeg(r.record)).toBeNull();
     expect(checkpointDue(r.record)).toBeNull();
     expect(open(r.record).map((f) => f.id)).toEqual(['F1']);
@@ -259,27 +267,55 @@ describe('the findings checkpoint and a question', () => {
     expect(stillOpen(r.record)).toContain('decided: an empty cart totals zero');
   });
 
-  test('a person decides a question at the findings checkpoint, recorded as the developer\'s', () => {
-    const r = questioned({ drive: 'roadmap' });
-    const cwd = r.record.folder;
+  /** A person's run that is not straight, stopped at its findings checkpoint with one question open. */
+  function questionedByPerson() {
+    const r = run({});
+    planLeg(r);
+    checkpoint(r.record, 'plan');
+    buildLeg(r, [FINDING, { ...FINDING, what: 'the name is wrong' }], { F1: { needsDesign: 'should an empty cart total zero?' }, F2: {} });
     checkpoint(r.record, 'findings');
+    return r;
+  }
+
+  test('a person decides a question at the findings checkpoint, recorded as the developer\'s', () => {
+    const r = questionedByPerson();
+    const cwd = r.record.folder;
     expect(quiet(() => main(['decide', '12', 'F1', 'an', 'empty', 'cart', 'totals', 'zero'], cwd))).toBe(0);
     expect(new RunRecord(cwd).events.findLast((e) => e.event === 'decided')).toMatchObject({ id: 'F1', decision: 'an empty cart totals zero', by: 'developer' });
     expect(quiet(() => main(['decide', '12', 'F1'], cwd))).toBe(2);
   });
 
   test('the command line cannot record an answer as the decider\'s', () => {
-    const r = questioned({ drive: 'roadmap' });
+    const r = questionedByPerson();
     const cwd = r.record.folder;
-    checkpoint(r.record, 'findings');
     const before = new RunRecord(cwd).events.length;
     for (const argv of [['note', '12', '--by', 'relay:decider', 'x'], ['dismiss', '12', 'F1', '--by=relay:decider', 'x'], ['decide', '12', 'F1', '--by', 'relay:decider', 'x']]) {
       expect(quiet(() => main(argv, cwd)), argv.join(' ')).toBe(2);
     }
     expect(new RunRecord(cwd).events).toHaveLength(before);
     expect(quiet(() => main(['note', '12', 'keep to api'], cwd))).toBe(0);
-    expect(quiet(() => main(['dismiss', '12', 'F1', 'out of scope'], cwd))).toBe(0);
+    expect(quiet(() => main(['dismiss', '12', 'F2', 'out of scope'], cwd))).toBe(0);
     expect(new RunRecord(cwd).events.slice(before).map((e) => [e.event, e.by])).toEqual([['developer-note', 'developer'], ['dismissed', 'developer']]);
+  });
+
+  test('a drive\'s run takes no answer from the command line', () => {
+    const r = questioned({ drive: 'roadmap' });
+    const cwd = r.record.folder;
+    checkpoint(r.record, 'findings');
+    const before = new RunRecord(cwd).events.length;
+    const refused = [['note', '12', 'keep to api'], ['dismiss', '12', 'F1', 'out of scope'], ['decide', '12', 'F1', 'zero'], ['approve-live', '12', 'a'.repeat(64)]];
+    for (const argv of refused) {
+      const err: string[] = [];
+      const write = process.stderr.write;
+      process.stderr.write = ((text: string) => (err.push(text), true)) as typeof process.stderr.write;
+      try {
+        expect(main(argv, cwd), argv.join(' ')).toBe(1);
+      } finally {
+        process.stderr.write = write;
+      }
+      expect(err.join(''), argv.join(' ')).toMatch(/drive\.mts (ingest|approve)/);
+    }
+    expect(new RunRecord(cwd).events).toHaveLength(before);
   });
 });
 

@@ -45,6 +45,7 @@ A leg that stopped before it finished is a new launch drawn from the record as i
 ### Whoever answers at a checkpoint is recorded, and a decision makes a question fixable
 
 A note, a dismissal and a decision at a checkpoint carry `by`: `developer` from the command line, which takes no `--by` and refuses one, or `relay:decider` from a drive's ingest alone.
+A drive's run takes no answer from the command line at all, `approve-live` included: nobody is present in an unattended drive, so `developer` would record a word nobody gave.
 A decision turns a question — a finding the verifier sent back as `needs-design` — into an upheld one and hands the decision to the fixer.
 The round cap does not move for it: a decided question with no fix round left stays under Still open, where the drive's merge rule refuses its ticket, since a decision that bought a round would be a second place deciding whether a loop gets one.
 A question whose decision is to leave it as it is is dismissed instead, which clears it.
@@ -109,12 +110,92 @@ The guard reads text, so it does not close every spelling: `sh -c`, `eval`, an a
 The hooks start below any folder holding `.relay`, so a drive with no run yet is guarded too.
 A closed or abandoned run guards nothing.
 
+### A drive's work merges through the record
+
+A drive builds a roadmap one ticket at a time, each in a run of its own, and its record (`.relay/drives/<roadmap>/record.jsonl`, in a format of its own) holds facts only: what the tracker showed, each epic branch made, each run started, each merge, each epic pull request and live run, each stop.
+One view reads it: the queue in the tracker's sub-issue order, a ticket ready when it is open and every blocker is closed or merged in this drive, and each ticket's state.
+A run's outcome is read through the run's own view, never by folding its events, and `next` names the one action that is due, so a session that died resumes from it and the Stop hook holds an open drive once with it.
+Readiness, both merges and stopping are one rule each, in `rules/queue.mts`, `rules/merge.mts` and `rules/stop.mts`, and a source test refuses any other file that decides them.
+
+The drive owns one bare clone per repository and cuts each ticket's worktree from it, so the person's checkouts are never written; `run-record.mts worktrees` cuts from the base branch the run recorded, which is the epic's branch, made lazily from the default branch.
+A ticket joins its epic branch by a fast-forward push of the commit its run published, only when the run is closed, published and not a draft, the gate and every live line are green on that commit, no blocking finding is open, and the epic branch's tip is the commit the run was cut from.
+Every repository's conditions are checked before any push; a tip that already is the published commit counts as merged there, so a retry finishes a merge a crash cut short, and a tip anywhere else is an order conflict that blocks the ticket and stops the drive, never a rebuild on a guess.
+The ticket's worktree is removed once it has merged.
+The push goes through the git seam as a plain push of a given commit: no upstream, never forced, so a branch that moved is refused by the remote.
+
+An outcome is `failed` for an abandoned run, a draft red on its change, or a run closed with a blocking finding open; `unverified` for a draft no change of its own caused; `blocked` for a ticket a rule refused.
+`failed` and `unverified` count toward `--max-failures` and `blocked` does not, a merge resets the count, and the drive goes on to the next epic only when the current one has no ticket that is not merged and no live line red on its head: verified over more.
+
+An epic merges into the default branch through one pull request per repository, only with `--merge-epics`, with every ticket merged, each ticket's live lines run again on the epic head by the drive itself in a detached worktree (each as its run approved it, its `relay.json` read at its own run's base, its targets from the roles' variables alone), the reviewer's approval of that head, and the forge reporting the pull request clean with its required checks green.
+The merge is a merge commit pinned to the approved head with `--match-head-commit`, never `--admin`, `--auto`, `--squash` or `--rebase`, and its state is read back: a pull request the forge left unmerged (queued, auto-merge enabled, merge commits not allowed) stops the drive at the epic boundary for a person.
+A merge commit keeps each ticket's gated commit on the default branch; a squash or a rebase would write commits no gate ran on.
+A drive's live approval is pinned from what the drive posted, never from the session: `drive.mts approve` appends it to the run's record after the brief is written, and a ticket whose design has live lines nobody posted is blocked.
+
+While a drive is open, stopped or not, the guard refuses the session's raw push and pull request, a merge in any spelling, `gh pr ready` and the GraphQL merge, auto-merge and ready mutations, naming `drive.mts merge` and `merge-epic`; a drive guards until its `ended` fact.
+The drive's record and result files are script-owned like a run's, and a plugin agent runs only `drive.mts`'s read-only `next`, `status`, `signals` and `estimate`, every other verb being refused, so a verb added later is refused by default.
+
+### A drive designs and decides what a ticket leaves open, autonomously
+
+A ticket with no signed-off design is designed by `relay:designer`, which follows the design skill's procedure and answers with structured output instead of asking; what only a decision settles it returns as an open point.
+`drive.mts design-body` renders the design block with `**Autonomous:** relay:drive <roadmap>, <date>` where a person's `**Signed off:**` would stand, so an autonomous design is never read as signed off.
+`relay:clarifier` merges the raw points (a design's open points, a plan the record refused, a question the verifier sent back) and attaches every ticket each affects; each point carries the `path:line` of the code it touches and a theme, the file name of one of the adopter's decision records or `none`, so that a later look across the epic can count them.
+`relay:decider` decides each point with a rationale and sources, researching the code, the records and the web, and `relay:epic-reviewer` reviews an epic's diff against every ticket's design.
+Agents that write and agents that judge run on different models.
+
+`rules/decision.mts` alone decides that a decision stands: with a rationale and at least one source, a `path:line`, a decision-record path or an `https://` URL.
+Anything less is refused, and a refused point blocks only the tickets it names; the drive goes on with every independent one.
+A ticket named by a point not yet decided is `deferred-on-decision`, and one with no design waits as `designing`.
+
+The `drive-nodes` workflow conducts these agents one leg at a time, from arguments `drive.mts args` draws and records with a launch id.
+The hooks record the workflow's start and each answer in the drive's record by that id, as a run's are, and `drive.mts ingest` vouches for the launch before it takes any answer: the shipped workflow, the printed arguments, the agent type the label names, the shape the drive contract gives the answer.
+The decider's answers reach a run's checkpoint through that ingest alone, as `note`, `dismiss` or `decide` with `by: relay:decider`; the command line takes no `--by` and refuses a drive's run, and a source test refuses any other module naming the decider's word.
+
+The drive never writes to the tracker itself, since the Tracker port is read-only and a Jira write goes through an MCP server a script cannot call.
+`design-body` and `decisions-body` print each write, the session makes it, and `posted` records it.
+The bodies a drive prints, those of a re-plan too, are files in the drive's `bodies` folder, which the guard does not hold to the scripts: the session passes one to the tracker with `--body-file`, and a body edited there is caught at `posted`, which reads the tracker back.
+The `results` folder stays script-owned, and no `--body-file` argument is stripped from a command before the guard reads it.
+`posted` takes the digest of the live lines from the designer's ingested answer, never from a body the session passes, and is refused when the ticket read back from the tracker parses to other live lines.
+A ticket whose live lines differ from that digest later runs none of them and becomes a refused point, while any other edit of the body passes, since the drive writes its own outcome lines there.
+
+While a run or a drive below the session is open, the session's own shell is refused what a plugin agent's is: a write to a record or to the gate's or the drive's results, and an import of `scripts/run/`.
+A single shell line could otherwise append a fact only a script may, `posted` or a hook-style answer as the decider's, and an unattended drive's threat is the session itself steered by ticket text.
+The scripts' own verbs and the readers, `jq` among them, pass, and with nothing open the session's shell is untouched.
+The guard reads text, so a script written then run, a path built from a variable, `eval` or an alias still pass; the boundary that holds an unattended `--merge-epics` is the forge's branch protection, which `merge-epic` never bypasses.
+Signing each fact was rejected, since the session can read any key the scripts can.
+
+### A drive audits an epic's live lines before it builds, and navigates it while it does
+
+No ticket of an epic builds until the epic's live lines are autonomous, and the drive decides that, not an agent.
+After it has designed every ticket and settled their points, the drive probes each live line itself (`drive.mts probe`, which runs `live.mts probe` over the line) and records each result as a `probed` fact: `relay.json` is read through git from the drive's bare clone at the epic branch's tip, or `origin/<default>` before the branch exists, and targets come from the roles' variables alone, never from a committed `relay.local.json`.
+`relay:verification-auditor` then judges every line beside its recorded probe and maps every line of the epic's done-when to the live lines that prove it; it has no shell and reports no probe result, and an answer that carries one is read for its judgement alone.
+`rules/verifiable.mts` alone decides: a line is autonomous only when its structure is complete (a step with no command or oracle is manual), the drive's probe is green and the auditor judged it so; a done-when line mapped to no ticket's live line fails the same way.
+
+A failing line is a raw point like any other, and its decision must be a re-plan: an autonomous equivalent as a new ticket, an enabling ticket placed first, or a redesign of a ticket the drive designed.
+The re-plan must touch the line's ticket (amend or supersede it) or create a ticket that blocks it; a plan that does neither is refused, as is a decision without a re-plan, which blocks the ticket the line belongs to and stops the drive at that epic.
+A line stays failing until its digest changes or its ticket is superseded: an unrelated ticket never adapts it.
+An enabling ticket holds the failure off only while it is unbuilt, and once it is built the line is probed and audited again before its ticket builds; a step that states no command or oracle is never held off by one.
+A manual step in a ticket a person signed off therefore always stops the drive: nothing may edit it, and the person who wrote it is the one to change it.
+
+`relay:navigator`, fresh on every dispatch, looks across the epic with the plan, the remaining designs, the decisions ticket, each repository's epic branch head and `drive.mts signals`, and answers `continue`, `amend`, `insert` or `redirect` with its evidence; an answer with no evidence is `continue`.
+`rules/navigate.mts` decides when it runs: after a merge only when a count crossed its threshold since it last ran (a file in findings from three tickets, a theme decided twice), once when merged tickets first reach half of the epic's, and before the epic merges, after `epic-pr` has run the live lines on the head and before the review, with or without `--merge-epics`.
+Signals are derived from the records when read and never stored: each run's fix rounds, findings per file and red live lines, every decision point by the paths and theme it carries, and every refused plan, each with the tickets it touches.
+`audit` and `navigate` are legs of the `drive-nodes` workflow, drawn by `drive.mts args` and vouched for by `ingest` like the others.
+
+A re-plan is a decision applied through the tracker: `drive.mts replan` prints each write (a ticket to create with its parent and blockers, a ticket to close as superseded with the comment linking its replacement, a description to replace), the session makes it, and `posted <write>` records it only after reading the tracker back.
+`rules/replan.mts` refuses a plan that names a repository no ticket of the roadmap touches, amends a ticket's repositories, gives a title a shell would expand, edits, supersedes or closes a ticket whose design carries `**Signed off:**`, that touches a merged ticket, or that writes a sign-off; a navigator's refused plan is a refused point that blocks nothing.
+A ticket the drive closed as superseded is `superseded`, never `done`: the epic merge skips it, and neither the done-when mapping nor the midpoint counts it.
+Once a write is read back the drive reads the tracker again, and the audit runs again before another ticket builds.
+Whether a review covers an epic's heads is `rules/merge.mts`' to answer, and `nextStep` asks it; a source test refuses any other file comparing heads.
+Every verb added here that writes (`probe`, `replan`) and the write form of `posted` are refused to plugin agents by the allowlist of read-only verbs.
+A decision to let a manual step through as accepted, or to run the navigator after every merge, was rejected: the first makes the autonomy check a label, the second spends an agent per ticket for a pattern that crosses a threshold once.
+
 ### A run posts its status on the ticket when it closes
 
 The status is what two pipelines are compared on: each leg with its wall-clock, the fix rounds each node took, and the findings raised, refuted, fixed, dismissed and left open.
 
 ## Rejected
 
+- **An agent's merge, or a squash or rebase merge into an epic branch.** The commit that lands would not be the one the gate ran on.
 - **Reading the workflow's journal for the agents' answers.** Its layout is undocumented and moves with Claude Code's version; the hooks see the same answers through documented events.
 - **Guarding a raw push by guessing its run from the command's text** — the folder it changes to, a `git -C` path, a branch it names. Every other spelling of the same act gets through.
 - **One launch for the whole run.** A workflow cannot stop for a person, so the checkpoints would move into the agents' prompts, where nothing holds them.

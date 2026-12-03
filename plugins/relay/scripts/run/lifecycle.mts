@@ -10,9 +10,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { design } from '../resolver.mts';
 import { stillOpen } from './findings.mts';
-import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWord, type By, type Checkpoint, type Leg } from './model.mts';
+import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWord, type Approver, type By, type Checkpoint, type Leg } from './model.mts';
 import type { RunRecord } from './record.mts';
+import { holdsAtFindings } from './rules/checkpoint.mts';
 import { lineDigests, liveDigest, type LiveLine } from './rules/live.mts';
+import { sameHeads } from './rules/merge.mts';
 import { publication, type Publication } from './rules/publication.mts';
 import { GATE_LOOP, NO_ROUND, roundsLeftOf } from './rules/rounds.mts';
 import { remainingNodes, view, type Finding, type GateRound, type State } from './view.mts';
@@ -36,8 +38,16 @@ export function checkpoint(record: RunRecord, which: Checkpoint): void {
   record.append('checkpoint', { checkpoint: which });
 }
 
+/** A drive's run takes its answers from the drive's ingest alone: nobody is at the command line to give the developer's. */
+function drivenRefusal(record: RunRecord, by: By | Approver, instead: string): void {
+  if (record.drive !== null && by === 'developer') {
+    throw new Refused(`${record.key} is a ticket of the drive ${record.drive}, and no person answers at its command line: ${instead}`);
+  }
+}
+
 /** The developer's answer at a checkpoint: what the planner or the fixer should do differently. */
 export function note(record: RunRecord, text: string, by: By): void {
+  drivenRefusal(record, by, 'its answers are taken by `drive.mts ingest`');
   const at = view(record).waitingAt;
   if (!at) throw new Refused('a note is the developer\'s answer at a checkpoint, and the run is at none');
   record.append('developer-note', { checkpoint: at, text, by });
@@ -45,6 +55,7 @@ export function note(record: RunRecord, text: string, by: By): void {
 
 /** Leave a finding unfixed on the answerer's word; it stays under Still open with the reason. */
 export function dismiss(record: RunRecord, id: string, why: string, by: By): void {
+  drivenRefusal(record, by, 'its answers are taken by `drive.mts ingest`');
   const v = view(record);
   if (v.waitingAt !== 'findings') throw new Refused('a finding is dismissed at the findings checkpoint only, by the developer');
   if (!v.open().some((f) => f.id === id)) throw new Refused(`${id} is not an open finding of ${record.key}`);
@@ -56,6 +67,7 @@ export function dismiss(record: RunRecord, id: string, why: string, by: By): voi
  * round left it stays under Still open, since the rounds are the rounds rule's to give.
  */
 export function decide(record: RunRecord, id: string, decision: string, by: By): void {
+  drivenRefusal(record, by, 'its answers are taken by `drive.mts ingest`');
   const v = view(record);
   if (v.waitingAt !== 'findings') throw new Refused('a question is decided at the findings checkpoint only');
   if (!v.questions.some((f) => f.id === id)) throw new Refused(`${id} is not an open question of ${record.key}`);
@@ -77,13 +89,14 @@ function liveRefusal(record: RunRecord, live: LiveLine[]): string | null {
   return `the live checks of ${record.key} differ from what ${approved.by} approved: ${changed.join(' ') || 'their lines'}; ${show}`;
 }
 
-/** The developer's approval of the live lines the brief states, pinned by their digest; refused for a digest the brief does not hold. */
-export function approveLive(record: RunRecord, digest: string): void {
+/** An approval of the live lines the brief states, pinned by their digest; refused for a digest the brief does not hold, and from the command line on a drive's run, which `drive.mts approve` approves from what the drive posted. */
+export function approveLive(record: RunRecord, digest: string, by: Approver = 'developer'): void {
+  drivenRefusal(record, by, 'its live checks are approved by `drive.mts approve`, from what the drive posted');
   if (!fs.existsSync(record.paths.brief)) throw new Refused(`${record.key} has no brief to approve live checks of`);
   const { live } = design(fs.readFileSync(record.paths.brief, 'utf-8'));
   if (!live.length) throw new Refused(`${record.key} states no live checks: nothing to approve`);
   if (liveDigest(live) !== digest) throw new Refused(`${digest} is not the digest of ${record.key}'s live checks as the brief states them: \`item.mts live --brief ${shellWord(record.paths.brief)}\` prints it`);
-  record.append('live-approved', { digest, lines: lineDigests(live), by: 'developer' });
+  record.append('live-approved', { digest, lines: lineDigests(live), by });
 }
 
 /**
@@ -144,7 +157,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
 /** Whether the pass's latest gate round ran on the commit each worktree is at now. */
 export function gateOnHead(record: RunRecord, heads: Record<string, string>): boolean {
   const last = view(record).latest;
-  return last !== null && JSON.stringify(Object.entries(last.heads ?? {}).sort()) === JSON.stringify(Object.entries(heads).sort());
+  return last !== null && sameHeads(last.heads ?? {}, heads);
 }
 
 /** How the run publishes with its worktrees at `heads`: ready, as a draft, or not yet. */
@@ -205,7 +218,7 @@ const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1
 export function next(record: RunRecord): string {
   const v = view(record);
   if (v.ended) return `${record.key} is ${v.ended}.`;
-  const at = v.nextLeg === null && !(record.drive !== null && v.questions.length) ? null : v.waitingAt;
+  const at = v.nextLeg === null && !holdsAtFindings({ drive: record.drive !== null, questions: v.questions.length > 0 }) ? null : v.waitingAt;
   const refused = v.planRefusal && `The plan was refused: ${v.planRefusal.join('; ')}.`;
   if (at === 'plan' && refused) return `Waiting at the plan checkpoint. ${refused} With the developer's answer, \`run-record.mts note ${shellWord(record.key)} "<what the planner should do>"\`; then \`run-record.mts args ${shellWord(record.key)}\` and launch the plan again, as a new launch, never a resume of the refused one.`;
   if (at === 'plan') return `Waiting at the plan checkpoint. Approved: \`run-record.mts args ${shellWord(record.key)}\` and launch. Otherwise \`run-record.mts note ${shellWord(record.key)} "<what to change>"\`, then launch the plan again.`;

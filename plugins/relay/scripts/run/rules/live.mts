@@ -17,6 +17,7 @@
 // The workflow reads no file and takes none of this: the record and the
 // workflow's hooks ask it. It imports only the hash.
 import crypto from 'node:crypto';
+import { sameHeads } from './merge.mts';
 
 export type Access = 'read' | 'write';
 
@@ -48,9 +49,6 @@ export interface Fault { kind: 'no-role' | 'refused' | 'no-target' | 'tool-missi
 export interface LiveRun { heads: Record<string, string>; exits: number[]; stdout: string; fault?: Fault }
 
 export type LineState = 'none' | 'green' | 'red' | 'environment';
-
-const sameHeads = (a: Record<string, string>, b: Record<string, string>): boolean =>
-  JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
 /** Whether the run's output is what the line expects: every command before the last exited 0, the last exited as expected, and its stdout matches. */
 export function matchesOracle(line: Pick<LiveLine, 'run' | 'expect'>, run: Pick<LiveRun, 'exits' | 'stdout'>): boolean {

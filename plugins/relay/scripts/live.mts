@@ -14,12 +14,15 @@
 // runs, and a line that cannot run at all is red by its environment, which no
 // fixer can mend.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CONTRACT_FILE, read, type LiveContract, type LiveRole } from './gate/contract.mts';
 import { GitFailure, git, head } from './run/git.mts';
 import { Refused } from './run/lifecycle.mts';
+import { cutDetached, remove } from './run/workspace.mts';
+import { design } from './resolver.mts';
 import { FormatRefused, find, liveFile, type Repo, type RunRecord } from './run/record.mts';
 import { accessRefusal, lineState, type Fault, type LineState, type LiveLine, type LiveRun } from './run/rules/live.mts';
 import { view } from './run/view.mts';
@@ -66,7 +69,7 @@ const toolOf = (command: string): string | undefined => command.trim().split(/\s
 
 const installed = (tool: string): boolean => spawnSync('sh', ['-c', 'command -v "$1"', 'sh', tool]).status === 0;
 
-interface Executed { command: string; exit: number; stdout: string; stderr: string }
+export interface Executed { command: string; exit: number; stdout: string; stderr: string }
 
 function execute(command: string, cwd: string, env: NodeJS.ProcessEnv): Executed {
   const done = spawnSync(command, { cwd, env, shell: true, encoding: 'utf-8', timeout: TIMEOUT_MINUTES * 60_000, maxBuffer: 64 * 1024 * 1024 });
@@ -77,9 +80,12 @@ function execute(command: string, cwd: string, env: NodeJS.ProcessEnv): Executed
 const lineEnvironment = (env: NodeJS.ProcessEnv, line: LiveLine, target: string): NodeJS.ProcessEnv =>
   ({ ...env, RELAY_LIVE_ROLE: line.role, RELAY_LIVE_TARGET: target, RELAY_LIVE_LINE: line.id });
 
-const liveAt = (repo: Repo): LiveContract | undefined => {
+/** A repository a line may run in: where its commands run, and where its contract is read at its base. */
+export interface Site { name: string; dir: string; base: string; contractFrom: string }
+
+const liveAt = (site: Site): LiveContract | undefined => {
   try {
-    return read(git(repo.worktree, ['show', `${repo.base}:${CONTRACT_FILE}`])).contract?.live;
+    return read(git(site.contractFrom, ['show', `${site.base}:${CONTRACT_FILE}`])).contract?.live;
   } catch (error) {
     if (error instanceof GitFailure) return undefined;
     throw error;
@@ -88,24 +94,26 @@ const liveAt = (repo: Repo): LiveContract | undefined => {
 
 export interface Made { n: number; line: string; state: LineState; exit: number | null; fault?: Fault }
 
-/** Run a line, record the run, and say where it stands. A run that could not be made is recorded too, as a fault. */
-export function runLine(record: RunRecord, id: string, env: NodeJS.ProcessEnv = process.env): Made {
-  const v = view(record);
-  const line = v.live.lines.find((l) => l.id === id);
-  if (!line) throw new Refused(`${record.key} has no live line ${id}: ${v.live.lines.map((l) => l.id).join(', ') || 'its design states none'}`);
-  const heads = Object.fromEntries(v.repos.map((r) => [r.name, head(r.worktree)]));
-  const n = record.liveRunsEver() + 1;
+/** What running a line made: the run, and every command's own output. */
+export interface Executing { run: LiveRun; steps: Executed[] }
+
+/**
+ * Run a line in the sites given, against the target its role names. `targets` says where a repository's local targets
+ * are read from: a run of a drive names none, so its targets come from the roles' variables alone. A run that could
+ * not be made comes back as a fault.
+ */
+export function execution(line: LiveLine, sites: Site[], heads: Record<string, string>, targets: (repo: string) => string | undefined, env: NodeJS.ProcessEnv): Executing {
   const steps: Executed[] = [];
   let fault: Fault | undefined;
   const fail = (kind: Fault['kind'], detail: string) => void (fault ??= { kind, detail });
 
-  const home = v.repos.map((repo) => ({ repo, live: liveAt(repo) })).find((r) => r.live?.roles[line.role]);
+  const home = sites.map((site) => ({ site, live: liveAt(site) })).find((r) => r.live?.roles[line.role]);
   if (!home) fail('no-role', `${line.id} names the role ${line.role}, which no repository's ${CONTRACT_FILE} declares at its base`);
   else {
     const declared = home.live!.roles[line.role]!;
     const refusal = accessRefusal(line, declared.access);
     if (refusal) fail('refused', refusal);
-    const local = readLocal(record.sources[home.repo.name]);
+    const local = readLocal(targets(home.site.name));
     const target = targetOf(line.role, declared, local.targets, env);
     const missing = line.run.map(toolOf).find((tool) => tool !== undefined && !installed(tool));
     if (!fault && !target) {
@@ -117,7 +125,7 @@ export function runLine(record: RunRecord, id: string, env: NodeJS.ProcessEnv = 
     if (!fault && isolated && !home.live!.environment) fail('environment-missing', `${line.id} runs in an isolated environment, and ${CONTRACT_FILE} declares none at its base`);
     if (!fault) {
       const where = lineEnvironment(env, line, target!);
-      const cwd = home.repo.worktree;
+      const cwd = home.site.dir;
       if (isolated) {
         const setup = execute(home.live!.environment!.setup, cwd, where);
         steps.push({ ...setup, command: `setup: ${setup.command}` });
@@ -138,11 +146,24 @@ export function runLine(record: RunRecord, id: string, env: NodeJS.ProcessEnv = 
   }
 
   const ran = steps.filter((s) => !/^(setup|teardown): /.test(s.command));
-  const run: LiveRun = { heads, exits: ran.map((s) => s.exit), stdout: ran.at(-1)?.stdout ?? '', ...(fault ? { fault } : {}) };
+  return { run: { heads, exits: ran.map((s) => s.exit), stdout: ran.at(-1)?.stdout ?? '', ...(fault ? { fault } : {}) }, steps };
+}
+
+/** The sites of a run: its worktrees, each contract read from its own worktree at the run's base. */
+const sitesOf = (repos: Repo[]): Site[] => repos.map((repo) => ({ name: repo.name, dir: repo.worktree, base: repo.base, contractFrom: repo.worktree }));
+
+/** Run a line, record the run, and say where it stands. A run that could not be made is recorded too, as a fault. */
+export function runLine(record: RunRecord, id: string, env: NodeJS.ProcessEnv = process.env): Made {
+  const v = view(record);
+  const line = v.live.lines.find((l) => l.id === id);
+  if (!line) throw new Refused(`${record.key} has no live line ${id}: ${v.live.lines.map((l) => l.id).join(', ') || 'its design states none'}`);
+  const heads = Object.fromEntries(v.repos.map((r) => [r.name, head(r.worktree)]));
+  const n = record.liveRunsEver() + 1;
+  const { run, steps } = execution(line, sitesOf(v.repos), heads, (repo) => (record.drive === null ? record.sources[repo] : undefined), env);
   fs.mkdirSync(record.paths.gate, { recursive: true });
   fs.writeFileSync(liveFile(record.folder, n), `${JSON.stringify({ n, line: line.id, ...run, steps }, null, 2)}\n`);
   record.append('live-ran', { n, line: line.id, heads });
-  return { n, line: line.id, state: lineState(line, run, heads), exit: run.exits.at(-1) ?? null, ...(fault ? { fault } : {}) };
+  return { n, line: line.id, state: lineState(line, run, heads), exit: run.exits.at(-1) ?? null, ...(run.fault ? { fault: run.fault } : {}) };
 }
 
 /**
@@ -151,14 +172,54 @@ export function runLine(record: RunRecord, id: string, env: NodeJS.ProcessEnv = 
  * target is only said, never a failure.
  */
 export function probe(checkouts: string[], lines: LiveLine[], env: NodeJS.ProcessEnv = process.env): { problems: string[]; notices: string[] } {
-  const problems: string[] = [];
-  const notices: string[] = [];
-  const named = new Set(lines.map((l) => l.role));
   const declared = checkouts.flatMap((checkout) => {
     const file = path.join(checkout, CONTRACT_FILE);
     const live = fs.existsSync(file) ? read(fs.readFileSync(file, 'utf-8')).contract?.live : undefined;
     return live ? [{ checkout, live, local: readLocal(checkout) }] : [];
   });
+  return probeDeclared(declared, lines, env);
+}
+
+/** A repository's live contract and the folder its environment's setup and teardown run in, with the targets its local file supplies. */
+interface Declared { checkout: string; live: LiveContract; local: ReturnType<typeof readLocal> }
+
+/** A repository a drive probes: its bare clone, and the commit or ref its `relay.json` is read at. */
+export interface ProbeSite { clone: string; ref: string }
+
+/**
+ * The same probe, for a drive's lines before any worktree exists: each `relay.json` is read through git from the
+ * bare clone at its ref, the targets come from the roles' variables alone, and an isolated line's setup and teardown
+ * run in a detached worktree of that ref, made for the probe and taken away after it.
+ */
+export function probeAt(sites: ProbeSite[], lines: LiveLine[], env: NodeJS.ProcessEnv = process.env): { problems: string[]; notices: string[] } {
+  const made: { clone: string; dir: string }[] = [];
+  try {
+    const declared = sites.flatMap((site) => {
+      let live: LiveContract | undefined;
+      try {
+        live = read(git(site.clone, ['show', `${site.ref}:${CONTRACT_FILE}`])).contract?.live;
+      } catch (error) {
+        if (!(error instanceof GitFailure)) throw error;
+      }
+      if (!live) return [];
+      let dir = site.clone;
+      if (lines.some((l) => l.environment === 'isolated')) {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-probe-'));
+        cutDetached(site.clone, dir, site.ref);
+        made.push({ clone: site.clone, dir });
+      }
+      return [{ checkout: dir, live, local: readLocal(undefined) }];
+    });
+    return probeDeclared(declared, lines, env);
+  } finally {
+    for (const m of made) remove(m.dir, true);
+  }
+}
+
+function probeDeclared(declared: Declared[], lines: LiveLine[], env: NodeJS.ProcessEnv): { problems: string[]; notices: string[] } {
+  const problems: string[] = [];
+  const notices: string[] = [];
+  const named = new Set(lines.map((l) => l.role));
   for (const { live, local } of declared) {
     for (const [role, role_] of Object.entries(live.roles)) {
       const own = local.problems.filter((p) => p.role === role).map((p) => p.text);
@@ -195,10 +256,22 @@ export function probe(checkouts: string[], lines: LiveLine[], env: NodeJS.Proces
   return { problems, notices };
 }
 
-const USAGE = 'usage: live.mts run <key> <line>\n';
+const USAGE = 'usage: live.mts run <key> <line> | probe <clone> <ref> <brief>\n';
 
 export function main(argv: string[], cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env): number {
   const [command, key, id] = argv;
+  if (command === 'probe' && key && id && argv[3]) {
+    try {
+      const lines = design(fs.readFileSync(path.resolve(cwd, argv[3]), 'utf-8')).live;
+      const { problems, notices } = probeAt([{ clone: path.resolve(cwd, key), ref: id }], lines, env);
+      process.stdout.write(`${JSON.stringify({ lines: lines.map((l) => l.id), ok: problems.length === 0, problems, notices })}\n`);
+      return problems.length ? 1 : 0;
+    } catch (error) {
+      if (!(error instanceof GitFailure)) throw error;
+      process.stderr.write(`${error.message}\n`);
+      return 1;
+    }
+  }
   if (command !== 'run' || !key || !id) {
     process.stderr.write(USAGE);
     return 2;
