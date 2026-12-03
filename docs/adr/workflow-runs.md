@@ -49,6 +49,7 @@ A decision turns a question — a finding the verifier sent back as `needs-desig
 The round cap does not move for it: a decided question with no fix round left stays under Still open, where the drive's merge rule refuses its ticket, since a decision that bought a round would be a second place deciding whether a loop gets one.
 A question whose decision is to leave it as it is is dismissed instead, which clears it.
 A pull request opens against the base branch its run recorded, the repository's default branch when none is.
+`worktrees` cuts each worktree from that same base and records its commit as the base the gate and the checkers measure from, so what they approve is what the pull request carries.
 
 ### Hooks record the answers, and ingest decides what counts
 

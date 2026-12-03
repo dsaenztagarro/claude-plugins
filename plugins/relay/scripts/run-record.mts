@@ -106,7 +106,7 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
         const bases: Record<string, string> = {};
         for (const [name, source] of sources) {
           fetch(source);
-          const cutAt = cut(source, record.branch, `origin/${defaultBranch(source)}`, path.join(record.paths.ws, name), rest.includes('--force'));
+          const cutAt = cut(source, record.branch, `origin/${record.baseBranches[name] ?? defaultBranch(source)}`, path.join(record.paths.ws, name), rest.includes('--force'));
           bases[name] = cutAt.head;
           out(`${name}: ${cutAt.adopted ? 'adopted' : 'cut'} ${path.join(record.paths.ws, name)} at ${cutAt.head}`);
         }

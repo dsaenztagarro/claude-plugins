@@ -62,6 +62,24 @@ test('a run\'s worktree is cut from its recorded source on its branch', () => {
   expect(main(['worktrees', 'acme/api#12'], cwd)).toBe(1);
 });
 
+test('a run with a recorded base branch is cut from it, and that commit is the base the checkers measure from', () => {
+  captured();
+  const { origin, checkout } = remote();
+  git(origin, 'checkout', '-q', '-b', 'epic/x');
+  const onEpic = commit(origin, 'epic.txt');
+  git(origin, 'checkout', '-q', '-');
+  commit(origin, 'default-only.txt');
+  const cwd = folder();
+  expect(main(['start', 'acme/api#12', '--kind', 'story', '--source', `api=${checkout}`, '--base', 'api=epic/x'], cwd)).toBe(0);
+
+  expect(main(['worktrees', 'acme/api#12'], cwd)).toBe(0);
+  const record = find(cwd, 'acme/api#12')!;
+  const worktree = path.join(record.paths.ws, 'api');
+  expect(git(worktree, 'rev-parse', 'HEAD')).toBe(onEpic);
+  expect(record.repos()).toEqual([{ name: 'api', base: onEpic, worktree }]);
+  expect(fs.existsSync(path.join(worktree, 'default-only.txt'))).toBe(false);
+});
+
 test('a worktree of this pass left by a dead session is adopted, and one of an earlier pass is removed', () => {
   const { checkout } = remote();
   const dest = path.join(folder(), 'ws', 'api');
