@@ -1,6 +1,6 @@
 # relay
 
-A ticket whose design a person signed off, built to one pull request per repository, with a Workflow script conducting the middle of the run in legs and a person's checkpoint between them.
+A ticket whose design a person signed off, built to one pull request per repository, with a Workflow script conducting the middle of the run in legs and a person's checkpoint between them; and a roadmap of such tickets built unattended, each merged into its epic's branch only through the run's record.
 
 ```bash
 claude plugin marketplace add dsaenztagarro/claude-plugins
@@ -11,6 +11,7 @@ claude plugin install relay@dsaenztagarro
 |---|---|
 | `/relay:design` | settles a ticket's design with you and writes it on the ticket as a `## Design` section — decisions, repositories, acceptance lines — signed off only on your word; for a bug, finds the cause and the failing test first. Changes no code |
 | `/relay:build` | builds a signed-off ticket: the plan, the implementation, the gate, the checks and the fix rounds in three workflow legs, then one pull request per repository and the run's status on the ticket. Never merges |
+| `/relay:drive` | builds a roadmap, or one epic of it, ticket after ticket with nobody at the checkpoints: designs the tickets that have no design, decides what they leave open from sources, builds each in a run of its own, merges each into its epic's branch through the record, probes and audits each epic's live checks before it builds, has a navigator re-evaluate the plan while it builds, and with `--merge-epics` merges each finished epic into the default branch. The only command that merges |
 
 `relay` is the same delivery pipeline as [`sdlc`](../sdlc/README.md), conducted the other way: `sdlc` runs every stage from the session, where each one can be seen and steered, and `relay` hands the stretch from the plan to the last check to a workflow, so the order is code and the agents' reports stay out of the session's context.
 The two are installed side by side so the same kind of ticket can be built both ways and compared on what each run records.
@@ -99,6 +100,28 @@ Every form above, and:
 
 A ticket with no signed-off design is refused before anything starts, naming `/relay:design`.
 
+### Drive
+
+```bash
+/relay:drive acme/api#9                    # a roadmap: an issue whose children are epics (or an epic whose children are tickets)
+/relay:drive https://github.com/acme/api/issues/9
+/relay:drive SHOP-40                       # a Jira roadmap, when a checkout's AGENTS.md names the project
+/relay:drive acme/api#9 --merge-epics      # merge each finished epic into the default branch, and go on to the next
+/relay:drive acme/api#9 --max-tickets 5    # start at most five tickets, then stop
+/relay:drive acme/api#9 --max-failures 2   # stop after two tickets in a row end failed or unverified (the default)
+/relay:drive acme/api#9                    # again, after a stop or a dead session: resumes from what `drive.mts next` says
+```
+
+Without `--merge-epics` the drive stops at the first epic boundary, and a person merges the epic's pull requests.
+A `Decisions: <id>` line in the roadmap's body names the ticket that keeps every autonomous decision, which is never a child of the roadmap or of an epic; the skill creates one when there is none.
+
+A drive designs and builds only a ticket whose author, and every editor of its body over its whole edit history, may write: `admin` or `write` on every repository the ticket touches on GitHub, Edit Issues on the issue on Jira.
+The same holds for its epic's body, and a ticket that fails is blocked alone, as a refused point; a read the tracker refuses stops the drive.
+A drive runs with a person's token and environment, never an app's, and a Jira drive needs Administer Projects on the project, since that is what reads another user's permission.
+A drive's live targets come from the variables the repositories' `relay.json` roles declare, and from nothing else.
+
+An autonomous design carries `**Autonomous:**` where a person's `**Signed off:**` would stand, and `/relay:build` refuses it, naming the drive; a person makes it theirs by replacing that line with `**Signed off:**`.
+
 ### Picking a run back up
 
 A session that ended mid-run continues it with the same command: `/relay:build #12` finds the run's record and does what `run-record.mts next 'acme/api#12'` says, ingesting a leg the session never read and launching what is left, without asking any agent that already answered again.
@@ -126,8 +149,10 @@ To compare them, build like tickets with each and read the status `relay` posts 
 | `item.mts` | resolves the argument to one ticket and its repositories, and refuses one it cannot use |
 | `gate.mts` | `preflight` checks each repository's `relay.json`, and with `--brief` the live roles a ticket names; `round` runs a gate round |
 | `live.mts` | `run` runs one live line and records the run against HEAD; the only way a line counts |
+| `drive.mts` | a drive's command line: `start`, `sync`, `estimate`, `next`, `status`, `signals`, `args`, `ingest`, `design-body`, `decisions-body`, `posted`, `probe`, `replan`, `run`, `approve`, `merge`, `epic-pr`, `merge-epic`, `stop`, `resume`, `end`; the only script that merges, and only through the record's rules |
 | `run-record.mts` | the run's record: `start`, `worktrees`, `cloned`, `args`, `ingest`, `checkpoint`, `plan`, `note`, `dismiss`, `decide`, `next`, `still-open`, `notes`, `status`, `publish`, `close`, `abandon` |
 
 The agents — planner, test-author, implementer, gate, reviewer, rules, security, judge, prover, live-checker, verifier, fixer — are dispatched by the `build-nodes` workflow only.
+The drive's agents — designer, clarifier, decider, epic-reviewer, verification-auditor, navigator — are dispatched by the `drive-nodes` workflow only, each answering with structured output the drive's `ingest` holds to a contract; a plugin agent runs only `drive.mts next`, `status`, `signals` and `estimate`.
 
 Its tests: `npm --prefix plugins/relay/dev ci && npm --prefix plugins/relay/dev test`.
