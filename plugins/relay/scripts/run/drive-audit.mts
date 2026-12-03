@@ -60,11 +60,14 @@ export async function probeEpic(drive: DriveRecord, epicId: string, deps: Deps):
   return out;
 }
 
+/** A ticket closed in the tracker that the drive did not merge: nothing of it is built or judged, so no leg reads it. */
+export const neverBuilt = (t: { state: string; merged: boolean }): boolean => t.state === 'done' && !t.merged;
+
 export async function auditArgs(drive: DriveRecord, epic: EpicView, deps: Deps) {
   const remaining = epic.audit.facts.remaining;
   return {
     epic: epic.id, title: epic.title, doneWhen: epic.doneWhen,
-    tickets: await Promise.all(epic.counted.filter((t) => t.state !== 'blocked').map(async (t) => {
+    tickets: await Promise.all(epic.counted.filter((t) => t.state !== 'blocked' && !neverBuilt(t)).map(async (t) => {
       const body = await liveBody(drive, t.id, deps);
       const own = remaining.filter((l) => l.ticket === t.id).map((l) => ({ id: l.line, title: l.title, digest: l.digest, probe: l.probe }));
       const built = own.length ? [] : epic.audit.facts.lines.filter((l) => l.ticket === t.id).map((l) => ({ id: l.line, title: '(already built)', digest: 'built', probe: null }));

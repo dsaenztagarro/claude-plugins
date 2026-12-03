@@ -21,7 +21,7 @@ import { liveBody, next, nextStep, trackerOf, type Deps } from './drive.mts';
 import { vouchLaunch, type Workflow } from './ingest.mts';
 import { Refused, decide, dismiss, note } from './lifecycle.mts';
 import { cloneDir, decisionsBodyFile, designBodyFile, driveLayout, type DriveRecord } from './record.mts';
-import { auditArgs, brief, navigateArgs, takeAudit, takeNavigate, takeReplan } from './drive-audit.mts';
+import { auditArgs, brief, navigateArgs, neverBuilt, takeAudit, takeNavigate, takeReplan } from './drive-audit.mts';
 import { sameHeads } from './rules/merge.mts';
 import { attachProblems, pointProblems, standing } from './rules/decision.mts';
 import { lineDigests, liveDigest } from './rules/live.mts';
@@ -56,7 +56,7 @@ export async function args(drive: DriveRecord, leg: string, subject: string | un
     built.epic = {
       id: step.epic.id, title: step.epic.title, heads: pulled[0]!.heads,
       repos: Object.entries(step.epic.branches).map(([name, branch]) => ({ name, clone: cloneDir(drive.folder, name), branch })),
-      tickets: await Promise.all(step.epic.tickets.map(async (t) => {
+      tickets: await Promise.all(step.epic.tickets.filter((t) => !neverBuilt(t)).map(async (t) => {
         return { id: t.id, brief: brief(drive, t.id, await liveBody(drive, t.id, deps)) };
       })),
     };
