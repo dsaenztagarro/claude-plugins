@@ -1,5 +1,5 @@
 // A drive's intake: whose text it may build from. Contract: a drive designs and builds only a ticket whose author and
-// every editor of its body, over the whole edit history, may write on every repository the ticket touches, and whose
+// every editor of its body, over the whole edit history, may write on the repository its issue lives in and every repository it lists, and whose
 // epic's body passes the same; `sync` records the verdict, and every later read of a body the drive hands an agent or
 // builds from reads its writers again; an actor nobody can judge refuses its ticket, and a read the tracker refuses
 // stops the drive. Without it, anyone who can edit an issue could steer the designer that writes and approves the
@@ -82,6 +82,32 @@ describe('what a drive designs and builds', () => {
     await d.sync();
     expect(d.ticket(A)).toMatchObject({ state: 'blocked', why: expect.stringMatching(/dev, who has no write access/) });
     expect(d.ticket(B).state).toBe('designing');
+  });
+
+  test("write access counts on the ticket's own repository even when its Repositories section lists only others", async () => {
+    const asked: string[][] = [];
+    const d = await started({
+      epics: [{ id: E1, tickets: [{ id: A, body: `${PLAIN}\n### Repositories\n- outsider/own\n` }, { id: B }] }],
+      people: { [E1]: [{ id: 'ops', kind: 'user' }] },
+      writers: { dev: ['outsider/own'] },
+      asked,
+    });
+    await d.sync();
+    expect(d.ticket(A)).toMatchObject({ state: 'blocked', why: expect.stringMatching(/dev, who has no write access/) });
+    expect(asked).toContainEqual(['acme/api', 'outsider/own']);
+  });
+
+  test("write access counts on the epic's own repository even when its body lists only others", async () => {
+    const asked: string[][] = [];
+    const d = await started({
+      epics: [{ id: E1, body: '### Repositories\n- outsider/own\n', tickets: [{ id: A, body: PLAIN }, { id: B, body: PLAIN }] }],
+      people: { [E1]: [dev], [A]: [{ id: 'ops', kind: 'user' }], [B]: [{ id: 'ops', kind: 'user' }] },
+      writers: { dev: ['outsider/own'] },
+      asked,
+    });
+    await d.sync();
+    for (const id of [A, B]) expect(d.ticket(id), id).toMatchObject({ state: 'blocked', why: expect.stringMatching(/^its epic: .*dev, who has no write access/) });
+    expect(asked).toContainEqual(['acme/api', 'outsider/own']);
   });
 
   test('an edit after sync by a user without write access refuses the ticket at its next read', async () => {
