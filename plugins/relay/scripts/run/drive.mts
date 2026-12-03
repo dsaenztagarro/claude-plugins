@@ -186,7 +186,7 @@ export async function sync(drive: DriveRecord, ports: Ports): Promise<{ epics: n
   const grand = await Promise.all(kids.map((k) => tracker.children(k.id)));
   const nested = grand.some((g) => g.length > 0);
   const decisions = driveView(drive).terms.decisions;
-  const under = decisions === null ? null : nested ? kids.find((_, i) => grand[i]!.some((g) => g.id === decisions))?.id : kids.some((k) => k.id === decisions) ? drive.roadmap : undefined;
+  const under = decisions === null ? null : (nested ? kids.find((_, i) => grand[i]!.some((g) => g.id === decisions))?.id : undefined) ?? (kids.some((k) => k.id === decisions) ? drive.roadmap : undefined);
   if (under) {
     const why = `${decisions} is the decisions ticket and a child of ${under}: remove the link, which would queue it as a ticket`;
     stop(drive, why);
