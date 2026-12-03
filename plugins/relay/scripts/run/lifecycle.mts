@@ -238,6 +238,7 @@ export function next(record: RunRecord): string {
     drive: record.drive !== null,
     waitingAt: v.waitingAt,
     planRefused: v.planRefusal !== null,
+    planAnswered: v.planAnswered,
     questions: v.questions.length > 0,
   });
   if (record.drive !== null && held) {
