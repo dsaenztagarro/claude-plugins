@@ -7,17 +7,25 @@
 import { describe, expect, test } from 'vitest';
 import { github, type Gh } from '../scripts/github.mts';
 
-interface Remote { kind: 'issue' | 'pr'; state?: 'open' | 'closed'; body?: string; closes?: string[]; children?: string[] }
+interface Remote { kind: 'issue' | 'pr'; state?: 'open' | 'closed'; title?: string; labels?: string[]; body?: string; closes?: string[]; children?: string[]; blockedBy?: string[] }
+/** The page size the fake answers with, small so that a short epic spans pages. */
+const PAGE = 2;
 type Pulls = Record<string, { number: number; state: 'open' | 'merged'; body: string }[]>;
 
 function fakeGh(remote: Record<string, Remote>, pulls: Pulls = {}): Gh {
   return (args) => {
-    const children = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/sub_issues$/.exec(args[1] ?? '');
-    if (args[0] === 'api' && children) {
-      return JSON.stringify((remote[`${children[1]}#${children[2]}`]?.children ?? []).map((ref) => {
+    const listing = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/(sub_issues|dependencies\/blocked_by)\?per_page=100$/.exec(args[args.length - 1] ?? '');
+    if (args[0] === 'api' && listing) {
+      expect(args, 'a list is read with --paginate --slurp').toEqual(expect.arrayContaining(['--paginate', '--slurp']));
+      const refs = remote[`${listing[1]}#${listing[2]}`]?.[listing[3] === 'sub_issues' ? 'children' : 'blockedBy'] ?? [];
+      const issues = refs.map((ref) => {
         const [owner, name, n] = ref.split(/[/#]/);
-        return { number: Number(n), body: remote[ref]?.body ?? '', repository_url: `https://api.github.com/repos/${owner}/${name}` };
-      }));
+        const item = remote[ref];
+        return { number: Number(n), title: item?.title ?? '', state: item?.state ?? 'open', labels: (item?.labels ?? []).map((label) => ({ name: label })), body: item?.body ?? '', repository_url: `https://api.github.com/repos/${owner}/${name}` };
+      });
+      const pages: (typeof issues)[] = [];
+      for (let i = 0; i < issues.length; i += PAGE) pages.push(issues.slice(i, i + PAGE));
+      return JSON.stringify(pages.length ? pages : [[]]);
     }
     const issue = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(args[1] ?? '');
     if (args[0] === 'api' && issue) {
@@ -48,7 +56,9 @@ const hub = github(fakeGh({
   'acme/api#20': { kind: 'pr', closes: ['acme/api#12', 'acme/web#3'], body: 'Closes #12\nPart of SHOP-41' },
   'acme/api#21': { kind: 'pr', closes: ['acme/api#12'], body: 'Closes #12. Fixes utf-8 decoding of titles.' },
   'acme/api#50': { kind: 'issue', children: ['acme/api#12', 'acme/web#4'] },
-  'acme/web#4': { kind: 'issue', body: 'Styles it.' },
+  'acme/web#4': { kind: 'issue', body: 'Styles it.', title: 'Style the list', state: 'closed', labels: ['ui', 'relay:blocked'], blockedBy: ['acme/api#12', 'acme/web#9'] },
+  'acme/web#9': { kind: 'issue', title: 'Pick the palette' },
+  'acme/api#60': { kind: 'issue', children: ['acme/api#61', 'acme/api#62', 'acme/api#63', 'acme/api#64', 'acme/api#65'] },
 }, {
   'acme/api': [
     { number: 40, state: 'open', body: '## Sequence\n\n- Ticket: #12\n\nCloses #12' },
@@ -83,8 +93,22 @@ describe('the GitHub tracker', () => {
     expect(await hub.lookup('acme/api#20')).toMatchObject({ kind: 'pr', state: 'open' });
   });
 
-  test("an epic's children carry their repository and description", async () => {
-    expect(await hub.children('acme/api#50')).toEqual([{ id: 'acme/api#12', body: 'Sorts the list.' }, { id: 'acme/web#4', body: 'Styles it.' }]);
+  test("an epic's children come in the tracker's order", async () => {
+    expect((await hub.children('acme/api#50')).map((child) => child.id)).toEqual(['acme/api#12', 'acme/web#4']);
+    expect((await hub.children('acme/api#60')).map((child) => child.id)).toEqual(['acme/api#61', 'acme/api#62', 'acme/api#63', 'acme/api#64', 'acme/api#65']);
+  });
+
+  test('an epic with more children than one page lists every one', async () => {
+    expect(await hub.children('acme/api#60')).toHaveLength(5);
+  });
+
+  test('a child carries its title, state and labels', async () => {
+    expect((await hub.children('acme/api#50'))[1]).toEqual({ id: 'acme/web#4', title: 'Style the list', body: 'Styles it.', state: 'closed', labels: ['ui', 'relay:blocked'] });
+  });
+
+  test("a ticket's blockers are the tickets its blocking links name", async () => {
+    expect(await hub.blockedBy('acme/web#4')).toEqual([{ id: 'acme/api#12', title: '', state: 'open' }, { id: 'acme/web#9', title: 'Pick the palette', state: 'open' }]);
+    expect(await hub.blockedBy('acme/api#12')).toEqual([]);
   });
 });
 

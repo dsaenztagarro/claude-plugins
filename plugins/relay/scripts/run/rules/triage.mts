@@ -59,8 +59,9 @@ export function triageOf(round: { changed?: Record<string, string[]>; tests?: Re
   return neededFor(new Set(kinds));
 }
 
-/** The agents of a checking node that `triage` says are needed, each with the repository it is dispatched for. */
-export function dispatches(node: CheckNode, repos: string[], triage?: Triage): { agent: string; repo: string }[] {
+/** The agents of a checking node that `triage` says are needed, each with the repository it is dispatched for. The live node has none unless the design has live checks. */
+export function dispatches(node: CheckNode, repos: string[], triage?: Triage, live = false): { agent: string; repo: string }[] {
+  if (node === 'live' && !live) return [];
   return NODE_AGENTS[node].filter((agent) => isNeeded(triage, agent)).flatMap((agent) =>
     (PER_REPOSITORY.includes(agent) ? repos : [ALL_REPOSITORIES]).map((repo) => ({ agent, repo })));
 }

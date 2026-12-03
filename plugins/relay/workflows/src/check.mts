@@ -17,7 +17,8 @@ export const recheckerOf = (finding: Handed): string =>
 export async function check(l: Launch, dispatched: readonly { node: CheckNode; agent: string; repo: string }[]): Promise<Fresh[]> {
   const answers = await l.all(dispatched.map((d) => () =>
     l.ask('check', d, (label) => brief.check(l.args, label, d.node, d.repo), 'Check')), 'the checks');
-  return dispatched.flatMap((d, k) => ((answers[k].findings ?? []) as { severity: string; where: string; what: string }[]).flatMap((f, index) =>
+  // A live finding is what the record's own runs show: the agent's account of a line raises none.
+  return dispatched.flatMap((d, k) => d.node === 'live' ? [] : ((answers[k].findings ?? []) as { severity: string; where: string; what: string }[]).flatMap((f, index) =>
     blocking(f) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
 }
 

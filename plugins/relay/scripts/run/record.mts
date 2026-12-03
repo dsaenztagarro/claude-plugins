@@ -9,7 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DEFAULT_FIX_ROUNDS, RUNS, type Kind } from './model.mts';
 
-export const RECORD_FORMAT = 1;
+export const RECORD_FORMAT = 2;
 
 export type Event = { at: string; event: string } & Record<string, any>;
 
@@ -37,13 +37,31 @@ export const layout = (folder: string): Layout => ({
 });
 
 export const roundFile = (folder: string, round: number) => path.join(layout(folder).gate, `round.${round}.json`);
+export const liveFile = (folder: string, n: number) => path.join(layout(folder).gate, `live.${n}.json`);
 export const stepLog = (folder: string, round: number, name: string) => path.join(layout(folder).gate, `round.${round}.${name}.log`);
 export const baseWorktree = (folder: string, round: number, repo: string) => path.join(layout(folder).gate, `base.${round}.${repo}`);
 
 /** A record this plugin's version cannot read; its pass is refused, never guessed at. */
 export class FormatRefused extends Error {}
 
-export interface Start { kind: Kind; rounds?: number; straight?: boolean }
+/** A repository name is one plain folder name: it is joined under the run's folders, so it may not climb out of them. */
+export function checkRepoName(name: string): void {
+  if (!/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(name) || name === '.' || name === '..') {
+    throw new FormatRefused(`a repository name is letters, digits, \`.\`, \`_\` and \`-\`, not a path: ${JSON.stringify(name)}`);
+  }
+}
+
+export interface Start {
+  kind: Kind;
+  rounds?: number;
+  straight?: boolean;
+  /** Per repository, the checkout its worktree is cut from. */
+  sources?: Record<string, string>;
+  /** The drive this run is a ticket of; a person's run has none. */
+  drive?: string;
+  /** Per repository, the branch its pull request opens against; one with none opens against the repository's default branch. */
+  baseBranches?: Record<string, string>;
+}
 
 export class RunRecord {
   readonly folder: string;
@@ -114,6 +132,21 @@ export class RunRecord {
     return { kind: start.kind, rounds: start.rounds, straight: start.straight === true };
   }
 
+  /** Per repository, the checkout its worktree is cut from, as the pass's start recorded it. */
+  get sources(): Record<string, string> {
+    return this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')?.sources ?? {};
+  }
+
+  /** The drive the pass belongs to, as its start recorded it, or null for a person's run. */
+  get drive(): string | null {
+    return this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')?.drive ?? null;
+  }
+
+  /** Per repository, the branch its pull request opens against, as the pass's start recorded it. */
+  get baseBranches(): Record<string, string> {
+    return this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')?.baseBranches ?? {};
+  }
+
   /** The run's repositories, each with its worktree and the commit the change is measured from. */
   repos(): Repo[] {
     const bases: Record<string, string> = this.last('cloned')?.bases ?? {};
@@ -126,6 +159,11 @@ export class RunRecord {
    */
   roundsEver(): number {
     return this.events.filter((e) => e.event === 'gate-ran').length;
+  }
+
+  /** How many live runs the whole record holds, every pass included, so a run's file is never overwritten. */
+  liveRunsEver(): number {
+    return this.events.filter((e) => e.event === 'live-ran').length;
   }
 
   ended(): 'closed' | 'abandoned' | null {
@@ -198,9 +236,10 @@ export function find(cwd: string, key: string): RunRecord | null {
  * after a failed preflight or a plugin update does not strand its worktrees under a pass nobody can reach.
  */
 export function start(cwd: string, key: string, terms: Start): RunRecord {
+  [...Object.keys(terms.sources ?? {}), ...Object.keys(terms.baseBranches ?? {})].forEach(checkRepoName);
   const base = root(cwd) ?? toplevel(cwd);
   const folder = path.join(base, RUNS, folderOf(key));
-  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true };
+  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true, sources: terms.sources ?? {}, drive: terms.drive ?? null, baseBranches: terms.baseBranches ?? {} };
   const existing = fs.existsSync(layout(folder).record) ? readable(folder) : null;
   if (existing && existing.ended() === null && existing.last('cloned') === undefined) {
     existing.append('carried', stated);

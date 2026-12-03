@@ -19,6 +19,7 @@ A run's record is one append-only `record.jsonl` in `.relay/runs/<ticket>/`, bel
 It holds facts only: a launch printed and started, each agent's answer, each seal, each gate round, each checkpoint and note.
 Where the run stands — the next leg, a checkpoint due, the open findings, whether a fix moved anything — is derived from those facts each time it is read, by one view that every reader asks; nothing writes a judgement down, so a later fact never leaves one stale.
 A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it.
+Format 2 adds what a drive needs of a start — the drive it belongs to, the repositories' sources and the base branch each pull request opens against — and who answered at a checkpoint.
 Only the plugin's scripts write the record and the gate's results; the hooks refuse an edit of either.
 
 ### Every rule of a run has one module, which the record and the workflow both ask
@@ -35,15 +36,45 @@ A round that changed nothing showed no progress, whether or not a recheck answer
 A leg is the stretch of a run a Workflow launch conducts between two checkpoints for a person, and a run has three: the plan leg; the build leg, which runs the implementation, the gate's rounds, the checks and the verifier; and the fix leg, which runs the fix rounds.
 After the first two the session stops for the developer: at the plan checkpoint to approve the plan or note what to change, at the findings checkpoint to dismiss a finding or note what the fixer should know.
 `--straight` runs the legs without stopping.
+Under a drive a run also stops at the findings checkpoint, straight or not and with no leg left, whenever a question the verifier sent back is open, so that the drive's decider answers it; a person's run, straight or not, publishes with its questions under Still open.
 A first plan that ingest refuses opens the plan checkpoint, on a straight run too, since the same launch would be refused again; the plan launched after it is handed the refusal and the developer's note.
 
 The record draws every launch's arguments, with a fresh launch id, and the workflow refuses to start on anything else.
 A leg that stopped before it finished is a new launch drawn from the record as it stands, handed only what no agent has answered, and never a Workflow resume: a resume runs only in the session that started the launch, and it replays the cached answers of a launch the record may have refused.
 
+### Whoever answers at a checkpoint is recorded, and a decision makes a question fixable
+
+A note, a dismissal and a decision at a checkpoint carry `by`: `developer` from the command line, which takes no `--by` and refuses one, or `relay:decider` from a drive's ingest alone.
+A decision turns a question — a finding the verifier sent back as `needs-design` — into an upheld one and hands the decision to the fixer.
+The round cap does not move for it: a decided question with no fix round left stays under Still open, where the drive's merge rule refuses its ticket, since a decision that bought a round would be a second place deciding whether a loop gets one.
+A question whose decision is to leave it as it is is dismissed instead, which clears it.
+A pull request opens against the base branch its run recorded, the repository's default branch when none is.
+`worktrees` cuts each worktree from that same base and records its commit as the base the gate and the checkers measure from, so what they approve is what the pull request carries.
+
+### A live check runs inside the run, against declared targets
+
+A design may list live checks — commands run against a target, each with an exit code and a pattern over stdout — and an unattended run is only worth trusting if every one has run, on the head it publishes, before anything merges.
+`live` is a check node beside review, judge and prove, due only when the design has live lines.
+The record takes the parsed lines from the brief once, as a `live-lines` fact before the first launch, and the view reads whether the node is due from it; a check with no oracle, command, role or access is an open point, never a line.
+`live.mts` is the only seam that runs a line: it records exit codes and output against HEAD as the gate records a round, and a line passes only on a recorded run on the commit the gate last ran whose output matches its oracle.
+An agent runs the lines but is trusted for nothing about them: the record raises a finding for each line red by its change, and a recheck's answer is the recorded run's.
+
+Targets are read at the base, as the gate's contract is.
+`relay.json`'s `live` declares each role, its access and the variable naming its target, and an isolated environment's setup and teardown; the uncommitted `relay.local.json` supplies targets only and is refused whole if it sets a role's access, so a change or a machine cannot make a read-only role writable.
+`live.mts` refuses a write line on a read-only role before running anything.
+A line's commands run only as the approver read them: the approval is pinned in the record by the digest of the parsed lines, and `args` takes the lines from the brief only when their digest equals it.
+The ticket body is not trusted input, and a digest written in it was rejected because anyone who edits the body can recompute it.
+A command declared `read` is not sandboxed, so a read-only role should be given read-only credentials.
+Preflight checks both, and fails only for a role a line of the ticket names, saying of any other that it has no target.
+
+A red line is a finding the fix rounds take and rechecks by running it again; publish holds while one is red with rounds left, and publishes as a draft with it under Still open once they are spent.
+A line red by its environment — setup or teardown failing, a role with no target, a missing tool, a refused write — goes to no fixer, as a step red on the base does, and publishes as a draft with it under Still open.
+An interactive check counts only when a command drives it through `live.mts` with its output recorded.
+
 ### Hooks record the answers, and ingest decides what counts
 
 Each agent answers with structured output that carries its label and the launch id; a hook writes it to the record as it arrives, and another writes the launch as the session starts it.
-Nothing counts until `ingest` has vouched for the launch — the workflow the plugin ships, started with the arguments the record printed — and read its answers back: an answer counts only under its launch, from the agent type its label names, and in the shape the answer contract gives its kind, the same schema the workflow handed the agent.
+Nothing counts until `ingest` has vouched for the launch — the workflow it is handed, which the plugin ships, started with the arguments the record printed — and read its answers back: an answer counts only under its launch, from the agent type its label names, and in the shape the answer contract gives its kind, the same schema the workflow handed the agent.
 
 Ingest trusts an agent for what only it can say: a plan, a finding, a verdict with the line that refutes it, a recheck's answer by id.
 What an agent could misreport, the record recomputes: whether content moved from the worktrees' content hash, a gate round's result from the gate's own file, which checks remain from the code as it stands.
@@ -58,11 +89,24 @@ The contract is JSON, not YAML: Node parses it with nothing installed, and an in
 A round also records the files the change touches and which of them are tests — those its subsystems name, else those named and placed like tests — and the checks a change calls for are read from that: the security check is not needed for a change to tests, docs or styles alone.
 The gate's agent hands the workflow the checks that are not needed, since the workflow reads no file; the record reads the round's own file, so a misreport costs a launch, never a check.
 
+### A run's worktrees are cut by one seam from the source its start recorded
+
+`run-record.mts start --source <repo>=<checkout>` records each repository's source, and `worktrees` fetches it, reads the default branch with `git ls-remote --symref`, cuts the worktree on the pass's branch and records `cloned`; the build skill spells no worktree command.
+A worktree an earlier pass left holding uncommitted changes is refused with its status, and removed only by `worktrees --force`, which the skill passes on the developer's word alone.
+One module owns each kind of IO: `run/workspace.mts` every worktree command, `run/forge-write.mts` opening and finding a pull request, `run/git.mts` the push of a branch; a source test refuses any other file that spells them, the guard excepted, since it names them to refuse them.
+
 ### A run's work leaves the machine through the record
 
 `run-record.mts publish` pushes each worktree's branch and opens one pull request per repository, once the gate ran on HEAD and every check before publishing finished.
 A gate red with a fix round left for it holds the push; one red once its rounds are spent, or red only by steps red on the base too, publishes as a draft, each red step named under Still open.
 While a run below the session is open, the hooks refuse a raw push or pull request from the session, whatever it names, and point to `publish`.
+The same hooks refuse the session's `gh pr merge`, the REST merge endpoint, `gh pr ready` and a `gh api graphql` call carrying `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` or `markPullRequestReadyForReview`, and the repository's `merges` endpoint: a person merges the published pull request.
+A plugin agent is refused every merge, the GraphQL merge and auto-merge mutations included, whatever is open, and is refused `run-record.mts note`, `dismiss`, `decide` and `approve-live`, so `by: developer` always means the session's person.
+The merge and GraphQL patterns are read on the command as written, heredoc bodies included; a `gh api graphql` call whose query comes from `--input` or a `-F name=@file` field cannot be read, so it is refused to the session while a run is open and always to an agent.
+The verb is read with or without quotes, after the script's path or after `node` and a variable holding it; a path built by a command substitution is a limit the hooks do not read.
+A plugin agent is also refused any Bash command naming `record.jsonl`, the gate's `round.*` and `live.*` files or an import of `scripts/run/`, the shell's counterpart of the refusal to edit those files by hand; the scripts agents are told to run (`gate.mts round`, `live.mts run`, `run-record.mts` read-only verbs) pass.
+The guard reads text, so it does not close every spelling: `sh -c`, `eval`, an alias, a script written then run, `curl` to the API and a query built from pieces stay open, and the record keeps a note of the limit.
+The hooks start below any folder holding `.relay`, so a drive with no run yet is guarded too.
 A closed or abandoned run guards nothing.
 
 ### A run posts its status on the ticket when it closes

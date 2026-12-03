@@ -35,3 +35,9 @@ export async function proveAgain(l: Launch): Promise<void> {
   if (!proofStale(PROVED_BEFORE_LAUNCH, l.movedAt)) return;
   await verdicts(l, await check(l, dispatches('prove', l.repos).map((d) => ({ node: 'prove' as const, ...d }))), 2);
 }
+
+/** The live lines run again when a fix round of this launch moved the code, since a run on the earlier commit no longer counts. */
+export async function liveAgain(l: Launch): Promise<void> {
+  if (!l.args.live.length || !proofStale(PROVED_BEFORE_LAUNCH, l.movedAt)) return;
+  await check(l, dispatches('live', l.repos, undefined, true).map((d) => ({ node: 'live' as const, ...d })));
+}

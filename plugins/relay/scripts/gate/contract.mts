@@ -9,7 +9,11 @@ export const STEPS = ['install', 'build', 'check', 'test'] as const;
 export type Step = typeof STEPS[number];
 
 export interface Subsystem { name: string; paths: string[]; tests?: string[]; test?: string }
-export interface Contract { version: number; steps: Partial<Record<Step, string>>; subsystems: Subsystem[] }
+/** A live role: the target's environment variable, and whether a check may write to it. Access is declared here, at the base, never in `relay.local.json`. */
+export interface LiveRole { access: 'read' | 'write'; variable?: string }
+/** What a ticket's live checks run against: roles, and the setup and teardown of an isolated environment. */
+export interface LiveContract { roles: Record<string, LiveRole>; environment?: { setup: string; teardown: string } }
+export interface Contract { version: number; steps: Partial<Record<Step, string>>; subsystems: Subsystem[]; live?: LiveContract }
 export interface Planned { step: Step; command: string; subsystem?: string }
 
 export const STARTER = `${JSON.stringify({
@@ -54,9 +58,32 @@ export function read(text: string): { contract: Contract | null; problems: strin
       if (s.test === undefined && typeof steps?.test !== 'string') problems.push(`${s.name} has no test command, and no test step covers it`);
     });
   }
+  const live = raw.live === undefined ? undefined : readLive(raw.live, problems);
   if (Array.isArray(subsystems) && subsystems.length && typeof steps?.test !== 'string') problems.push('a change outside every subsystem has no test to run: declare steps.test');
   if (!problems.length && !Object.keys(steps).length && !subsystems.length) problems.push('nothing is declared: no step and no subsystem');
-  return problems.length ? { contract: null, problems } : { contract: { version: raw.version, steps, subsystems }, problems };
+  return problems.length ? { contract: null, problems } : { contract: { version: raw.version, steps, subsystems, ...(live ? { live } : {}) }, problems };
+}
+
+const isObject = (value: unknown): value is Record<string, any> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function readLive(raw: unknown, problems: string[]): LiveContract | undefined {
+  if (!isObject(raw)) return void problems.push('live is not an object');
+  const roles: Record<string, LiveRole> = {};
+  if (!isObject(raw.roles)) problems.push('live.roles is not an object of roles');
+  else {
+    for (const [name, role] of Object.entries(raw.roles)) {
+      if (!isObject(role) || (role.access !== 'read' && role.access !== 'write')) problems.push(`live role ${name} declares no access: read or write`);
+      else if (role.variable !== undefined && (typeof role.variable !== 'string' || !role.variable)) problems.push(`live role ${name}'s variable is not a name`);
+      else roles[name] = { access: role.access, ...(role.variable ? { variable: role.variable } : {}) };
+    }
+  }
+  let environment: LiveContract['environment'];
+  if (raw.environment !== undefined) {
+    const { setup, teardown } = raw.environment ?? {};
+    if (!isObject(raw.environment) || typeof setup !== 'string' || !setup.trim() || typeof teardown !== 'string' || !teardown.trim()) problems.push('live.environment declares a setup and a teardown command');
+    else environment = { setup, teardown };
+  }
+  return { roles, ...(environment ? { environment } : {}) };
 }
 
 /** A glob as a pattern: `**` crosses folders, `*` stays inside one. */

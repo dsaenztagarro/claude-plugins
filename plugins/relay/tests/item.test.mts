@@ -12,6 +12,7 @@ import { beforeAll, expect, test } from 'vitest';
 import { main } from '../scripts/item.mts';
 import type { Forge, Tracker } from '../scripts/ports.mts';
 import { check, design, fromBranch, parse, repositories, resolve, type Ports } from '../scripts/resolver.mts';
+import { liveDigest } from '../scripts/run/rules/live.mts';
 import { folder } from './run-fixture.mts';
 
 interface Remote { kind: 'issue' | 'pr'; state?: 'open' | 'closed'; body?: string; closes?: string[]; children?: string[] }
@@ -40,7 +41,8 @@ function hub(): Ports {
     },
     project: () => null,
     lookup: async (id) => (REMOTE[id] ? { kind: REMOTE[id].kind, state: REMOTE[id].state ?? 'open', body: REMOTE[id].body ?? '' } : null),
-    children: async (id) => (REMOTE[id]?.children ?? []).map((child) => ({ id: child, body: REMOTE[child]?.body ?? '' })),
+    children: async (id) => (REMOTE[id]?.children ?? []).map((child) => ({ id: child, title: '', body: REMOTE[child]?.body ?? '', state: REMOTE[child]?.state ?? 'open', labels: [] })),
+    blockedBy: async () => [],
     repoOf: (origin) => /[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(origin)?.[1] ?? null,
     closes: async ({ repo, number }) => REMOTE[`${repo}#${number}`]?.closes ?? [],
     pullRequests: async () => [],
@@ -75,7 +77,7 @@ test('build refuses a ticket with no signed-off design and names relay:design, w
     await expect(resolve(ticket, at('build'))).rejects.toThrow(`${ticket} has no signed-off design: /relay:design ${ticket} writes one, and a person signs it off`);
     expect(await resolve(ticket, at('design'))).toMatchObject({ design: { signedOff: null } });
   }
-  expect(design(REMOTE['acme/api#13']!.body!)).toEqual({ signedOff: null, kind: 'story' });
+  expect(design(REMOTE['acme/api#13']!.body!)).toEqual({ signedOff: null, kind: 'story', live: [], openPoints: [] });
 });
 
 test('a pull request, an epic or a closed ticket is refused, naming the relay command that applies', async () => {
@@ -124,4 +126,20 @@ test('a branch that names one ticket proposes it, and one naming none or several
   expect(fromBranch('relay/12', hub().trackers)).toBe('#12');
   expect(() => fromBranch('release/v2', hub().trackers)).toThrow(/names no ticket; say which/);
   expect(() => fromBranch('12/13-both', hub().trackers)).toThrow(/#12, #13; say which/);
+});
+
+test('the live checks a person is asked to approve print every command verbatim, with the digest a run is held to', async () => {
+  const brief = path.join(folder(), 'brief.md');
+  fs.writeFileSync(brief, '## Design\n\n**Signed off:** dev, today\n\n### Live checks\n- the total\n  - role: staging\n  - access: read\n  - run: curl -s "$STAGING/total" | tee out\n  - run: grep ok out\n  - expect: exit 0, stdout /ok/\n');
+  const printed: string[] = [];
+  const write = process.stdout.write;
+  process.stdout.write = ((chunk: string) => (printed.push(chunk), true)) as typeof process.stdout.write;
+  try {
+    expect(await main(['live', '--brief', brief], api, hub())).toBe(0);
+  } finally {
+    process.stdout.write = write;
+  }
+  const text = printed.join('');
+  expect(text).toContain('  run: curl -s "$STAGING/total" | tee out\n  run: grep ok out\n');
+  expect(text).toContain(`digest: ${liveDigest(design(fs.readFileSync(brief, 'utf-8')).live)}`);
 });

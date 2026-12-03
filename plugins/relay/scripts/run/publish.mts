@@ -3,23 +3,14 @@
 // machine: the guard refuses a raw push or pull request from the session while
 // a run is open, so the order the record keeps cannot be skipped by a command
 // spelled some other way.
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { GitFailure, git, head } from './git.mts';
+import { type Gh, findOpen, gh, open as openPullRequest } from './forge-write.mts';
+import { GitFailure, git, head, push as pushBranch } from './git.mts';
 import { Refused, publicationOf, publishRefusal, pushRefusal } from './lifecycle.mts';
 import type { RunRecord } from './record.mts';
 import { view } from './view.mts';
 
-/** Runs `gh` in a folder and returns what it printed. */
-export type Gh = (args: string[], cwd: string) => string;
-
-export const gh: Gh = (args, cwd) => {
-  try {
-    return execFileSync('gh', args, { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  } catch (error: any) {
-    throw new Refused(`gh ${args.slice(0, 2).join(' ')} in ${cwd}: ${String(error.stderr ?? '').trim() || error.message}`);
-  }
-};
+export type { Gh };
 
 export interface Publishing {
   title: string;
@@ -40,7 +31,7 @@ function branchOf(worktree: string): string | null {
 
 /**
  * Push every worktree's branch, then open each repository's pull request, or find the one already open for its
- * branch. Refused, with nothing pushed, while the gate or a check before publish says no; opened as a draft while the
+ * branch. A pull request opens against the base branch the run recorded for its repository. Refused, with nothing pushed, while the gate or a check before publish says no; opened as a draft while the
  * gate is red with no fix round left for it.
  */
 export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh): Published[] {
@@ -60,12 +51,12 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
   const detached = v.repos.filter((r) => !branches[r.name]).map((r) => r.name);
   if (detached.length) throw new Refused(`on no branch: ${detached.join(', ')}; a worktree of a run is on the branch it was cut with`);
 
-  for (const repo of v.repos) git(repo.worktree, ['push', '--set-upstream', 'origin', `HEAD:refs/heads/${branches[repo.name]}`]);
+  for (const repo of v.repos) pushBranch(repo.worktree, branches[repo.name]!);
 
   return v.repos.map((repo) => {
     const branch = branches[repo.name]!;
-    const found = run(['pr', 'list', '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url'], repo.worktree);
-    const url = found || run(['pr', 'create', '--head', branch, '--title', publishing.title, '--body-file', publishing.bodies[repo.name]!, ...(draft ? ['--draft'] : [])], repo.worktree);
+    const found = findOpen(run, repo.worktree, branch);
+    const url = found || openPullRequest(run, repo.worktree, { branch, title: publishing.title, bodyFile: publishing.bodies[repo.name]!, base: record.baseBranches[repo.name], draft });
     record.append('published', { repo: repo.name, branch, url, head: heads[repo.name], ...(draft ? { draft } : {}) });
     return { repo: repo.name, branch, url, opened: !found, ...(draft ? { draft } : {}) };
   });

@@ -13,7 +13,7 @@ import type { CheckNode } from '../../scripts/run/model.mts';
 import { isNeeded } from '../../scripts/run/rules/triage.mts';
 import { validate } from './args.mts';
 import { check, verdicts } from './check.mts';
-import { fixRounds, proveAgain } from './fix.mts';
+import { fixRounds, liveAgain, proveAgain } from './fix.mts';
 import { Launch, Stopped } from './launch.mts';
 import { implement, plan } from './plan.mts';
 import type { Runtime } from './runtime.mts';
@@ -36,12 +36,13 @@ async function buildLeg(l: Launch): Promise<void> {
   await verdicts(l, [...fresh, ...verdictsAwaited], 1);
 }
 
-/** A fix leg: the gate's rounds, each node's, the gate's again for what the nodes' rounds left red, then the proof if stale. */
+/** A fix leg: the gate's rounds, each node's, the gate's again for what the nodes' rounds left red, then the proof and the live lines if stale. */
 async function fixLeg(l: Launch): Promise<void> {
   await gateRounds(l);
   await fixRounds(l);
   await gateRounds(l);
   await proveAgain(l);
+  await liveAgain(l);
 }
 
 const LEGS = { plan, build: buildLeg, fix: fixLeg };

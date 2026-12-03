@@ -22,6 +22,9 @@ The run's record decides what comes next; the session asks it, and never decides
 | `build` | `relay:test-author` and `relay:implementer`, step by step; `relay:gate`'s rounds; the checks — `relay:reviewer` per repository, `relay:rules`, `relay:security`, `relay:judge`, `relay:prover`; `relay:verifier` on every blocking finding | `findings` |
 | `fix` | the fix rounds the gate and each check still have, each a fixer the workflow alone dispatches, rechecked by id; the proof made again when a fix moved the code | — |
 
+When the design has `### Live checks`, the build leg also runs the `live` node: `relay:live-checker` runs each line through `live.mts`, which records the run against HEAD. A red line is a finding the fix rounds take and recheck by running it again, and a line red by its environment goes to no fixer; either publishes as a draft, named under Still open, once no round is left.
+Targets are named by the variables `relay.json`'s `live` roles declare, or by the uncommitted `relay.local.json`, which supplies targets only.
+
 The session dispatches none of these: the workflow does, and the hooks record each answer.
 
 A refused plan stops at the `plan` checkpoint too, on a straight run as well: launched again unchanged, it would be refused again.
@@ -38,32 +41,25 @@ Stop, and say why, at the first of these that fails:
 
 - **The ticket resolves and its design is signed off.** `item.mts resolve --for build <argument>` prints the ticket; on exit 2, show its message — the accepted forms, the ticket to build instead, or `/relay:design` for a ticket with no signed-off design — and stop. With no argument, propose the ticket `item.mts from-branch <current branch>` names and ask.
 - **The session's folder holds every repository** in its `repositories`: `item.mts check <repositories>`; on exit 2, show where to start or what to clone.
-- **Every repository's gate can run:** `gate.mts preflight <checkout>...`; on exit 1, show the problems, and the starter `relay.json` it prints for a repository that has none.
+- **Every repository's gate can run, and the ticket's live checks can:** write the ticket as resolved to a file outside every checkout with `item.mts resolve --for build <argument> --brief <file>`, then `gate.mts preflight --brief <file> <checkout>...`; on exit 1, show the problems, and the starter `relay.json` it prints for a repository that has none. It fails only for a live role a line of the ticket names; any other role with no target on this machine is printed and does not stop the run.
 - **Each checkout is clean.** The worktrees are cut from freshly fetched bases, not from a checkout's local work.
 
 Say what the run costs before it starts: a planner, a test-author or implementer per step, a gate round per change, a reviewer per repository and a rules, security, judge and prover agent, a verifier, and a fixer and a recheck per fix round.
 
 ## 2. Start the record
 
-- `run-record.mts start <key> --kind <design.kind> [--straight] [--rounds N]`, with the ticket's `id` as the key; it prints the run's folder and the branch its worktrees are cut on, one per pass.
+- `run-record.mts start <key> --kind <design.kind> [--straight] [--rounds N] --source <name>=<checkout>...`, with the ticket's `id` as the key and one `--source` per repository, `<name>` being the repository's name without its owner and `<checkout>` its checkout in the session's folder; it prints the run's folder and the branch its worktrees are cut on, one per pass.
 - `item.mts resolve --for build <argument> --brief <run folder>/brief.md`: the ticket as the run read it, its design included, which every agent is handed.
+- **The live checks run only as you approve them.** `item.mts live --brief <run folder>/brief.md` prints each live line's role, access and every `run:` command verbatim, then `digest: <hex>`; with `no live checks`, nothing is asked. Show that output unedited and ask with `AskUserQuestion` whether these exact commands may run on this machine, with its whole environment. On yes, `run-record.mts approve-live <key> <digest>`; on no, stop. Never edit a printed command, and never take a digest from the ticket: `run-record.mts args` refuses a design whose live lines were never approved, or that differ from what was approved.
 
 ## 3. The worktrees
 
-For each repository, in its checkout:
-
-```
-git -C <checkout> fetch origin
-git -C <checkout> worktree add -b <branch> <run folder>/ws/<name> origin/<default branch>
-```
-
-`<branch>` is the one `start` printed, `<name>` is the repository's name without its owner, and `<default branch>` is what `gh repo view <owner/repo> --json defaultBranchRef -q .defaultBranchRef.name` prints.
+`run-record.mts worktrees <key>` cuts one worktree per repository, from the source `start` recorded, on the branch `start` printed.
+It fetches each checkout, reads the default branch from git, cuts the worktree into `<run folder>/ws/<name>`, and records `cloned` with each worktree's `HEAD`; the session spells no git command for it.
 A worktree already at `ws/<name>` is one of two things:
 
-- **This pass's**, on `<branch>`, when `next` said no worktree is recorded: a session died after cutting it and before `cloned`. Keep it, and record its `HEAD` as the base.
-- **An earlier pass's**, on another branch: its commits stay on that branch, so the folder alone goes. Show the developer its `git status`, and remove it with `git -C <checkout> worktree remove <run folder>/ws/<name>`, adding `--force` only on their word when it holds changes no commit has.
-
-Then `run-record.mts cloned <key> <name>=<base commit>...`, with each worktree's `git rev-parse HEAD`.
+- **This pass's**, on the branch `start` printed, when `next` said no worktree is recorded: a session died after cutting it and before `cloned`. It is kept, and its `HEAD` is recorded as the base.
+- **An earlier pass's**, on another branch: its commits stay on that branch, so the folder alone goes. One holding uncommitted changes is refused with its `git status`: show it to the developer, and run `run-record.mts worktrees <key> --force` only on their word.
 
 ## 4. Each leg
 
@@ -75,7 +71,7 @@ Then `run-record.mts cloned <key> <name>=<base commit>...`, with each worktree's
 When `next` names a checkpoint, take it with `run-record.mts checkpoint <key> plan|findings`, then stop for the developer and ask with `AskUserQuestion`:
 
 - **At `plan`:** show `run-record.mts plan <key>`, or, after a refused plan, the refusal `next` prints. Approved, launch the next leg. A change is `run-record.mts note <key> "<what to change>"`, then the plan is launched again.
-- **At `findings`:** show `run-record.mts still-open <key>`. A finding the developer leaves unfixed is `run-record.mts dismiss <key> <id> "<why>"`; what the fixer should know is a `note`. Then launch the next leg.
+- **At `findings`:** show `run-record.mts still-open <key>`. A finding the developer leaves unfixed is `run-record.mts dismiss <key> <id> "<why>"`; a question under `needs design` is answered with `run-record.mts decide <key> <id> "<decision>"`, which the fixer is handed when a fix round is left; what the fixer should know is a `note`. Then launch the next leg.
 
 Repeat until `next` says nothing is left for the workflow. A refusal from a script is followed, never worked around: it names the step that is due.
 

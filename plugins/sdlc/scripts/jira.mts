@@ -2,7 +2,7 @@
 // Node's own fetch, so nothing is installed. Its ticket id is the issue key.
 // The site and the credentials are required settings with no default:
 // JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN.
-import type { Ticket, Tracker } from './ports.mts';
+import type { Blocker, Child, Ticket, Tracker } from './ports.mts';
 
 const KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 /** A key inside a branch name, where `_` beside it is a separator, though `\b` counts it as part of a word. */
@@ -35,7 +35,16 @@ export function docText(node: Doc | null | undefined): string {
   }
 }
 
-interface Issue { key: string; fields: { status?: { statusCategory?: { key?: string } }; description?: Doc | null } }
+interface Status { statusCategory?: { key?: string } }
+interface Issue {
+  key: string;
+  fields: {
+    summary?: string; labels?: string[]; status?: Status; description?: Doc | null;
+    issuelinks?: { type?: { name?: string }; inwardIssue?: { key: string; fields?: { summary?: string; status?: Status } } }[];
+  };
+}
+
+const stateOf = (status?: Status): Ticket['state'] => (status?.statusCategory?.key === 'done' ? 'closed' : 'open');
 
 export function jira(settings: JiraSettings, http: typeof fetch = fetch): Tracker {
   function ready(): Required<JiraSettings> {
@@ -79,20 +88,28 @@ export function jira(settings: JiraSettings, http: typeof fetch = fetch): Tracke
     async lookup(id) {
       const issue = await get<Issue>(`/rest/api/3/issue/${encodeURIComponent(id)}?fields=status,description`);
       if (!issue) return null;
-      const state: Ticket['state'] = issue.fields.status?.statusCategory?.key === 'done' ? 'closed' : 'open';
-      return { kind: 'issue', state, body: docText(issue.fields.description) };
+      return { kind: 'issue', state: stateOf(issue.fields.status), body: docText(issue.fields.description) };
     },
 
-    async children(id) {
-      const children: { id: string; body: string }[] = [];
+    async children(id): Promise<Child[]> {
+      const children: Child[] = [];
       let page: string | undefined;
       do {
-        const query = new URLSearchParams({ jql: `parent = ${id}`, fields: 'description', maxResults: '100', ...(page ? { nextPageToken: page } : {}) });
+        const query = new URLSearchParams({ jql: `parent = ${id} ORDER BY rank`, fields: 'summary,labels,status,description', maxResults: '100', ...(page ? { nextPageToken: page } : {}) });
         const result = await get<{ issues: Issue[]; nextPageToken?: string }>(`/rest/api/3/search/jql?${query}`);
-        for (const issue of result?.issues ?? []) children.push({ id: issue.key, body: docText(issue.fields.description) });
+        for (const issue of result?.issues ?? []) {
+          children.push({ id: issue.key, title: issue.fields.summary ?? '', body: docText(issue.fields.description), state: stateOf(issue.fields.status), labels: issue.fields.labels ?? [] });
+        }
         page = result?.nextPageToken;
       } while (page);
       return children;
+    },
+
+    async blockedBy(id): Promise<Blocker[]> {
+      const issue = await get<Issue>(`/rest/api/3/issue/${encodeURIComponent(id)}?fields=issuelinks`);
+      return (issue?.fields.issuelinks ?? [])
+        .filter((link) => link.type?.name === 'Blocks' && link.inwardIssue)
+        .map(({ inwardIssue }) => ({ id: inwardIssue!.key, title: inwardIssue!.fields?.summary ?? '', state: stateOf(inwardIssue!.fields?.status) }));
     },
   };
 }

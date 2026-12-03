@@ -117,7 +117,7 @@ describe('triage.mts', () => {
   });
 
   test('a change to tests and docs alone calls for no security check', () => {
-    expect(neededAgents(neededFor(new Set(['test', 'docs'])))).toEqual(['judge', 'prover', 'reviewer', 'rules']);
+    expect(neededAgents(neededFor(new Set(['test', 'docs'])))).toEqual(['judge', 'live-checker', 'prover', 'reviewer', 'rules']);
   });
 
   test('a change to code, a view or configuration that ships calls for the security check', () => {

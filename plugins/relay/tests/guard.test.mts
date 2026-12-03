@@ -106,7 +106,7 @@ describe('outward steps', () => {
     const r = run();
     const said = [
       `run-record.mts publish 12 --title "fix(guard): refuse a raw git push" api=body.md`,
-      `run-record.mts note 12 'do not git push from the implementer, nor gh pr create'`,
+      `run-record.mts status 12 'do not git push from the implementer, nor gh pr create'`,
       'git commit -m "explain gh api repos/o/api/pulls -f head=x"',
     ];
     for (const command of said) {
@@ -122,6 +122,203 @@ describe('outward steps', () => {
     ];
     for (const command of opened) expect(bash(r, command), command).not.toBeNull();
     expect(bash(r, `gh api -X PUT 'repos/o/api/pulls/3/merge'`, AGENT)).not.toBeNull();
+  });
+
+  const MERGES = ['gh pr merge 3 --squash', 'gh pr merge --auto', `gh api -X PUT repos/o/api/pulls/3/merge`, 'gh pr ready 3'];
+  const MUTATIONS = ['mergePullRequest', 'enablePullRequestAutoMerge', 'markPullRequestReadyForReview'];
+  const graphql = (mutation: string) => `gh api graphql -f query='mutation { ${mutation}(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`;
+
+  test("the session's merge is refused while a run is open", () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    for (const command of [...MERGES, `cd ${r.worktree} && gh pr merge 3`]) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): .*`run-record\.mts publish 12 .*a person merges the published pull request/);
+    }
+    for (const command of ['gh pr view 3', 'gh pr list', 'gh api repos/o/api/pulls/3', 'gh pr comment 3 --body "gh pr merge later"']) expect(bash(r, command, session), command).toBeNull();
+    r.record.append('closed');
+    for (const command of MERGES) expect(bash(r, command, session), command).toBeNull();
+  });
+
+  test("an agent's merge is refused whatever is open", () => {
+    const r = run();
+    r.record.append('closed');
+    for (const command of [...MERGES.slice(0, 3), graphql('mergePullRequest'), graphql('enablePullRequestAutoMerge')]) {
+      expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    expect(bash(r, 'gh pr view 3', AGENT)).toBeNull();
+  });
+
+  test('a merge spelled through the GraphQL API is refused like gh pr merge', () => {
+    const r = run();
+    for (const mutation of MUTATIONS) {
+      expect(bash(r, graphql(mutation)), mutation).toMatch(/^A relay run is open here \(12\): .*a person merges/);
+      expect(bash(r, `gh api graphql --field query="mutation { ${mutation}(input: {}) { id } }"`), mutation).not.toBeNull();
+    }
+    expect(bash(r, `gh api graphql -f query='query { viewer { login } }'`)).toBeNull();
+    expect(bash(r, `git commit -m "document mergePullRequest"`)).toBeNull();
+    r.record.append('closed');
+    for (const mutation of MUTATIONS) expect(bash(r, graphql(mutation)), mutation).toBeNull();
+  });
+
+  test('a repository flag between pr and its verb hides neither a merge nor a ready', () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    for (const command of ['gh pr -R o/r merge 3 --squash', 'gh pr --repo o/r merge 3', 'gh pr --repo=o/r merge --auto', 'gh pr -Ro/r merge 3', 'gh pr -Ro/r ready 3','gh pr -R o/r ready 3']) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+    }
+    for (const command of ['gh pr -R o/r merge 3 --squash', 'gh pr --repo o/r merge 3']) {
+      expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    for (const command of ['gh pr -R o/r view 3', 'gh pr --repo o/r comment 3 --body merge', 'gh pr -R o/r list']) expect(bash(r, command, session), command).toBeNull();
+  });
+
+  test('the merge endpoint is refused whatever names the pull request, a number or a variable', () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    for (const command of ['gh api -X PUT repos/o/r/pulls/$PR/merge', 'gh api -X PUT repos/o/r/pulls/${n}/merge', 'gh api --method PUT "repos/o/r/pulls/$PR/merge"', 'gh api -X PUT repos/o/r/pulls/"$PR"/merge', 'gh api -X PUT repos/o/r/pulls/$(cat n)/merge', 'gh api -X PUT "repos/o/r/pulls/"$PR"/merge"', 'gh api -X PUT repos/o/r/pulls/3/mer""ge', 'gh api -X PUT repos/o/r/pulls/$(cat ./n)/merge', 'gh api -X PUT repos/o/r/pulls/`cat a/n`/merge', 'gh api -X PUT repos/o/r/pulls/$(cat "$D/n")/merge', 'gh api -X PUT repos/o/r/pulls/${PR##*/}/merge']) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+      expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    expect(bash(r, 'gh api repos/o/r/pulls/$PR/comments', session)).toBeNull();
+    expect(bash(r, 'gh api repos/o/r/pulls/"$PR"/comments', session)).toBeNull();
+  });
+
+  test('a GraphQL mutation read from a heredoc or a file is refused like one on the command line', () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    const body = (mutation: string) => `{"query":"mutation { ${mutation}(input: {}) { clientMutationId } }"}`;
+    const heredoc = (mutation: string) => `gh api graphql --input - <<'EOF'\n${body(mutation)}\nEOF`;
+    const substituted = (mutation: string) => `gh api graphql -f query="$(cat <<'EOF'\nmutation { ${mutation}(input: {}) { id } }\nEOF\n)"`;
+    for (const mutation of ['markPullRequestReadyForReview', 'mergePullRequest']) {
+      for (const command of [heredoc(mutation), substituted(mutation)]) {
+        expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+      }
+    }
+    for (const mutation of ['mergePullRequest', 'enablePullRequestAutoMerge']) {
+      for (const command of [heredoc(mutation), substituted(mutation)]) expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    const files = ['gh api graphql -F query=@m.graphql', `gh api graphql -F 'query=@m.graphql'`, 'gh api graphql --field query=@m.graphql', 'gh api graphql --input m.json'];
+    for (const command of files) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+      expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    expect(bash(r, `gh api graphql -f query='query { viewer { login } }'`, session)).toBeNull();
+    expect(bash(r, `git commit -m "$(cat <<'EOF'\nrefuse mergePullRequest in a heredoc\nEOF\n)"`, session)).toBeNull();
+    r.record.append('closed');
+    for (const command of files) expect(bash(r, command, session), command).toBeNull();
+    expect(bash(r, files[0]!, AGENT)).not.toBeNull();
+  });
+
+  test('a command substitution inside double quotes is a command the guard reads', () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    const record = path.join(plugin, 'scripts', 'run-record.mts');
+    for (const command of ['out="$(gh pr merge 3 --squash)"', 'echo "$(gh pr ready 3)"', 'echo "done: `gh pr ready 3`"', 'out="$(gh pr merge 3 --title "x")"']) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+    }
+    expect(bash(r, 'out="$(gh pr merge 3 --squash)"', AGENT)).toBe('Nothing in a relay run merges a pull request: a person does.');
+    expect(bash(r, 'x="$(git push origin HEAD)"', AGENT)).toMatch(/^Only the session/);
+    expect(bash(r, `x="$(node ${record} note 12 F1 later)"`, AGENT)).toMatch(/^`run-record\.mts note` records the developer's word/);
+    expect(bash(r, `x="$(node ${record} note 12 F1 later)"`)).toBeNull();
+    const noted = [`x="$(node "${record}" note 12 F1 later)"`, `R=${record}; x="$(node "$R" note 12 F1 later)"`, 'x=`node "' + record + '" dismiss 12 F1 later`', `x="$(echo "$(node "${record}" decide 12 F1)")"`];
+    for (const command of noted) {
+      expect(bash(r, command, AGENT), command).toMatch(/^`run-record\.mts (note|dismiss|decide)` records the developer's word/);
+      expect(bash(r, command), command).toBeNull();
+    }
+    for (const command of ['x="$(gh pr merge "3" --squash)"', 'x="$(echo "a (b)" && gh pr merge 3)"', 'echo "$(gh pr ready "3")"']) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+    }
+    expect(bash(r, 'x="$(gh pr merge "3")"', AGENT)).toBe('Nothing in a relay run merges a pull request: a person does.');
+    for (const command of ['echo "gh pr merge later"', 'echo "$(echo "a (b)") gh pr ready"','echo "$(date) gh pr ready"', 'git commit -m "run $(git rev-parse HEAD) merged"']) expect(bash(r, command, session), command).toBeNull();
+  });
+
+  test('the merge queue and the branch merge endpoint are merges too', () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    for (const command of [graphql('enqueuePullRequest'), 'gh api repos/o/r/merges -f base=main -f head=feature', 'gh api -X POST /repos/o/r/merges -f base=main -f head=x']) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+      expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    expect(bash(r, 'gh api repos/o/r/merge-upstream', session)).toBeNull();
+    expect(bash(r, 'gh api repos/o/r/branches', session)).toBeNull();
+  });
+
+  test('an agent never answers at a checkpoint as the developer', () => {
+    const r = run();
+    const record = path.join(plugin, 'scripts', 'run-record.mts');
+    for (const verb of ['note', 'dismiss', 'decide']) {
+      for (const command of [`node ${record} ${verb} 12 F1 later`, `node "${record}" ${verb} 12 F1 later`, `cd ${r.worktree} && node ${record} ${verb} 12 F1`]) {
+        expect(bash(r, command, AGENT), command).toMatch(/^`run-record\.mts (note|dismiss|decide)` records the developer's word/);
+      }
+      expect(bash(r, `node ${record} ${verb} 12 F1 later`), verb).toBeNull();
+    }
+    for (const verb of ['note', 'dismiss', 'decide']) {
+      for (const command of [`node ${record} '${verb}' 12 F1 x`, `node ${record} "${verb}" 12 F1 x`, `node "${record}" '${verb}' 12`, `R=${record}; node $R ${verb} 12 F1 x`, `R=${record}; node "$R" '${verb}' 12`, `R=${record} && node \${R} ${verb} 12`]) {
+        expect(bash(r, command, AGENT), command).toMatch(/^`run-record\.mts (note|dismiss|decide)` records the developer's word/);
+        expect(bash(r, command), command).toBeNull();
+      }
+    }
+    for (const command of [`node ${record} status 12`, `node ${record} next 12`, `node ${record} status 12; echo 'note'`, `git commit -m "run-record.mts note was refused"`]) expect(bash(r, command, AGENT), command).toBeNull();
+  });
+
+  test('an agent never writes a run\'s record or the gate\'s results through the shell, nor imports the scripts that do', () => {
+    const r = run();
+    const folder = r.record.folder;
+    const refused = /^A run's record and the gate's results are written only by `run-record\.mts` and `gate\.mts`/;
+    const forged = [
+      `echo '{"event":"note","by":"developer"}' >> ${folder}/record.jsonl`,
+      `echo x >> "${folder}/gate/round.1.json"`,
+      `cd ${folder} && echo '{}' >> record.jsonl`,
+      `cd ${folder} && cp /tmp/x gate/round.2.json`,
+      `node -e "import('${plugin}/scripts/run/lifecycle.mts').then((m) => m.note())"`,
+      `node --input-type=module -e "import { note } from '${plugin}/scripts/run/record.mts'"`,
+    ];
+    for (const command of forged) {
+      expect(bash(r, command, AGENT), command).toMatch(refused);
+      expect(bash(r, command), command).toBeNull();
+    }
+    const scripts = path.join(plugin, 'scripts');
+    const own = [
+      `cd "${folder}" && node "${scripts}/gate.mts" round 12`,
+      `cd "${folder}" && node "${scripts}/live.mts" run 12 L1`,
+      `node ${scripts}/run-record.mts status 12`,
+      `node ${scripts}/run-record.mts next 12`,
+      `node ${scripts}/run-record.mts args 12`,
+      `git -C ${r.worktree} commit -am 'fix F1'`,
+      `git -C ${r.worktree} status`,
+      `ls ${folder}/ws`,
+    ];
+    for (const command of own) expect(bash(r, command, AGENT), command).toBeNull();
+  });
+
+  test('an agent reads a run\'s record and the gate\'s results, and runs its own project\'s scripts under any scripts/run folder', () => {
+    const r = run();
+    const folder = r.record.folder;
+    for (const command of [
+      `tail -50 ${folder}/gate/round.3.test.log`,
+      `cat ${folder}/gate/live.2.json`,
+      `grep -n FAIL ${folder}/gate/round.1.json | head`,
+      `cd ${folder} && wc -l record.jsonl`,
+      `ls ${folder}/gate`,
+      'node "${CLAUDE_PLUGIN_ROOT}/scripts/run-record.mts" status 12',
+      'bash scripts/run/seed.sh',
+      'npx vitest app/scripts/run/x.test.ts',
+    ]) expect(bash(r, command, AGENT), command).toBeNull();
+    for (const command of [
+      `tail -5 ${folder}/gate/round.1.json | tee ${folder}/record.jsonl`,
+      `cat x > ${folder}/gate/live.1.json`,
+      `sed -i s/a/b/ ${folder}/record.jsonl`,
+      'node -e "import(\'${CLAUDE_PLUGIN_ROOT}/scripts/run/record.mts\')"',
+    ]) expect(bash(r, command, AGENT), command).toMatch(/^A run's record/);
+  });
+
+  test('an agent never approves a live line', () => {
+    const r = run();
+    const record = path.join(plugin, 'scripts', 'run-record.mts');
+    for (const command of [`node ${record} approve-live 12 abc123`, `node "${record}" approve-live 12 abc123`, `node ${record} 'approve-live' 12 abc123`, `node ${record} "approve-live" 12 abc123`, `R=${record}; node $R approve-live 12 abc123`]) {
+      expect(bash(r, command, AGENT), command).toMatch(/^`run-record\.mts approve-live` records the developer's word/);
+      expect(bash(r, command), command).toBeNull();
+    }
   });
 
   test('a closed or abandoned run guards no push or pull request', () => {
@@ -218,6 +415,23 @@ describe('the hooks themselves', () => {
     const failed = spawnSync('node', [path.join(plugin, 'scripts', 'guard.mts')], { input: 'not an event', encoding: 'utf-8' });
     expect(failed.status).not.toBe(0);
     expect(failed.stdout).toBe('');
+  });
+
+  test('a folder with a drive and no run starts the hooks', () => {
+    const commands = [...new Set(Object.values(config).flatMap((entries: any) => entries.flatMap((e: any) => e.hooks.map((h: any) => h.command as string))))];
+    const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-node-'));
+    const marker = path.join(fake, 'started');
+    fs.writeFileSync(path.join(fake, 'node'), `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    const drive = folder();
+    fs.mkdirSync(path.join(drive, '.relay'), { recursive: true });
+    fs.mkdirSync(path.join(drive, 'api'), { recursive: true });
+    for (const command of commands) {
+      for (const cwd of [drive, path.join(drive, 'api')]) {
+        fs.rmSync(marker, { force: true });
+        spawnSync('sh', ['-c', command], { cwd, input: '{}', env: { ...process.env, PWD: cwd, PATH: `${fake}:${process.env.PATH}`, CLAUDE_PLUGIN_ROOT: plugin } });
+        expect(fs.existsSync(marker), `${cwd}: ${command}`).toBe(true);
+      }
+    }
   });
 
   test('a session below no run folder starts no Node', () => {

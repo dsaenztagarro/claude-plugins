@@ -8,6 +8,7 @@
 //   node item.mts resolve --for build|design <arg> [--brief <file>]
 //   node item.mts check <owner/repo>...
 //   node item.mts from-branch <branch>
+//   node item.mts live --brief <file>
 //
 // Every command runs from the session's folder. Prints the result, or the
 // reason on stderr and exit 2. The logic is resolver.mts; this file only wires
@@ -16,14 +17,15 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { github } from './github.mts';
 import { fromEnv, jira } from './jira.mts';
-import { check, forms, fromBranch, resolve, type Ports, type Purpose } from './resolver.mts';
+import { check, design, forms, fromBranch, resolve, type Ports, type Purpose } from './resolver.mts';
+import { liveDigest } from './run/rules/live.mts';
 
 export function defaults(): Ports {
   const forge = github();
   return { trackers: [forge, jira(fromEnv())], forge };
 }
 
-const USAGE = 'usage: item.mts resolve --for build|design <arg> [--brief <file>] | check <owner/repo>... | from-branch <branch>\n';
+const USAGE = 'usage: item.mts resolve --for build|design <arg> [--brief <file>] | check <owner/repo>... | from-branch <branch> | live --brief <file>\n';
 
 export async function main(argv: string[], cwd = process.cwd(), ports: Ports = defaults()): Promise<number> {
   const [command, ...args] = argv;
@@ -41,7 +43,14 @@ export async function main(argv: string[], cwd = process.cwd(), ports: Ports = d
     if (brief) fs.writeFileSync(brief, body);
     out(item);
   } else if (command === 'check' && args.length) check(cwd, args, ports.forge);
-  else if (command === 'from-branch' && args[0]) out(fromBranch(args[0], ports.trackers));
+  else if (command === 'live' && args[0] === '--brief' && args[1]) {
+    const { live } = design(fs.readFileSync(args[1], 'utf-8'));
+    for (const line of live) {
+      out(`${line.id} ${line.title}: role ${line.role}, ${line.environment}, access ${line.access}`);
+      line.run.forEach((command) => out(`  run: ${command}`));
+    }
+    out(live.length ? `digest: ${liveDigest(live)}` : 'no live checks: nothing to approve');
+  } else if (command === 'from-branch' && args[0]) out(fromBranch(args[0], ports.trackers));
   else return usage();
   return 0;
 }

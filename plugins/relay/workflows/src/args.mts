@@ -4,10 +4,13 @@
 // would refuse its answers at ingest after every agent had run.
 import { CHECK_NODES, LEGS, ROUNDS_CAP, type Leg } from '../../scripts/run/model.mts';
 import type { PlanStep } from '../../scripts/run/answer-contract.mts';
+import type { LiveLine } from '../../scripts/run/rules/live.mts';
 import { GATE_LOOP, type LastRound } from '../../scripts/run/rules/rounds.mts';
 
 export interface Repo { name: string; worktree: string; base: string }
-export interface Handed { id: string; node: string; agent: string; repo: string; severity: string; where: string; what: string }
+export interface Handed { id: string; node: string; agent: string; repo: string; severity: string; where: string; what: string;
+  /** What was decided of the question the verifier sent back, when this finding was one. */
+  decision?: string }
 
 export interface Args {
   key: string;
@@ -22,6 +25,8 @@ export interface Args {
   paths: { brief: string; plan: string; gate: string; ws: string };
   plan: { summary: string; steps: PlanStep[]; why?: string } | null;
   findings: Handed[];
+  /** The design's live checks, which the live node runs; none means the run has no live node. */
+  live: LiveLine[];
   /** What remains of the build leg, as the record computed it. */
   remaining: { steps: number[]; gate: boolean; checks: string[]; verify: Handed[] };
   gate: { round: number; green: boolean; redOnChange: boolean } | null;
@@ -36,7 +41,7 @@ const object = (value: unknown): value is Record<string, any> => typeof value ==
 const text = (value: unknown) => typeof value === 'string' && value.length > 0;
 const count = (value: unknown) => Number.isInteger(value) && (value as number) >= 0;
 const handed = (value: unknown) => Array.isArray(value)
-  && value.every((f) => object(f) && ['id', 'node', 'agent', 'repo', 'severity', 'where', 'what'].every((k) => typeof f[k] === 'string'));
+  && value.every((f) => object(f) && ['id', 'node', 'agent', 'repo', 'severity', 'where', 'what'].every((k) => typeof f[k] === 'string') && (f.decision === undefined || typeof f.decision === 'string'));
 const texts = (value: unknown) => Array.isArray(value) && value.every((v) => typeof v === 'string');
 const known = (value: unknown) => value === null || typeof value === 'boolean';
 const LOOPS = [GATE_LOOP, ...CHECK_NODES];
@@ -54,6 +59,7 @@ const CHECKS: Record<keyof Args, (value: any, all: Record<string, any>) => boole
   paths: (v) => object(v) && ['brief', 'plan', 'gate', 'ws'].every((k) => text(v[k])),
   plan: (v, all) => (v === null ? all.leg === 'plan' : object(v) && Array.isArray(v.steps)),
   findings: (v) => handed(v),
+  live: (v) => Array.isArray(v) && v.every((l) => object(l) && text(l.id) && text(l.title) && Array.isArray(l.run)),
   remaining: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === 'boolean' && texts(v.checks) && handed(v.verify),
   gate: (v) => v === null || (object(v) && count(v.round) && typeof v.green === 'boolean' && typeof v.redOnChange === 'boolean'),
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && LOOPS.every((n) => count(v.rounds[n]))

@@ -9,14 +9,16 @@
 // What each judgement is, the rules under rules/ say; the view hands them the
 // facts.
 import fs from 'node:fs';
-import { CHECKPOINT_AFTER, CHECK_NODES, isCheckNode, type Checkpoint, type Kind, type Leg } from './model.mts';
+import { CHECK_NODES, isCheckNode, type Checkpoint, type Kind, type Leg } from './model.mts';
 import { labelOf } from './labels.mts';
-import { roundFile, type Event, type Repo, type RunRecord } from './record.mts';
+import { liveFile, roundFile, type Event, type Repo, type RunRecord } from './record.mts';
 import { fixable as isFixable } from './rules/blocking.mts';
+import { checkpointAfter } from './rules/checkpoint.mts';
 import { dispatches, triageOf, type Triage } from './rules/triage.mts';
 import { complete as legComplete, gateRemains, remainingNodes, remainingOf, triageFor, type Remaining as RemainingOf } from './rules/remaining.mts';
 import { proofStale } from './rules/proof.mts';
 import { redOnChange } from './rules/fault.mts';
+import { lineState, type Fault, type LineState, type LiveLine, type LiveRun } from './rules/live.mts';
 import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type LastRound, type RoundFacts } from './rules/rounds.mts';
 
 export { remainingNodes };
@@ -31,7 +33,31 @@ export interface Finding {
   /** The verifier's answer, when it gave one. */
   verdict?: 'holds' | 'refuted' | 'needs-design';
   question?: string;
+  /** What the developer or the decider decided of the question; the finding then stands as upheld, and the fixer is handed it. */
+  decision?: string;
   dismissed?: string;
+  /** The live line it was raised for, when it came from the live node. */
+  line?: string;
+}
+
+/** What the live node reads of the pass: the lines the record took from the brief, and where each stands on the code as the gate last ran it. */
+export interface Live {
+  /** Whether the lines were taken from the brief: they are taken once, before the first launch. */
+  recorded: boolean;
+  lines: LiveLine[];
+  /** The developer's latest approval of the lines, by the digest of what they read; null until given. */
+  approval: { digest: string; by: string; lines: Record<string, string> } | null;
+  /** Checks of the design that lack an oracle or a command: open points, never live checks. */
+  openPoints: string[];
+  state: Record<string, LineState>;
+  /** The latest recorded run of each line, whichever commit it ran on. */
+  runs: Record<string, LiveRun | null>;
+  /** Lines red by their change: a fixer's to mend. */
+  red: LiveLine[];
+  /** Lines red by their environment: no fixer is sent. */
+  environment: { line: LiveLine; fault: Fault }[];
+  /** Every line has a run on the commit the gate last ran on. */
+  settled: boolean;
 }
 
 /** A gate round as the gate wrote it, and where in the pass it ran. */
@@ -71,6 +97,7 @@ export interface View {
   plan: { summary: string; steps: unknown[]; why?: string } | null;
   /** What remains of the build leg. */
   remaining: Remaining;
+  live: Live;
   launch: Launch | null;
   /** Every launch of the pass, in order, with when it was printed, started and ingested. */
   launches: LaunchTimes[];
@@ -88,8 +115,10 @@ export interface View {
   complete(leg: Leg): boolean;
   rounds(node: string): number;
   open(node?: string): Finding[];
-  /** The open findings a fixer may take: the verifier upheld each, and none is a question for the developer. */
+  /** The open findings a fixer may take: the verifier upheld each, or the question it sent back was decided. */
   fixable(node?: string): Finding[];
+  /** The open findings the verifier sent back as a question for the developer, none of them decided yet. */
+  questions: Finding[];
   /** The latest round is red by a step of the change's own. */
   redOnChange: boolean;
   /** The gate is red by the change's own steps and a fix round for it may still run. */
@@ -119,6 +148,15 @@ export function gateResult(record: RunRecord, round: number): Record<string, any
   }
 }
 
+/** The result `live.mts` wrote for a run, or null when it wrote none. */
+export function liveResult(record: RunRecord, n: number): LiveRun | null {
+  try {
+    return JSON.parse(fs.readFileSync(liveFile(record.folder, n), 'utf-8'));
+  } catch {
+    return null;
+  }
+}
+
 export function view(record: RunRecord): View {
   const pass = record.pass();
   const of = (event: string) => pass.filter((e) => e.event === event);
@@ -135,6 +173,22 @@ export function view(record: RunRecord): View {
   const lastRan = ran.at(-1);
   const latest = lastRan ? rounds.find((r) => r.at === lastRan.index) ?? null : null;
 
+  const liveFact = last('live-lines');
+  const liveLines: LiveLine[] = liveFact?.lines ?? [];
+  const liveRuns = Object.fromEntries(liveLines.map((l) => {
+    const ran = of('live-ran').findLast((e) => e.line === l.id);
+    return [l.id, ran ? liveResult(record, ran.n) : null];
+  }));
+  const liveState = Object.fromEntries(liveLines.map((l) => [l.id, lineState(l, liveRuns[l.id]!, latest?.heads ?? null)]));
+  const approved = last('live-approved');
+  const live: Live = {
+    recorded: liveFact !== undefined, lines: liveLines,
+    approval: approved ? { digest: approved.digest, by: approved.by, lines: approved.lines ?? {} } : null, openPoints: liveFact?.open ?? [], state: liveState, runs: liveRuns,
+    red: liveLines.filter((l) => liveState[l.id] === 'red'),
+    environment: liveLines.filter((l) => liveState[l.id] === 'environment').map((line) => ({ line, fault: liveRuns[line.id]!.fault! })),
+    settled: liveLines.every((l) => liveState[l.id] !== 'none'),
+  };
+
   const fixRounds: FixRound[] = of('fix-round').map((e) => {
     const answered = pass.findLastIndex((a) => a.event === 'answer' && a.output?.label === labelOf('fix', { node: e.node, round: e.round }));
     const after = answered < 0 ? undefined : rounds.find((r) => r.at > answered);
@@ -147,18 +201,25 @@ export function view(record: RunRecord): View {
   const rechecks = of('recheck');
   const fixed = new Set(rechecks.filter((e) => e.status === 'fixed' && fixMoved(e.node, e.round)).map((e) => e.id as string));
   const dismissed = new Map(of('dismissed').map((e) => [e.id as string, e.why as string]));
+  const decided = new Map(of('decided').map((e) => [e.id as string, e.decision as string]));
   const findings: Finding[] = of('finding').map((e) => {
     const verdict = verdicts.get(e.id);
     const open = !fixed.has(e.id) && !dismissed.has(e.id) && verdict?.verdict !== 'refuted';
+    // A decision answers the question the verifier sent back, so the finding stands as upheld.
+    const decision = verdict?.verdict === 'needs-design' ? decided.get(e.id) : undefined;
+    const upheld = decision === undefined ? verdict?.verdict : 'holds';
     return {
       id: e.id, place: e.place, ...(e.launch ? { launch: e.launch } : {}), node: e.node, agent: e.agent, repo: e.repo, severity: e.severity, where: e.where, what: e.what, open,
-      ...(verdict ? { verdict: verdict.verdict } : {}),
-      ...(open && verdict?.verdict === 'needs-design' ? { question: verdict.question as string } : {}),
+      ...(upheld ? { verdict: upheld } : {}),
+      ...(decision === undefined ? {} : { decision }),
+      ...(open && upheld === 'needs-design' ? { question: verdict!.question as string } : {}),
       ...(dismissed.has(e.id) ? { dismissed: dismissed.get(e.id) } : {}),
+      ...(e.line ? { line: e.line as string } : {}),
     };
   });
   const openOf = (node?: string) => findings.filter((f) => f.open && (node === undefined || f.node === node));
   const fixable = (node?: string) => findings.filter((f) => isFixable(f) && (node === undefined || f.node === node));
+  const questions = findings.filter((f) => f.open && f.verdict === 'needs-design');
   const roundsOf = (node: string) => fixRounds.filter((f) => f.node === node).length;
 
   // Each loop's last round, folded in the order the rounds ran.
@@ -183,7 +244,7 @@ export function view(record: RunRecord): View {
   const movedAt = fixRounds.filter((f) => f.moved === true).map(fixAnswerAt);
   const checked = of('checked').filter((e) => {
     const answered = answeredAt(labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }), e);
-    return answered > changed && !(e.node === 'prove' && proofStale(answered, movedAt));
+    return answered > changed && !(e.node === 'prove' && proofStale(answered, movedAt)) && !(e.node === 'live' && !live.settled);
   });
   const steps: number[] = plan ? plan.steps.map((_: unknown, i: number) => i).filter((i: number) => !done.has(i)) : [];
   const implemented = plan !== null && plan.steps.length > 0 && steps.length === 0;
@@ -195,13 +256,13 @@ export function view(record: RunRecord): View {
     if (node === 'plan') return plan !== null;
     if (node === 'implement') return implemented;
     if (node === 'verify') return gated;
-    if (isCheckNode(node)) return dispatches(node, repoNames, triage).every((d) => checked.some((e) => e.node === node && e.agent === d.agent && e.repo === d.repo));
+    if (isCheckNode(node)) return dispatches(node, repoNames, triage, liveLines.length > 0).every((d) => checked.some((e) => e.node === node && e.agent === d.agent && e.repo === d.repo));
     return false;
   };
   const remaining = remainingOf({
     steps,
     gatedSinceChange: gated,
-    needed: CHECK_NODES.flatMap((node) => dispatches(node, repoNames, triage).map((d) => labelOf('check', { node, ...d }))),
+    needed: CHECK_NODES.flatMap((node) => dispatches(node, repoNames, triage, liveLines.length > 0).map((d) => labelOf('check', { node, ...d }))),
     answered: new Set(checked.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }))),
     findings,
   });
@@ -247,8 +308,8 @@ export function view(record: RunRecord): View {
   // A refused plan waits for the developer even on a straight run: launched again, it would be refused again.
   if (launch?.ingested && planRefusal && refusedPlan!.launch === launch.event.id) {
     checkpointDue = taken('plan') ? null : 'plan';
-  } else if (!terms.straight && launch?.ingested && complete(launch.event.leg) && nextLeg !== null) {
-    const due = CHECKPOINT_AFTER[launch.event.leg as Leg];
+  } else if (launch?.ingested && complete(launch.event.leg)) {
+    const due = checkpointAfter({ leg: launch.event.leg, straight: terms.straight, drive: record.drive !== null, questions: questions.length > 0, nextLeg });
     checkpointDue = due && !taken(due) ? due : null;
   }
 
@@ -258,15 +319,15 @@ export function view(record: RunRecord): View {
   // A checkpoint with nothing left to launch is over: every finding it showed was dismissed.
   else if (waitingAt && nextLeg !== null) state = 'waiting';
   else if (launch && (!launch.ingested || !complete(launch.event.leg))) state = 'open';
-  else state = planned && nextLeg === null ? 'finished' : 'open';
+  else state = planned && nextLeg === null && checkpointDue === null ? 'finished' : 'open';
 
   const developerNotes = { plan: [] as string[], findings: [] as string[] };
   for (const e of of('developer-note')) developerNotes[e.checkpoint as Checkpoint].push(e.text);
 
   return {
-    key: record.key, terms, repos, ended, plan, remaining, launch, launches, planRefusal, latest, fixRounds, findings,
+    key: record.key, terms, repos, ended, plan, remaining, live, launch, launches, planRefusal, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
-    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
+    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, questions, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
     nextLeg, waitingAt, checkpointDue, state,
   };
 }

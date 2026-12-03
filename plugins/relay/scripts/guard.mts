@@ -29,8 +29,37 @@ const block = (reason: string): Decision => ({ decision: 'block', reason });
 const ours = (agentType: unknown) => typeof agentType === 'string' && agentType.toLowerCase().startsWith(`${PLUGIN}:`);
 
 const PUSH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b/;
-const PR_MERGE = /\bgh\s+pr\s+merge\b/;
-const API_MERGE = /\/pulls\/\d+\/merge\b/;
+// gh takes the repository flag between `pr` and its verb, with its value after a space or an equals sign.
+const PR_FLAGS = String.raw`(?:\s+(?:--?[\w-]+(?:=\S*|\s+(?!-)\S+)?|-R\S+))*`;
+const PR_MERGE = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+merge\b`);
+const PR_READY = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+ready\b`);
+// A pull request merged by whatever names it, and a branch merged into another by the repository's merges endpoint.
+// Read on the text with its quote characters removed, so quoting the endpoint or a variable in it changes nothing.
+const API_MERGE = /\/pulls\/[^/]+\/merge\b|(?:^|[\s\/])repos\/[^/\s]+\/[^/\s]+\/merges\b/;
+// A merge, an auto-merge, a queued merge or a draft made ready, spelled as a GraphQL mutation; all but the draft merge, so an agent is refused them too.
+const GRAPHQL_MERGE = /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b/;
+const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
+// What records the developer's word: a plugin agent never runs it.
+// Read on `script`, where the record's path and a quoted verb survive; the verb follows the path, or a variable that holds it.
+const VERBS = 'note|dismiss|decide|approve-live';
+const DEVELOPER_WORD = new RegExp(`(?:\\brun-record\\.mts["']?|\\bnode\\s+(?:-\\S+\\s+)*["']?\\$\\{?\\w+\\}?["']?)\\s+["']?(${VERBS})["']?(?![\\w-])`);
+// The shell's way to the files only the scripts write (`scriptOwned`): the record file and the gate's results by name or by path below a run.
+const RUN_FILES = /\brecord\.jsonl\b|\bgate[\\/]+(?:round|live)\.|\.relay[\\/]+runs[\\/]+[^\\/\s'"]+[\\/]+gate\b/i;
+// What only reads: a segment of a command that names those files and starts with one of these, without redirecting, writes nothing.
+const READERS = new Set(['cat', 'tail', 'head', 'grep', 'ls', 'wc']);
+// The modules that write them, named by the plugin's own folder or by the variable that holds it, or imported by a relative path from an evaluated script.
+const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const RUN_MODULES = new RegExp(`(?:CLAUDE_PLUGIN_ROOT\\}?|${PLUGIN_ROOT})[\\\\/]+scripts[\\\\/]+run[\\\\/]|(?:\\s-e|\\s-p|--eval|--print|--import|\\bimport\\b|\\brequire\\b)[^\\n]*\\bscripts[\\\\/]+run[\\\\/]`, 'i');
+
+/** Whether a command writes the record or the gate's results, or imports the modules that do. */
+function writesRunFiles(text: string): boolean {
+  if (RUN_MODULES.test(text)) return true;
+  return text.split(/[;&|\n]+/).some((segment) => {
+    if (!RUN_FILES.test(segment)) return false;
+    const [word = ''] = segment.trim().replace(/^(?:\w+=\S*\s+)+/, '').split(/\s+/);
+    return !READERS.has(word) || />/.test(segment.replace(/\d?>&\d/g, '')) || /\$\(|`/.test(segment);
+  });
+}
 const STASH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+stash\b(?!\s+(?:list|show)\b)/;
 const PR_CREATE = /\bgh\s+pr\s+create\b/;
 const GH_API = /\bgh\s+api\b/;
@@ -97,32 +126,124 @@ function guarded(event: any, cwd: string): Decision {
 
 /**
  * What a shell command says, read in one place: `words` is the command a shell runs, with heredoc bodies and quoted
- * words emptied, so a title or a note that says `git push` is not a push; `text` keeps the quotes, for what is only
- * ever spelled inside an argument, such as an API endpoint. A command word is looked for in `words` alone.
+ * words emptied, so a title or a note that says `git push` is not a push; `text` is the command as written, quotes and
+ * heredoc bodies kept, for what is only ever spelled inside an argument or fed to a command, such as an API endpoint
+ * or a GraphQL mutation. A command word is looked for in `words` alone.
  */
-function read(command: string): { words: string; text: string } {
-  const text = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, (heredoc) => heredoc.slice(0, heredoc.indexOf('\n')));
-  return { words: text.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''"), text };
+function read(command: string): { words: string; text: string; script: string } {
+  const bare = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, (heredoc) => heredoc.slice(0, heredoc.indexOf('\n')));
+  const quoted = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
+  // `script` keeps a quoted path to the record's script, a quoted variable and a quoted verb of the developer's word, and empties every other quoted word.
+  const kept = new RegExp(`run-record\\.mts["']$|^["'](?:\\$\\{?\\w+\\}?|${VERBS})["']$`);
+  // A command substitution runs even inside double quotes, so each body is read as a command of its own, after the quoted words of the line are emptied.
+  const source = bare + expansions(bare).bodies.map((body) => ` ; ${body}`).join('');
+  return { words: source.replace(quoted, "''"), text: command, script: source.replace(quoted, (word) => (kept.test(word) ? word : "''")) };
 }
+
+/**
+ * The body of every `$(...)` and backtick substitution a shell runs, nested ones too, found by balancing quotes and parentheses; a single-quoted one is text.
+ * `spans` also holds each `${...}` expansion, as the [from, to) range of every expansion written in the source.
+ */
+function expansions(source: string): { bodies: string[]; spans: [number, number][] } {
+  const found: string[] = [];
+  const spans: [number, number][] = [];
+  const walk = (from: number, mode: 'top' | 'double' | 'paren'): number => {
+    let depth = 0;
+    let i = from;
+    while (i < source.length) {
+      const c = source[i]!;
+      if (c === '\\') { i += 2; continue; }
+      if (mode === 'double') {
+        if (c === '"') return i;
+      } else if (c === "'") {
+        const end = source.indexOf("'", i + 1);
+        i = end < 0 ? source.length : end + 1;
+        continue;
+      } else if (c === '"') {
+        i = walk(i + 1, 'double') + 1;
+        continue;
+      }
+      if (c === '$' && source[i + 1] === '(') {
+        const end = walk(i + 2, 'paren');
+        found.push(source.slice(i + 2, end));
+        spans.push([i, end + 1]);
+        i = end + 1;
+        continue;
+      }
+      if (c === '$' && source[i + 1] === '{') {
+        let level = 1;
+        let end = i + 2;
+        while (end < source.length && level > 0) {
+          if (source[end] === '\\') end++;
+          else if (source[end] === '{') level++;
+          else if (source[end] === '}') level--;
+          end++;
+        }
+        spans.push([i, end]);
+        i += 2;
+        continue;
+      }
+      if (c === '`') {
+        let end = i + 1;
+        while (end < source.length && source[end] !== '`') end += source[end] === '\\' ? 2 : 1;
+        found.push(source.slice(i + 1, end));
+        spans.push([i, end + 1]);
+        i = end + 1;
+        continue;
+      }
+      if (mode === 'paren') {
+        if (c === '(') depth++;
+        else if (c === ')' && depth-- === 0) return i;
+      }
+      i++;
+    }
+    return source.length;
+  };
+  walk(0, 'top');
+  return { bodies: found, spans };
+}
+
+/** The text with every expansion a shell runs replaced by one placeholder word, so a slash inside one does not end the word it sits in. */
+function maskExpansions(text: string): string {
+  let out = '';
+  let at = 0;
+  for (const [from, to] of expansions(text).spans.sort((a, b) => a[0] - b[0])) {
+    if (from < at) continue;
+    out += text.slice(at, from) + 'EXPANSION';
+    at = to;
+  }
+  return out + text.slice(at);
+}
+
+/** A GraphQL call whose query is read from a file or standard input, which the guard cannot see: refused while a run is open, and always to an agent. */
+const fileQuery = (text: string) => /\bgh\s+api\b[^\n]*\bgraphql\b/.test(text) && /(?:^|\s)--input\b|(?:-F|--field)\s*=?\s*["']?\w+=@/.test(text);
 
 const opensPullRequest = ({ words, text }: { words: string; text: string }) =>
   PR_CREATE.test(words) || (GH_API.test(words) && API_PULLS.test(text));
+
+/** Whether a command merges a pull request: `gh pr merge`, the REST endpoint, or a GraphQL mutation among `mutations`. */
+const merges = ({ words, text }: { words: string; text: string }, ...mutations: RegExp[]) =>
+  PR_MERGE.test(words) || (GH_API.test(words) && (API_MERGE.test(maskExpansions(text).replace(/["']/g, '')) || mutations.some((m) => m.test(text)) || fileQuery(text)));
 
 function bash(raw: string, event: any, cwd: string): Decision {
   const said = read(raw);
   const command = said.words;
   if (ours(event.agent_type)) {
     if (PUSH.test(command)) return deny('Only the session that conducts the run pushes: leave the commit in the worktree.');
-    if (PR_MERGE.test(command) || (GH_API.test(command) && API_MERGE.test(said.text))) return deny('Nothing in a relay run merges a pull request: a person does.');
+    if (merges(said, GRAPHQL_MERGE)) return deny('Nothing in a relay run merges a pull request: a person does.');
+    if (writesRunFiles(said.text)) return deny('A run\'s record and the gate\'s results are written only by `run-record.mts` and `gate.mts`: a plugin agent never writes them through the shell nor imports the modules that do, since that would record the developer\'s word.');
+    const word = DEVELOPER_WORD.exec(said.script);
+    if (word) return deny(`\`run-record.mts ${word[1]}\` records the developer's word: a plugin agent never runs it, and the question stays with the person.`);
     if (STASH.test(command)) return deny('The stash is shared by every worktree of the checkout: commit the work instead, or leave it in the worktree.');
     return null;
   }
-  if (!PUSH.test(command) && !opensPullRequest(said)) return null;
+  if (!PUSH.test(command) && !opensPullRequest(said) && !merges(said, GRAPHQL_MERGE, GRAPHQL_READY) && !PR_READY.test(command)) return null;
   // Which run a command belongs to cannot be read from its text, so every open run below the session holds it.
   const open = openRuns(cwd);
   if (!open.length) return null;
   const keys = open.map((r) => r.key);
-  return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} --title "<title>" <repo>=<body file>...\`, which refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.`);
+  const merging = merges(said, GRAPHQL_MERGE, GRAPHQL_READY) || PR_READY.test(command);
+  return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} --title "<title>" <repo>=<body file>...\`, which refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.${merging ? ' A session merges nothing and marks nothing ready while a run is open: a person merges the published pull request.' : ''}`);
 }
 
 function held(event: any, cwd: string): Decision {

@@ -11,11 +11,14 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CONTRACT_FILE, STARTER, matches, plan, read, type Contract, type Planned } from './gate/contract.mts';
+import { probe } from './live.mts';
+import { design } from './resolver.mts';
 import { GitFailure, git } from './run/git.mts';
 import { FormatRefused, baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
 import { byConvention, notNeeded, triageOf } from './run/rules/triage.mts';
 import { sideOf } from './run/rules/fault.mts';
 import { seal, tree } from './run/seal.mts';
+import { cutDetached, remove } from './run/workspace.mts';
 
 export interface StepResult { repo: string; step: string; subsystem?: string; command: string; exit: number; seconds: number; log: string }
 export interface Round {
@@ -64,16 +67,11 @@ function runUntilRed(cwd: string, steps: Planned[], repo: string, logOf: (planne
 /** Whether the base is red by the same step, or before it: the steps run again in a worktree of the base. */
 function redOnBase(record: RunRecord, round: number, repo: Repo, steps: Planned[]): boolean {
   const worktree = baseWorktree(record.folder, round, repo.name);
-  // A round killed while its steps ran on the base leaves this worktree behind, and the retry has the same number.
-  if (fs.existsSync(worktree)) {
-    fs.rmSync(worktree, { recursive: true, force: true });
-    git(repo.worktree, ['worktree', 'prune']);
-  }
-  git(repo.worktree, ['worktree', 'add', '--detach', '-f', worktree, repo.base]);
+  cutDetached(repo.worktree, worktree, repo.base);
   try {
     return runUntilRed(worktree, steps, repo.name, (planned, i) => stepLog(record.folder, round, `${repo.name}.base.${i}-${planned.step}`)).at(-1)!.exit !== 0;
   } finally {
-    git(repo.worktree, ['worktree', 'remove', '--force', worktree]);
+    remove(worktree, true);
   }
 }
 
@@ -132,7 +130,7 @@ export function preflight(checkouts: string[]): { checkout: string; problems: st
   });
 }
 
-const USAGE = 'usage: gate.mts preflight <checkout>... | round <key> | starter\n';
+const USAGE = 'usage: gate.mts preflight [--brief <file>] <checkout>... | round <key> | starter\n';
 
 export function main(argv: string[], cwd = process.cwd()): number {
   const [command, ...rest] = argv;
@@ -142,12 +140,23 @@ export function main(argv: string[], cwd = process.cwd()): number {
     return 0;
   }
   if (command === 'preflight' && rest.length) {
-    const results = preflight(rest.map((checkout) => path.resolve(cwd, checkout)));
+    const at = rest.indexOf('--brief');
+    const brief = at < 0 ? undefined : rest.splice(at, 2)[1];
+    if ((at >= 0 && !brief) || !rest.length) {
+      process.stderr.write(USAGE);
+      return 2;
+    }
+    const checkouts = rest.map((checkout) => path.resolve(cwd, checkout));
+    const results = preflight(checkouts);
+    const lines = brief ? design(fs.readFileSync(path.resolve(cwd, brief), 'utf-8')).live : [];
+    const live = probe(checkouts, lines);
     const failed = results.filter((r) => r.problems.length);
     for (const r of failed) out(`${r.checkout}:\n${r.problems.map((p) => `- ${p}`).join('\n')}`);
+    if (live.problems.length) out(`live checks:\n${live.problems.map((p) => `- ${p}`).join('\n')}`);
+    if (live.notices.length) out(`not needed by this ticket:\n${live.notices.map((p) => `- ${p}`).join('\n')}`);
     if (failed.some((r) => r.starter)) out(`\nA ${CONTRACT_FILE} to start from, for the repository's root:\n${STARTER}`);
-    if (!failed.length) out('Every contract can be run.');
-    return failed.length ? 1 : 0;
+    if (!failed.length && !live.problems.length) out('Every contract can be run.');
+    return failed.length || live.problems.length ? 1 : 0;
   }
   if (command === 'round' && rest[0]) {
     try {

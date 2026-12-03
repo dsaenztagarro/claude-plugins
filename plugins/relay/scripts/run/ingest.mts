@@ -14,10 +14,11 @@ import fs from 'node:fs';
 import { SCHEMAS, conforms, planProblems } from './answer-contract.mts';
 import { LOCATION } from './findings.mts';
 import { Refused } from './lifecycle.mts';
-import { MAX_NOTES, NODE_RECHECKER, PLUGIN, WORKFLOW, isCheckNode } from './model.mts';
+import { MAX_NOTES, NODE_RECHECKER, PLUGIN, isCheckNode } from './model.mts';
 import { agentTypeOf, parseLabel, placeOf, type Label } from './labels.mts';
 import type { Event, RunRecord } from './record.mts';
 import { blocking } from './rules/blocking.mts';
+import { describeRed } from './rules/live.mts';
 import { gateResult, remainingNodes, view } from './view.mts';
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
@@ -26,19 +27,22 @@ const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
 /** A script's identity whatever line endings a checkout gave it. */
 export const scriptHash = (text: string) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
 
+/** A workflow this plugin ships: the name it is started by, and the bundled file that name stands for. */
+export interface Workflow { name: string; file: string }
+
 /**
- * Why the latest launch cannot be trusted, or null. The workflow that ran must be the one this plugin ships,
- * started with the arguments the record printed: a script edited on the way, or arguments changed by hand,
+ * Why the latest launch cannot be trusted, or null. The workflow that ran must be the one handed, which the plugin
+ * ships, started with the arguments the record printed: a script edited on the way, or arguments changed by hand,
  * would decide the run's order outside the record.
  */
-export function vouch(record: RunRecord, shipped: string): string | null {
+export function vouch(record: RunRecord, workflow: Workflow): string | null {
   const last = view(record).launch;
   if (!last) return 'no launch is recorded: `run-record.mts args` prints one';
   const started = last.started;
   if (!started) return `no workflow was started with launch ${last.event.id}`;
-  const named = started.name === `${PLUGIN}:${WORKFLOW}`;
-  const same = typeof started.sha256 === 'string' && fs.existsSync(shipped) && started.sha256 === scriptHash(fs.readFileSync(shipped, 'utf-8'));
-  if (!named && !same) return `launch ${last.event.id} ran a script that is not the ${PLUGIN}:${WORKFLOW} this plugin ships`;
+  const named = started.name === workflow.name;
+  const same = typeof started.sha256 === 'string' && fs.existsSync(workflow.file) && started.sha256 === scriptHash(fs.readFileSync(workflow.file, 'utf-8'));
+  if (!named && !same) return `launch ${last.event.id} ran a script that is not the ${workflow.name} this plugin ships`;
   if (canonical(started.args) !== canonical(last.event.args)) return `launch ${last.event.id} was started with arguments other than the ones the record printed`;
   return null;
 }
@@ -68,8 +72,8 @@ function answers(record: RunRecord, launch: Event): { taken: Answer[]; refused: 
 
 export interface Ingested { took: string[]; refused: string[]; unfinished: string[] }
 
-export function ingest(record: RunRecord, shipped: string): Ingested {
-  const refusal = vouch(record, shipped);
+export function ingest(record: RunRecord, workflow: Workflow): Ingested {
+  const refusal = vouch(record, workflow);
   if (refusal) throw new Refused(refusal);
   const launch = view(record).launch!.event;
   const { taken, refused } = answers(record, launch);
@@ -111,6 +115,18 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
       }
       case 'check': {
         const node = parts.node!;
+        if (node === 'live') {
+          // A live finding is what a recorded run shows, never what the agent says of it: one per line red by its change that has none open.
+          const v = view(record);
+          v.live.red.filter((line) => !v.findings.some((f) => f.open && f.line === line.id)).forEach((line, index) => {
+            const id = `F${++count}`;
+            const place = placeOf({ node, agent: parts.agent!, repo: parts.repo!, index });
+            record.append('finding', { id, place, launch: launch.id, node, agent: parts.agent, repo: parts.repo, severity: 'high', where: `live line ${line.id}`, what: describeRed(line, v.live.runs[line.id]!, record.pass().findLast((e) => e.event === 'live-ran' && e.line === line.id)!.n), line: line.id });
+            record.append('verdict', { id, verdict: 'holds' });
+          });
+          record.append('checked', { node, agent: parts.agent, repo: parts.repo });
+          break;
+        }
         const fresh: any[] = [...(out.findings ?? [])];
         const low = [...fresh.filter((f) => !blocking(f)), ...(out.notes ?? [])];
         fresh.forEach((f, index) => {
@@ -140,7 +156,11 @@ export function ingest(record: RunRecord, shipped: string): Ingested {
       case 'recheck': {
         for (const a of out.answers) {
           if (handed.get(a.id) !== parts.node) continue;
-          record.append('recheck', { id: a.id, node: parts.node, round: Number(parts.round), status: a.status });
+          // A live line is fixed when its recorded run on the current commit passes, whatever the agent says.
+          const v = view(record);
+          const line = v.findings.find((f) => f.id === a.id)?.line;
+          const status = parts.node === 'live' ? (line !== undefined && v.live.state[line] === 'green' ? 'fixed' : 'open') : a.status;
+          record.append('recheck', { id: a.id, node: parts.node, round: Number(parts.round), status });
         }
         break;
       }
