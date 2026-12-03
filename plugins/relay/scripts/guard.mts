@@ -54,6 +54,8 @@ const DEVELOPER_WORD = new RegExp(`(?:\\brun-record\\.mts["']?|\\bnode\\s+(?:-\\
 const RUN_FILES = /\brecord\.jsonl\b|\bgate[\\/]+(?:round|live)\.|\.relay[\\/]+runs[\\/]+[^\\/\s'"]+[\\/]+gate\b|\.relay[\\/]+drives[\\/]+[^\\/\s'"]+[\\/]+results\b/i;
 // What only reads: a segment of a command that names those files and starts with one of these, without redirecting, writes nothing.
 const READERS = new Set(['cat', 'tail', 'head', 'grep', 'ls', 'wc', 'jq']);
+// `--body-file <path>` hands a file to the tracker to read: the drive prints its bodies under results for exactly that.
+const BODY_FILE = /--body-file(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)/g;
 // The modules that write them, named by the plugin's own folder or by the variable that holds it, or imported by a relative path from an evaluated script.
 const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const RUN_MODULES = new RegExp(`(?:CLAUDE_PLUGIN_ROOT\\}?|${PLUGIN_ROOT})[\\\\/]+scripts[\\\\/]+run[\\\\/]|(?:\\s-e|\\s-p|--eval|--print|--import|\\bimport\\b|\\brequire\\b)[^\\n]*\\bscripts[\\\\/]+run[\\\\/]`, 'i');
@@ -62,7 +64,7 @@ const RUN_MODULES = new RegExp(`(?:CLAUDE_PLUGIN_ROOT\\}?|${PLUGIN_ROOT})[\\\\/]
 function writesRunFiles(text: string): boolean {
   if (RUN_MODULES.test(text)) return true;
   return text.split(/[;&|\n]+/).some((segment) => {
-    if (!RUN_FILES.test(segment)) return false;
+    if (!RUN_FILES.test(segment.replace(BODY_FILE, '--body-file'))) return false;
     const [word = ''] = segment.trim().replace(/^(?:\w+=\S*\s+)+/, '').split(/\s+/);
     return !READERS.has(word) || />/.test(segment.replace(/\d?>&\d/g, '')) || /\$\(|`/.test(segment);
   });
