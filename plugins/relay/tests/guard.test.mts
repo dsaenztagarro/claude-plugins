@@ -533,6 +533,10 @@ describe('a drive is open', () => {
         expect(said(d, command), command).toBeNull();
       }
     }
+    for (const command of [`V=merge; node ${script} $V x`, `V=merge; node ${script} "$V" x`, `node "${script}" 'retry' x`, `node ${script} --x merge`, `R=${script}; node $R $V x`, `R=${script}; node "$R" --x merge`, `node ${script} "$(echo merge)" x`]) {
+      expect(said(d, command, AGENT), command).toMatch(/^`drive\.mts [^`]*` changes the drive/);
+      expect(said(d, command), command).toBeNull();
+    }
     for (const verb of ['next', 'status', 'signals', 'estimate']) {
       for (const command of [`node ${script} ${verb} ${ROADMAP}`, `node "${script}" '${verb}' x`, `R=${script}; node "$R" ${verb} x`]) expect(said(d, command, AGENT), command).toBeNull();
     }

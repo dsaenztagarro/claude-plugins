@@ -47,7 +47,8 @@ const VERBS = 'note|dismiss|decide|approve-live';
 // The drive's verbs, all of which a plugin agent is refused but the ones that write nothing.
 const DRIVE_VERBS = 'start|sync|estimate|next|run|approve|merge|epic-pr|merge-epic|signals|stop|resume|end|status|args|ingest|design-body|decisions-body|posted';
 const DRIVE_READ_ONLY = new Set(['next', 'status', 'signals', 'estimate']);
-const DRIVE_VERB = /(?:\bdrive\.mts["']?|\bnode\s+(?:-\S+\s+)*["']?\$\{?\w+\}?["']?)\s+["']?([a-z][\w-]*)["']?(?![\w-])/g;
+// The word after the drive's script, or after a variable run by node: only a verb spelled out that reads is let through.
+const DRIVE_WORD = /(?:\bdrive\.mts["']?|\bnode\s+(?:-\S+\s+)*["']?\$\{?\w+\}?["']?)[ \t]+([^\s;&|]+)/g;
 const DEVELOPER_WORD = new RegExp(`(?:\\brun-record\\.mts["']?|\\bnode\\s+(?:-\\S+\\s+)*["']?\\$\\{?\\w+\\}?["']?)\\s+["']?(${VERBS})["']?(?![\\w-])`);
 // The shell's way to the files only the scripts write (`scriptOwned`): the record file and the gate's results by name or by path below a run.
 const RUN_FILES = /\brecord\.jsonl\b|\bgate[\\/]+(?:round|live)\.|\.relay[\\/]+runs[\\/]+[^\\/\s'"]+[\\/]+gate\b|\.relay[\\/]+drives[\\/]+[^\\/\s'"]+[\\/]+results\b/i;
@@ -238,8 +239,8 @@ function bash(raw: string, event: any, cwd: string): Decision {
     if (PUSH.test(command)) return deny('Only the session that conducts the run pushes: leave the commit in the worktree.');
     if (merges(said, GRAPHQL_MERGE)) return deny('Nothing in a relay run merges a pull request: a person does.');
     if (writesRunFiles(said.text)) return deny('A run\'s record and the gate\'s results are written only by `run-record.mts` and `gate.mts`: a plugin agent never writes them through the shell nor imports the modules that do, since that would record the developer\'s word.');
-    const driving = /\bdrive\.mts\b/.test(said.script) ? [...said.script.matchAll(DRIVE_VERB)].find((m) => !DRIVE_READ_ONLY.has(m[1]!)) : undefined;
-    if (driving) return deny(`\`drive.mts ${driving[1]}\` changes the drive: a plugin agent runs only \`next\`, \`status\`, \`signals\` and \`estimate\`.`);
+    const driving = /\bdrive\.mts\b/.test(said.script) ? [...said.script.matchAll(DRIVE_WORD)].find((m) => !DRIVE_READ_ONLY.has(m[1]!.replace(/^(["'])(.*)\1$/, '$2'))) : undefined;
+    if (driving) return deny(`\`drive.mts ${driving[1]!.replace(/["']/g, '')}\` changes the drive: a plugin agent runs only \`next\`, \`status\`, \`signals\` and \`estimate\`, each spelled out as the first word after the script.`);
     const word = DEVELOPER_WORD.exec(said.script);
     if (word) return deny(`\`run-record.mts ${word[1]}\` records the developer's word: a plugin agent never runs it, and the question stays with the person.`);
     if (STASH.test(command)) return deny('The stash is shared by every worktree of the checkout: commit the work instead, or leave it in the worktree.');
