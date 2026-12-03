@@ -7,6 +7,8 @@
 // the fix rounds. Unless it runs straight, it stops after each of the first
 // two, at a checkpoint only a new launch leaves.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { design } from '../resolver.mts';
 import { stillOpen } from './findings.mts';
 import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWord, type By, type Checkpoint, type Leg } from './model.mts';
 import type { RunRecord } from './record.mts';
@@ -68,8 +70,13 @@ const handed = (f: Finding) => ({ id: f.id, node: f.node, agent: f.agent, repo: 
  * resumed only in the session that started it.
  */
 export function args(record: RunRecord, scripts: string): Record<string, unknown> {
-  const v = view(record);
+  let v = view(record);
   if (v.ended) throw new Refused(`${record.key} is ${v.ended}`);
+  if (!v.live.recorded && fs.existsSync(record.paths.brief)) {
+    const { live, openPoints } = design(fs.readFileSync(record.paths.brief, 'utf-8'));
+    record.append('live-lines', { lines: live, open: openPoints });
+    v = view(record);
+  }
   const last = v.launch;
   if (last && !last.ingested && !last.started) return last.event.args;
   if (last && !last.ingested) throw new Refused(`launch ${last.event.id} has not been ingested: \`run-record.mts ingest ${shellWord(record.key)}\` first`);
@@ -95,6 +102,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     plan: v.plan,
     remaining: { steps: remaining.steps, gate: remaining.gate, checks: remaining.checks, verify: remaining.verify.map(handed) },
     findings: v.fixable().map(handed),
+    live: v.live.lines,
     gate: v.latest ? { round: v.latest.round, green: v.latest.green, redOnChange: v.redOnChange } : null,
     counters: {
       gateRound: record.roundsEver(),
@@ -118,7 +126,8 @@ export function gateOnHead(record: RunRecord, heads: Record<string, string>): bo
 export function publicationOf(record: RunRecord, heads: Record<string, string>): Publication {
   const v = view(record);
   const gate = v.latest && { onHead: gateOnHead(record, heads), green: v.latest.green, redOnChange: v.redOnChange };
-  return publication(gate, v.roundFacts(GATE_LOOP), v.terms.rounds);
+  const live = { red: v.live.red.length + v.live.environment.length > 0, mayFix: v.nodesToFix.includes('live') };
+  return publication(gate, v.roundFacts(GATE_LOOP), v.terms.rounds, live);
 }
 
 /** Why a worktree of the run may not be pushed yet, or null. */
@@ -126,6 +135,7 @@ export function pushRefusal(record: RunRecord, heads: Record<string, string>): s
   const { publish, why } = publicationOf(record, heads);
   if (publish !== 'wait') return null;
   if (why === 'not-on-head') return `the gate has not run on HEAD: \`gate.mts round ${shellWord(record.key)}\` first`;
+  if (why === 'live-red') return `a live line is red and ${roundsLeftOf(view(record).rounds('live'), view(record).terms.rounds)} of its fix rounds are left: ${lowerFirst(next(record))}`;
   const v = view(record);
   return `the gate is red and ${roundsLeftOf(v.rounds(GATE_LOOP), v.terms.rounds)} of its fix rounds are left: ${lowerFirst(next(record))}`;
 }
@@ -151,6 +161,8 @@ export function closeProblems(record: RunRecord, text: string, heads: Record<str
   // A gate still red once its rounds are spent publishes, but never unsaid: each red step is named for the reader.
   const red = [...(v.latest?.problems ?? []), ...(v.latest?.environment ?? [])];
   const unsaid = red.filter((s) => !namesStep(text, s)).map((s) => `${s.repo} ${s.step}`);
+  const unsaidLive = v.live.environment.filter((e) => !new RegExp(word(e.line.id)).test(text)).map((e) => e.line.id);
+  if (v.state === 'finished' && unsaidLive.length) problems.push(`a live line is red by its environment and not named under Still open: ${unsaidLive.join(' ')}`);
   if (v.state === 'finished' && unsaid.length) problems.push(`the gate is red and not named under Still open: ${unsaid.join(', ')}`);
   return problems;
 }

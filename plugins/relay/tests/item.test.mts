@@ -76,7 +76,7 @@ test('build refuses a ticket with no signed-off design and names relay:design, w
     await expect(resolve(ticket, at('build'))).rejects.toThrow(`${ticket} has no signed-off design: /relay:design ${ticket} writes one, and a person signs it off`);
     expect(await resolve(ticket, at('design'))).toMatchObject({ design: { signedOff: null } });
   }
-  expect(design(REMOTE['acme/api#13']!.body!)).toEqual({ signedOff: null, kind: 'story' });
+  expect(design(REMOTE['acme/api#13']!.body!)).toEqual({ signedOff: null, kind: 'story', live: [], openPoints: [] });
 });
 
 test('a pull request, an epic or a closed ticket is refused, naming the relay command that applies', async () => {

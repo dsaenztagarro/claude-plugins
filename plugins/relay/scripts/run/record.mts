@@ -37,6 +37,7 @@ export const layout = (folder: string): Layout => ({
 });
 
 export const roundFile = (folder: string, round: number) => path.join(layout(folder).gate, `round.${round}.json`);
+export const liveFile = (folder: string, n: number) => path.join(layout(folder).gate, `live.${n}.json`);
 export const stepLog = (folder: string, round: number, name: string) => path.join(layout(folder).gate, `round.${round}.${name}.log`);
 export const baseWorktree = (folder: string, round: number, repo: string) => path.join(layout(folder).gate, `base.${round}.${repo}`);
 
@@ -158,6 +159,11 @@ export class RunRecord {
    */
   roundsEver(): number {
     return this.events.filter((e) => e.event === 'gate-ran').length;
+  }
+
+  /** How many live runs the whole record holds, every pass included, so a run's file is never overwritten. */
+  liveRunsEver(): number {
+    return this.events.filter((e) => e.event === 'live-ran').length;
   }
 
   ended(): 'closed' | 'abandoned' | null {

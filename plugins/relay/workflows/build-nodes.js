@@ -19,7 +19,7 @@ let __result;
 var PLUGIN = "relay";
 var shellWord = (word) => /^[\w.,:/@%+=-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 var ROUNDS_CAP = 9;
-var CHECK_NODES = ["review", "judge", "prove"];
+var CHECK_NODES = ["review", "judge", "prove", "live"];
 var ORDER = ["clone", "plan", "implement", "verify", ...CHECK_NODES, "publish"];
 var LEGS = ["plan", "build", "fix"];
 var LEG_NODES = {
@@ -30,9 +30,10 @@ var LEG_NODES = {
 var NODE_AGENTS = {
   review: ["reviewer", "rules", "security"],
   judge: ["judge"],
-  prove: ["prover"]
+  prove: ["prover"],
+  live: ["live-checker"]
 };
-var NODE_RECHECKER = { review: "reviewer", judge: "judge", prove: "prover" };
+var NODE_RECHECKER = { review: "reviewer", judge: "judge", prove: "prover", live: "live-checker" };
 var PER_REPOSITORY = ["reviewer"];
 var ALL_REPOSITORIES = "all";
 var SEVERITIES = ["high", "medium", "low"];
@@ -67,7 +68,8 @@ var placeOf = (parts) => [parts.node, parts.agent, parts.repo, parts.index].join
 
 // ../../scripts/run/rules/triage.mts
 var isNeeded = (triage, agent2) => triage?.[agent2]?.needed !== false;
-function dispatches(node, repos, triage) {
+function dispatches(node, repos, triage, live = false) {
+  if (node === "live" && !live) return [];
   return NODE_AGENTS[node].filter((agent2) => isNeeded(triage, agent2)).flatMap((agent2) => (PER_REPOSITORY.includes(agent2) ? repos : [ALL_REPOSITORIES]).map((repo) => ({ agent: agent2, repo })));
 }
 var triageFrom = (notNeededAgents) => Object.fromEntries(notNeededAgents.map((agent2) => [agent2, { needed: false, why: "the gate round found nothing for it to check" }]));
@@ -111,6 +113,7 @@ var CHECKS = {
   paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text(v[k])),
   plan: (v, all) => v === null ? all.leg === "plan" : object(v) && Array.isArray(v.steps),
   findings: (v) => handed(v),
+  live: (v) => Array.isArray(v) && v.every((l) => object(l) && text(l.id) && text(l.title) && Array.isArray(l.run)),
   remaining: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === "boolean" && texts(v.checks) && handed(v.verify),
   gate: (v) => v === null || object(v) && count(v.round) && typeof v.green === "boolean" && typeof v.redOnChange === "boolean",
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && LOOPS.every((n) => count(v.rounds[n])) && object(v.last) && LOOPS.every((n) => object(v.last[n]) && known(v.last[n].moved) && known(v.last[n].progress)),
@@ -177,7 +180,13 @@ var fixGate = (args2, label, round) => lines(
   args2.notes.fix.length > 0 && `The developer's notes for the fixer:
 ${list(args2.notes.fix)}`
 );
-var check = (args2, label, node, repo) => lines(
+var liveRun = (args2, line) => `${line.id}, ${line.title}: cd "${args2.folder}" && node "${args2.scripts}/live.mts" run ${shellWord(args2.key)} ${line.id}`;
+var check = (args2, label, node, repo) => node === "live" ? lines(
+  header(args2, label),
+  `Run each live line of the design once, with the Bash tool's longest timeout (600000), and answer only from the JSON each run printed:
+${list(args2.live.map((line) => liveRun(args2, line)))}`,
+  "The record reads each run from the file `live.mts` wrote; report no finding of your own, and say in notRun any line that printed no JSON."
+) : lines(
   header(args2, label),
   `The ticket and its signed-off design: ${args2.paths.brief}.`,
   worktrees(args2),
@@ -202,6 +211,8 @@ ${list(args2.notes.fix)}`
 var recheck = (args2, label, node, handed2) => lines(
   header(args2, label),
   worktrees(args2),
+  node === "live" && `Run again each live line the findings name, as above, so that the record has its run on this commit:
+${list(args2.live.map((line) => liveRun(args2, line)))}`,
   `A fixer has just worked on these findings of the ${node} node. Say of each, by id, whether the code now fixes it or it is still open:
 ${findings(handed2)}`
 );
@@ -210,7 +221,7 @@ ${findings(handed2)}`
 var recheckerOf = (finding) => (isCheckNode(finding.node) ? NODE_RECHECKER[finding.node] : void 0) ?? finding.agent;
 async function check2(l, dispatched) {
   const answers = await l.all(dispatched.map((d) => () => l.ask("check", d, (label) => check(l.args, label, d.node, d.repo), "Check")), "the checks");
-  return dispatched.flatMap((d, k) => (answers[k].findings ?? []).flatMap((f, index) => blocking(f) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
+  return dispatched.flatMap((d, k) => d.node === "live" ? [] : (answers[k].findings ?? []).flatMap((f, index) => blocking(f) ? [{ place: placeOf({ ...d, index }), ...d, severity: f.severity, where: f.where, what: f.what }] : []));
 }
 async function verdicts(l, fresh, pass) {
   if (!fresh.length) return;
@@ -267,6 +278,10 @@ async function fixRounds(l) {
 async function proveAgain(l) {
   if (!proofStale(PROVED_BEFORE_LAUNCH, l.movedAt)) return;
   await verdicts(l, await check2(l, dispatches("prove", l.repos).map((d) => ({ node: "prove", ...d }))), 2);
+}
+async function liveAgain(l) {
+  if (!l.args.live.length || !proofStale(PROVED_BEFORE_LAUNCH, l.movedAt)) return;
+  await check2(l, dispatches("live", l.repos, void 0, true).map((d) => ({ node: "live", ...d })));
 }
 
 // ../../scripts/run/answer-contract.mts
@@ -490,6 +505,7 @@ async function fixLeg(l) {
   await fixRounds(l);
   await gateRounds(l);
   await proveAgain(l);
+  await liveAgain(l);
 }
 var LEGS2 = { plan: plan3, build: buildLeg, fix: fixLeg };
 async function run(raw, rt) {

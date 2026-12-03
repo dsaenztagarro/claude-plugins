@@ -11,13 +11,14 @@
 import fs from 'node:fs';
 import { CHECK_NODES, isCheckNode, type Checkpoint, type Kind, type Leg } from './model.mts';
 import { labelOf } from './labels.mts';
-import { roundFile, type Event, type Repo, type RunRecord } from './record.mts';
+import { liveFile, roundFile, type Event, type Repo, type RunRecord } from './record.mts';
 import { fixable as isFixable } from './rules/blocking.mts';
 import { checkpointAfter } from './rules/checkpoint.mts';
 import { dispatches, triageOf, type Triage } from './rules/triage.mts';
 import { complete as legComplete, gateRemains, remainingNodes, remainingOf, triageFor, type Remaining as RemainingOf } from './rules/remaining.mts';
 import { proofStale } from './rules/proof.mts';
 import { redOnChange } from './rules/fault.mts';
+import { lineState, type Fault, type LineState, type LiveLine, type LiveRun } from './rules/live.mts';
 import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type LastRound, type RoundFacts } from './rules/rounds.mts';
 
 export { remainingNodes };
@@ -35,6 +36,26 @@ export interface Finding {
   /** What the developer or the decider decided of the question; the finding then stands as upheld, and the fixer is handed it. */
   decision?: string;
   dismissed?: string;
+  /** The live line it was raised for, when it came from the live node. */
+  line?: string;
+}
+
+/** What the live node reads of the pass: the lines the record took from the brief, and where each stands on the code as the gate last ran it. */
+export interface Live {
+  /** Whether the lines were taken from the brief: they are taken once, before the first launch. */
+  recorded: boolean;
+  lines: LiveLine[];
+  /** Checks of the design that lack an oracle or a command: open points, never live checks. */
+  openPoints: string[];
+  state: Record<string, LineState>;
+  /** The latest recorded run of each line, whichever commit it ran on. */
+  runs: Record<string, LiveRun | null>;
+  /** Lines red by their change: a fixer's to mend. */
+  red: LiveLine[];
+  /** Lines red by their environment: no fixer is sent. */
+  environment: { line: LiveLine; fault: Fault }[];
+  /** Every line has a run on the commit the gate last ran on. */
+  settled: boolean;
 }
 
 /** A gate round as the gate wrote it, and where in the pass it ran. */
@@ -74,6 +95,7 @@ export interface View {
   plan: { summary: string; steps: unknown[]; why?: string } | null;
   /** What remains of the build leg. */
   remaining: Remaining;
+  live: Live;
   launch: Launch | null;
   /** Every launch of the pass, in order, with when it was printed, started and ingested. */
   launches: LaunchTimes[];
@@ -124,6 +146,15 @@ export function gateResult(record: RunRecord, round: number): Record<string, any
   }
 }
 
+/** The result `live.mts` wrote for a run, or null when it wrote none. */
+export function liveResult(record: RunRecord, n: number): LiveRun | null {
+  try {
+    return JSON.parse(fs.readFileSync(liveFile(record.folder, n), 'utf-8'));
+  } catch {
+    return null;
+  }
+}
+
 export function view(record: RunRecord): View {
   const pass = record.pass();
   const of = (event: string) => pass.filter((e) => e.event === event);
@@ -139,6 +170,20 @@ export function view(record: RunRecord): View {
   });
   const lastRan = ran.at(-1);
   const latest = lastRan ? rounds.find((r) => r.at === lastRan.index) ?? null : null;
+
+  const liveFact = last('live-lines');
+  const liveLines: LiveLine[] = liveFact?.lines ?? [];
+  const liveRuns = Object.fromEntries(liveLines.map((l) => {
+    const ran = of('live-ran').findLast((e) => e.line === l.id);
+    return [l.id, ran ? liveResult(record, ran.n) : null];
+  }));
+  const liveState = Object.fromEntries(liveLines.map((l) => [l.id, lineState(l, liveRuns[l.id]!, latest?.heads ?? null)]));
+  const live: Live = {
+    recorded: liveFact !== undefined, lines: liveLines, openPoints: liveFact?.open ?? [], state: liveState, runs: liveRuns,
+    red: liveLines.filter((l) => liveState[l.id] === 'red'),
+    environment: liveLines.filter((l) => liveState[l.id] === 'environment').map((line) => ({ line, fault: liveRuns[line.id]!.fault! })),
+    settled: liveLines.every((l) => liveState[l.id] !== 'none'),
+  };
 
   const fixRounds: FixRound[] = of('fix-round').map((e) => {
     const answered = pass.findLastIndex((a) => a.event === 'answer' && a.output?.label === labelOf('fix', { node: e.node, round: e.round }));
@@ -165,6 +210,7 @@ export function view(record: RunRecord): View {
       ...(decision === undefined ? {} : { decision }),
       ...(open && upheld === 'needs-design' ? { question: verdict!.question as string } : {}),
       ...(dismissed.has(e.id) ? { dismissed: dismissed.get(e.id) } : {}),
+      ...(e.line ? { line: e.line as string } : {}),
     };
   });
   const openOf = (node?: string) => findings.filter((f) => f.open && (node === undefined || f.node === node));
@@ -194,7 +240,7 @@ export function view(record: RunRecord): View {
   const movedAt = fixRounds.filter((f) => f.moved === true).map(fixAnswerAt);
   const checked = of('checked').filter((e) => {
     const answered = answeredAt(labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }), e);
-    return answered > changed && !(e.node === 'prove' && proofStale(answered, movedAt));
+    return answered > changed && !(e.node === 'prove' && proofStale(answered, movedAt)) && !(e.node === 'live' && !live.settled);
   });
   const steps: number[] = plan ? plan.steps.map((_: unknown, i: number) => i).filter((i: number) => !done.has(i)) : [];
   const implemented = plan !== null && plan.steps.length > 0 && steps.length === 0;
@@ -206,13 +252,13 @@ export function view(record: RunRecord): View {
     if (node === 'plan') return plan !== null;
     if (node === 'implement') return implemented;
     if (node === 'verify') return gated;
-    if (isCheckNode(node)) return dispatches(node, repoNames, triage).every((d) => checked.some((e) => e.node === node && e.agent === d.agent && e.repo === d.repo));
+    if (isCheckNode(node)) return dispatches(node, repoNames, triage, liveLines.length > 0).every((d) => checked.some((e) => e.node === node && e.agent === d.agent && e.repo === d.repo));
     return false;
   };
   const remaining = remainingOf({
     steps,
     gatedSinceChange: gated,
-    needed: CHECK_NODES.flatMap((node) => dispatches(node, repoNames, triage).map((d) => labelOf('check', { node, ...d }))),
+    needed: CHECK_NODES.flatMap((node) => dispatches(node, repoNames, triage, liveLines.length > 0).map((d) => labelOf('check', { node, ...d }))),
     answered: new Set(checked.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }))),
     findings,
   });
@@ -275,7 +321,7 @@ export function view(record: RunRecord): View {
   for (const e of of('developer-note')) developerNotes[e.checkpoint as Checkpoint].push(e.text);
 
   return {
-    key: record.key, terms, repos, ended, plan, remaining, launch, launches, planRefusal, latest, fixRounds, findings,
+    key: record.key, terms, repos, ended, plan, remaining, live, launch, launches, planRefusal, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
     developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, questions, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
     nextLeg, waitingAt, checkpointDue, state,

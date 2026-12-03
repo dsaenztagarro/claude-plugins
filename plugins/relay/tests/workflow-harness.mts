@@ -99,7 +99,7 @@ export async function leg(r: Run, answerer: Answerer) {
 }
 
 /** Every loop before its first fix round: nothing is known of a last round. */
-export const NO_ROUNDS = { verify: NO_ROUND, review: NO_ROUND, judge: NO_ROUND, prove: NO_ROUND };
+export const NO_ROUNDS = { verify: NO_ROUND, review: NO_ROUND, judge: NO_ROUND, prove: NO_ROUND, live: NO_ROUND };
 
 /** Arguments of a launch as the record prints them, for a run that is not on disk. */
 export function argsFor(overrides: Partial<Args> = {}): Args {
@@ -108,8 +108,8 @@ export function argsFor(overrides: Partial<Args> = {}): Args {
     folder: '/runs/12', scripts: '/plugin/scripts',
     repos: [{ name: 'api', worktree: '/runs/12/ws/api', base: 'b0' }],
     paths: { brief: '/runs/12/brief', plan: '/runs/12/plan', gate: '/runs/12/gate', ws: '/runs/12/ws' },
-    plan: null, remaining: { steps: [], gate: false, checks: [], verify: [] }, findings: [], gate: null,
-    counters: { gateRound: 0, rounds: { verify: 0, review: 0, judge: 0, prove: 0 }, last: NO_ROUNDS },
+    plan: null, live: [], remaining: { steps: [], gate: false, checks: [], verify: [] }, findings: [], gate: null,
+    counters: { gateRound: 0, rounds: { verify: 0, review: 0, judge: 0, prove: 0, live: 0 }, last: NO_ROUNDS },
     notes: { plan: [], fix: [] }, refusal: [],
     ...overrides,
   };

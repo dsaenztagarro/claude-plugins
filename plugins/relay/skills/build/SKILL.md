@@ -22,6 +22,9 @@ The run's record decides what comes next; the session asks it, and never decides
 | `build` | `relay:test-author` and `relay:implementer`, step by step; `relay:gate`'s rounds; the checks — `relay:reviewer` per repository, `relay:rules`, `relay:security`, `relay:judge`, `relay:prover`; `relay:verifier` on every blocking finding | `findings` |
 | `fix` | the fix rounds the gate and each check still have, each a fixer the workflow alone dispatches, rechecked by id; the proof made again when a fix moved the code | — |
 
+When the design has `### Live checks`, the build leg also runs the `live` node: `relay:live-checker` runs each line through `live.mts`, which records the run against HEAD. A red line is a finding the fix rounds take and recheck by running it again, and a line red by its environment goes to no fixer; either publishes as a draft, named under Still open, once no round is left.
+Targets are named by the variables `relay.json`'s `live` roles declare, or by the uncommitted `relay.local.json`, which supplies targets only.
+
 The session dispatches none of these: the workflow does, and the hooks record each answer.
 
 A refused plan stops at the `plan` checkpoint too, on a straight run as well: launched again unchanged, it would be refused again.
@@ -38,7 +41,7 @@ Stop, and say why, at the first of these that fails:
 
 - **The ticket resolves and its design is signed off.** `item.mts resolve --for build <argument>` prints the ticket; on exit 2, show its message — the accepted forms, the ticket to build instead, or `/relay:design` for a ticket with no signed-off design — and stop. With no argument, propose the ticket `item.mts from-branch <current branch>` names and ask.
 - **The session's folder holds every repository** in its `repositories`: `item.mts check <repositories>`; on exit 2, show where to start or what to clone.
-- **Every repository's gate can run:** `gate.mts preflight <checkout>...`; on exit 1, show the problems, and the starter `relay.json` it prints for a repository that has none.
+- **Every repository's gate can run, and the ticket's live checks can:** write the ticket as resolved to a file outside every checkout with `item.mts resolve --for build <argument> --brief <file>`, then `gate.mts preflight --brief <file> <checkout>...`; on exit 1, show the problems, and the starter `relay.json` it prints for a repository that has none. It fails only for a live role a line of the ticket names; any other role with no target on this machine is printed and does not stop the run.
 - **Each checkout is clean.** The worktrees are cut from freshly fetched bases, not from a checkout's local work.
 
 Say what the run costs before it starts: a planner, a test-author or implementer per step, a gate round per change, a reviewer per repository and a rules, security, judge and prover agent, a verifier, and a fixer and a recheck per fix round.

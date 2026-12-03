@@ -21,8 +21,8 @@ export const DEFAULT_FIX_ROUNDS = 2;
 export const ROUNDS_CAP = 9;
 export const MAX_NOTES = 3;
 
-/** The nodes whose agents judge the change, in the order their findings are listed. */
-export const CHECK_NODES = ['review', 'judge', 'prove'] as const;
+/** The nodes whose agents judge the change, in the order their findings are listed. `live` is due only when the design has live checks. */
+export const CHECK_NODES = ['review', 'judge', 'prove', 'live'] as const;
 export type CheckNode = typeof CHECK_NODES[number];
 
 export const ORDER = ['clone', 'plan', 'implement', 'verify', ...CHECK_NODES, 'publish'] as const;
@@ -48,9 +48,10 @@ export const NODE_AGENTS: Record<CheckNode, readonly string[]> = {
   review: ['reviewer', 'rules', 'security'],
   judge: ['judge'],
   prove: ['prover'],
+  live: ['live-checker'],
 };
 /** The agent that answers a node's findings again after a fix round. */
-export const NODE_RECHECKER: Record<CheckNode, string> = { review: 'reviewer', judge: 'judge', prove: 'prover' };
+export const NODE_RECHECKER: Record<CheckNode, string> = { review: 'reviewer', judge: 'judge', prove: 'prover', live: 'live-checker' };
 /** The agents dispatched once per repository; every other one reads the change whole. */
 export const PER_REPOSITORY: readonly string[] = ['reviewer'];
 export const ALL_REPOSITORIES = 'all';

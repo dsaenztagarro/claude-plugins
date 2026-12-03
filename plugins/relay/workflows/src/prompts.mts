@@ -49,7 +49,14 @@ export const fixGate = (args: Args, label: string, round: number) => lines(
   args.notes.fix.length > 0 && `The developer's notes for the fixer:\n${list(args.notes.fix)}`,
 );
 
-export const check = (args: Args, label: string, node: string, repo: string) => lines(
+const liveRun = (args: Args, line: { id: string; title: string }) =>
+  `${line.id}, ${line.title}: cd "${args.folder}" && node "${args.scripts}/live.mts" run ${shellWord(args.key)} ${line.id}`;
+
+export const check = (args: Args, label: string, node: string, repo: string) => node === 'live' ? lines(
+  header(args, label),
+  `Run each live line of the design once, with the Bash tool's longest timeout (600000), and answer only from the JSON each run printed:\n${list(args.live.map((line) => liveRun(args, line)))}`,
+  'The record reads each run from the file `live.mts` wrote; report no finding of your own, and say in notRun any line that printed no JSON.',
+) : lines(
   header(args, label),
   `The ticket and its signed-off design: ${args.paths.brief}.`,
   worktrees(args),
@@ -73,5 +80,6 @@ export const fix = (args: Args, label: string, node: string, handed: readonly Ha
 export const recheck = (args: Args, label: string, node: string, handed: readonly Handed[]) => lines(
   header(args, label),
   worktrees(args),
+  node === 'live' && `Run again each live line the findings name, as above, so that the record has its run on this commit:\n${list(args.live.map((line) => liveRun(args, line)))}`,
   `A fixer has just worked on these findings of the ${node} node. Say of each, by id, whether the code now fixes it or it is still open:\n${findings(handed)}`,
 );

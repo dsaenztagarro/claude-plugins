@@ -129,7 +129,7 @@ describe('a refused plan', () => {
 describe('the gate\'s rounds', () => {
   const gated = async (gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[], rounds = 2, verify = 0) => {
     const played = runtime(scripted(gates));
-    await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, remaining: { steps: [], gate: true, checks: [], verify: [] }, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0 }, last: NO_ROUNDS } }), played.rt);
+    await run(argsFor({ leg: 'build', nodes: ['verify'], plan: PLANNED, remaining: { steps: [], gate: true, checks: [], verify: [] }, rounds, counters: { gateRound: 4, rounds: { verify, review: 0, judge: 0, prove: 0, live: 0 }, last: NO_ROUNDS } }), played.rt);
     return labels(played.calls);
   };
 
@@ -142,7 +142,7 @@ describe('the gate\'s rounds', () => {
     expect(await gated([RED, RED, RED, RED])).toEqual(['gate:5', 'fix:verify:1', 'gate:6', 'fix:verify:2', 'gate:7']);
 
     const played = runtime(scripted([STILL, STILL, STILL]));
-    const counters = { gateRound: 4, rounds: { verify: 0, review: 0, judge: 0, prove: 0 }, last: NO_ROUNDS };
+    const counters = { gateRound: 4, rounds: { verify: 0, review: 0, judge: 0, prove: 0, live: 0 }, last: NO_ROUNDS };
     await run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, rounds: 3, counters, gate: { round: 4, green: false, redOnChange: true } }), played.rt);
     expect(labels(played.calls)).toEqual(['fix:verify:1', 'gate:5']);
     const onBase = runtime(scripted());
@@ -391,7 +391,7 @@ describe('the checks', () => {
 describe('the fix rounds', () => {
   const fixing = (findings: Handed[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[] = [], rounds = 3, counted = 0) => {
     const played = runtime(scripted(gates, more));
-    const counters = { gateRound: 2, rounds: { verify: 0, review: counted, judge: 0, prove: 0 }, last: NO_ROUNDS };
+    const counters = { gateRound: 2, rounds: { verify: 0, review: counted, judge: 0, prove: 0, live: 0 }, last: NO_ROUNDS };
     return run(argsFor({ leg: 'fix', nodes: ['fix'], plan: PLANNED, findings, rounds, counters, gate: { round: 2, green: true, redOnChange: false } }), played.rt).then(() => played.calls);
   };
 
@@ -439,6 +439,15 @@ describe('a launch', () => {
   });
 });
 
+const LIVE_LINE = { id: 'L1', title: 'the total', role: 'staging', environment: 'shared' as const, access: 'read' as const, run: ['true'], expect: { exit: 0, stdout: '.' } };
+
+/** The calls of a build leg whose design has a live line. */
+async function liveCalls() {
+  const played = runtime(scripted());
+  await run(argsFor({ leg: 'build', nodes: ['live'], plan: PLANNED, live: [LIVE_LINE], remaining: { steps: [], gate: false, checks: ['check:live:live-checker:all'], verify: [] } }), played.rt);
+  return played.calls;
+}
+
 describe('the agents', () => {
   const dispatched = async () => {
     const r = started({ straight: true });
@@ -448,6 +457,7 @@ describe('the agents', () => {
       ...(await leg(r, world(r, { plan: planned }))).calls,
       ...(await leg(r, world(r, { check: reported }))).calls,
       ...(await leg(r, world(r))).calls,
+      ...await liveCalls(),
     ];
     return calls;
   };

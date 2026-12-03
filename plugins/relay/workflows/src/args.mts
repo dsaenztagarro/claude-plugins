@@ -4,6 +4,7 @@
 // would refuse its answers at ingest after every agent had run.
 import { CHECK_NODES, LEGS, ROUNDS_CAP, type Leg } from '../../scripts/run/model.mts';
 import type { PlanStep } from '../../scripts/run/answer-contract.mts';
+import type { LiveLine } from '../../scripts/run/rules/live.mts';
 import { GATE_LOOP, type LastRound } from '../../scripts/run/rules/rounds.mts';
 
 export interface Repo { name: string; worktree: string; base: string }
@@ -24,6 +25,8 @@ export interface Args {
   paths: { brief: string; plan: string; gate: string; ws: string };
   plan: { summary: string; steps: PlanStep[]; why?: string } | null;
   findings: Handed[];
+  /** The design's live checks, which the live node runs; none means the run has no live node. */
+  live: LiveLine[];
   /** What remains of the build leg, as the record computed it. */
   remaining: { steps: number[]; gate: boolean; checks: string[]; verify: Handed[] };
   gate: { round: number; green: boolean; redOnChange: boolean } | null;
@@ -56,6 +59,7 @@ const CHECKS: Record<keyof Args, (value: any, all: Record<string, any>) => boole
   paths: (v) => object(v) && ['brief', 'plan', 'gate', 'ws'].every((k) => text(v[k])),
   plan: (v, all) => (v === null ? all.leg === 'plan' : object(v) && Array.isArray(v.steps)),
   findings: (v) => handed(v),
+  live: (v) => Array.isArray(v) && v.every((l) => object(l) && text(l.id) && text(l.title) && Array.isArray(l.run)),
   remaining: (v) => object(v) && Array.isArray(v.steps) && v.steps.every(count) && typeof v.gate === 'boolean' && texts(v.checks) && handed(v.verify),
   gate: (v) => v === null || (object(v) && count(v.round) && typeof v.green === 'boolean' && typeof v.redOnChange === 'boolean'),
   counters: (v) => object(v) && count(v.gateRound) && object(v.rounds) && LOOPS.every((n) => count(v.rounds[n]))

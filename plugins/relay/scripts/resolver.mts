@@ -16,12 +16,14 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Forge, Tracker } from './ports.mts';
+import type { LiveLine } from './run/rules/live.mts';
 
 const REPOSITORIES = /^#{2,4}\s+Repositories\s*$([\s\S]*?)(?=^#{1,4}\s|(?![\s\S]))/m;
 /** A line's leading `owner/repo`: whatever follows it on the line, a comment on what changes there, is not part of it. */
 const REPO = /^([\w.-]+\/[\w.-]+)(?=$|[\s,:;(])/;
 const DESIGN = /^##\s+Design\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m;
 const SIGNED_OFF = /^\s*(?:[-*]\s*)?\*\*Signed off:\*\*[ \t]*(\S.*)$/m;
+const LIVE_CHECKS = /^#{3,4}\s+Live checks\s*$([\s\S]*?)(?=^#{1,4}\s|(?![\s\S]))/m;
 const KIND = /^\s*(?:[-*]\s*)?\*\*Kind:\*\*\s*(story|bug)\b/im;
 
 export type Mode = 'checkout' | 'workspace';
@@ -51,6 +53,50 @@ export interface Design {
   signedOff: string | null;
   /** A bug's design names its kind; every other ticket is a story. */
   kind: 'story' | 'bug';
+  /** The live checks the `### Live checks` section states completely: each has a role, an access, a command and an oracle. */
+  live: LiveLine[];
+  /** A check of that section that lacks one of them, with what it lacks: an open point, never a live check. */
+  openPoints: string[];
+}
+
+const FIELD = /^\s+[-*]?\s*(role|environment|access|run|expect):\s*(.*?)\s*$/;
+const EXPECT = /^exit\s+(\d+)\s*[,;]?\s*stdout\s+\/(.+)\/$/;
+const unquoted = (text: string) => text.replace(/^`([^`]*)`$/, '$1');
+
+/** The checks of a `### Live checks` section: one bullet each, its fields indented below it. */
+function liveChecks(section: string): { live: LiveLine[]; openPoints: string[] } {
+  const bullets: { title: string; fields: [string, string][] }[] = [];
+  for (const line of section.split('\n')) {
+    const bullet = /^[-*]\s+(\S.*?)\s*$/.exec(line);
+    const field = FIELD.exec(line);
+    if (bullet) bullets.push({ title: bullet[1]!, fields: [] });
+    else if (field && bullets.length) bullets.at(-1)!.fields.push([field[1]!, unquoted(field[2]!)]);
+  }
+  const live: LiveLine[] = [];
+  const openPoints: string[] = [];
+  bullets.forEach(({ title, fields }, index) => {
+    const one = (name: string) => fields.find(([key]) => key === name)?.[1];
+    const run = fields.filter(([key, value]) => key === 'run' && value).map(([, value]) => value);
+    const role = one('role');
+    const access = one('access');
+    const environment = one('environment') ?? 'shared';
+    const oracle = EXPECT.exec(one('expect') ?? '');
+    const lacks = [
+      ...(role ? [] : ['a role']),
+      ...(access === 'read' || access === 'write' ? [] : ['access: read or write']),
+      ...(environment === 'isolated' || environment === 'shared' ? [] : ['environment: isolated or shared']),
+      ...(run.length ? [] : ['a run command that drives it']),
+      ...(oracle ? [] : ['an expect: with an exit code and a stdout pattern']),
+    ];
+    try {
+      if (oracle) new RegExp(oracle[2]!);
+    } catch {
+      lacks.push('an expect: pattern that is a regular expression');
+    }
+    if (lacks.length) return void openPoints.push(`${title}: no live check, it lacks ${lacks.join(', ')}`);
+    live.push({ id: `L${index + 1}`, title, role: role!, environment: environment as LiveLine['environment'], access: access as LiveLine['access'], run, expect: { exit: Number(oracle![1]), stdout: oracle![2]! } });
+  });
+  return { live, openPoints };
 }
 
 /** The `## Design` section a ticket's description carries. */
@@ -59,6 +105,7 @@ export function design(body: string): Design {
   return {
     signedOff: SIGNED_OFF.exec(section)?.[1]!.trim() ?? null,
     kind: (KIND.exec(section)?.[1]?.toLowerCase() as Design['kind'] | undefined) ?? 'story',
+    ...liveChecks(LIVE_CHECKS.exec(section)?.[1] ?? ''),
   };
 }
 

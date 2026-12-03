@@ -51,6 +51,23 @@ A question whose decision is to leave it as it is is dismissed instead, which cl
 A pull request opens against the base branch its run recorded, the repository's default branch when none is.
 `worktrees` cuts each worktree from that same base and records its commit as the base the gate and the checkers measure from, so what they approve is what the pull request carries.
 
+### A live check runs inside the run, against declared targets
+
+A design may list live checks — commands run against a target, each with an exit code and a pattern over stdout — and an unattended run is only worth trusting if every one has run, on the head it publishes, before anything merges.
+`live` is a check node beside review, judge and prove, due only when the design has live lines.
+The record takes the parsed lines from the brief once, as a `live-lines` fact before the first launch, and the view reads whether the node is due from it; a check with no oracle, command, role or access is an open point, never a line.
+`live.mts` is the only seam that runs a line: it records exit codes and output against HEAD as the gate records a round, and a line passes only on a recorded run on the commit the gate last ran whose output matches its oracle.
+An agent runs the lines but is trusted for nothing about them: the record raises a finding for each line red by its change, and a recheck's answer is the recorded run's.
+
+Targets are read at the base, as the gate's contract is.
+`relay.json`'s `live` declares each role, its access and the variable naming its target, and an isolated environment's setup and teardown; the uncommitted `relay.local.json` supplies targets only and is refused whole if it sets a role's access, so a change or a machine cannot make a read-only role writable.
+`live.mts` refuses a write line on a read-only role before running anything.
+Preflight checks both, and fails only for a role a line of the ticket names, saying of any other that it has no target.
+
+A red line is a finding the fix rounds take and rechecks by running it again; publish holds while one is red with rounds left, and publishes as a draft with it under Still open once they are spent.
+A line red by its environment — setup or teardown failing, a role with no target, a missing tool, a refused write — goes to no fixer, as a step red on the base does, and publishes as a draft with it under Still open.
+An interactive check counts only when a command drives it through `live.mts` with its output recorded.
+
 ### Hooks record the answers, and ingest decides what counts
 
 Each agent answers with structured output that carries its label and the launch id; a hook writes it to the record as it arrives, and another writes the launch as the session starts it.

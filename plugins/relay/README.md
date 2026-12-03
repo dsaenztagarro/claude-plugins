@@ -41,6 +41,31 @@ The checks a change calls for are read from the files the gate round found chang
 
 Every push and pull request goes through `run-record.mts publish`, which refuses until the gate ran on HEAD and every check finished. A gate still red once its fix rounds are spent, or red only by steps red on the base too, publishes its pull request as a draft, with each red step named under Still open. While a run is open below the session, a raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused, whatever repository it names.
 
+### Live checks
+
+A design may carry `### Live checks` before `### Acceptance`: one bullet per check, with indented `role:`, `environment: isolated | shared`, `access: read | write`, one or more `run:` commands in order, and `expect:` with an exit code and a regular expression over stdout.
+A check with no `expect:`, no command that drives it, or no role or access is an open point, never a live check.
+
+When a design has live checks the build leg runs a `live` node beside review, judge and prove: `relay:live-checker` runs each line through `live.mts`, which records its exit codes and output against HEAD.
+A line passes only on a recorded run on the current HEAD whose output matches its oracle; an agent's word for it counts for nothing.
+A red line is a finding the fix rounds take and recheck by running it again.
+A line red by its environment — a role with no target, a missing tool, a failing setup or teardown, a write on a read-only role — goes to no fixer.
+A red line with no round left, or red by its environment, publishes the pull request as a draft with the line under Still open.
+
+`relay.json` declares what the lines run against, and is read at the run's base:
+
+```json
+{
+  "live": {
+    "roles": { "staging": { "access": "write", "variable": "STAGING_URL" }, "prod": { "access": "read", "variable": "PROD_URL" } },
+    "environment": { "setup": "make env-up", "teardown": "make env-down" }
+  }
+}
+```
+
+A role's target is the value of its variable, else its entry under `targets` in `relay.local.json`, an uncommitted file that supplies targets only and is refused if it sets a role's access.
+`gate.mts preflight --brief <file>` checks both for the roles a line of the ticket names, and only names any other unresolved role.
+
 ## Every way to call it
 
 ### Design
@@ -96,9 +121,10 @@ To compare them, build like tickets with each and read the status `relay` posts 
 | | |
 |---|---|
 | `item.mts` | resolves the argument to one ticket and its repositories, and refuses one it cannot use |
-| `gate.mts` | `preflight` checks each repository's `relay.json`; `round` runs a gate round |
+| `gate.mts` | `preflight` checks each repository's `relay.json`, and with `--brief` the live roles a ticket names; `round` runs a gate round |
+| `live.mts` | `run` runs one live line and records the run against HEAD; the only way a line counts |
 | `run-record.mts` | the run's record: `start`, `worktrees`, `cloned`, `args`, `ingest`, `checkpoint`, `plan`, `note`, `dismiss`, `decide`, `next`, `still-open`, `notes`, `status`, `publish`, `close`, `abandon` |
 
-The agents — planner, test-author, implementer, gate, reviewer, rules, security, judge, prover, verifier, fixer — are dispatched by the `build-nodes` workflow only.
+The agents — planner, test-author, implementer, gate, reviewer, rules, security, judge, prover, live-checker, verifier, fixer — are dispatched by the `build-nodes` workflow only.
 
 Its tests: `npm --prefix plugins/relay/dev ci && npm --prefix plugins/relay/dev test`.

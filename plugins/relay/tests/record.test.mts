@@ -310,7 +310,7 @@ describe('closing', () => {
     const again = launched(r);
     answer(r, again, labelOf('implement', { step: 1, agent: 'implementer', repo: 'api' }), 'implementer');
     write(r.worktree, { 'a.rb': 'total = 3\n' });
-    expect(take(r).unfinished).toEqual(['verify', ...CHECK_NODES]);
+    expect(take(r).unfinished).toEqual(['verify', ...CHECK_NODES.filter((node) => node !== 'live')]);
     expect(state(r.record)).toBe('open');
     expect(nextLeg(r.record)).toBe('build');
     expect(closeProblems(r.record, '', heads(r.worktree))[0]).toMatch(/^the run is not finished/);

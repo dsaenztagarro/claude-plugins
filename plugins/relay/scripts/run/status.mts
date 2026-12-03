@@ -17,7 +17,7 @@ function duration(from: string, to: string | null): string {
 export function status(record: RunRecord): string {
   const v = view(record);
   const legs = v.launches.map((l) => `| ${l.leg} | ${l.id} | ${l.started === null ? 'not started' : duration(l.started, l.ingested)} |`);
-  const loops = [GATE_LOOP, ...CHECK_NODES];
+  const loops = [GATE_LOOP, ...CHECK_NODES.filter((node) => node !== 'live' || v.live.lines.length > 0)];
   const rounds = loops.map((loop) => `${loop} ${v.rounds(loop)}`).join(', ');
   const why = { limit: 'its rounds spent', 'no-progress': 'its last round showed no progress' } as const;
   const stopped = loops.flatMap((loop) => {

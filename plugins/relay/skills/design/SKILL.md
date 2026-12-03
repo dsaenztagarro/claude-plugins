@@ -44,6 +44,14 @@ Write it into the ticket's description between `<!-- design:start -->` and `<!--
 ### Repositories
 - owner/repo, one per line, the ticket's own included; anything after it on the line is a comment
 
+### Live checks
+- one bullet per check a command can run against a declared target, before any merge
+  - role: the target's role, as `relay.json` declares it
+  - environment: isolated | shared
+  - access: read | write
+  - run: a command that drives the check; one line per command, in order
+  - expect: exit 0, stdout /a regular expression/
+
 ### Acceptance
 - one line per behaviour the change must show, each one a test or a command can prove
 
@@ -53,6 +61,7 @@ Write it into the ticket's description between `<!-- design:start -->` and `<!--
 
 - A bug adds `### Cause` — the cause in a sentence, and the failing test by file and name — before `### Acceptance`, and its first acceptance line is that test passing.
 - `### Repositories` names every repository the change touches; the build cuts one worktree per line, and a ticket with a single repository may leave the section out.
+- `### Live checks` is written only when the ticket needs a check against a running target, and sits before `### Acceptance`. A check with no `expect:`, no `run:` command that drives it, or no role or access is an open point: say so to the developer, and it is never a live check. A `write` line is allowed only on a role `relay.json` declares writable.
 - Acceptance lines state behaviour as a user meets it, never a class or a file to create.
 
 Show the section to the developer first. Write `**Signed off:**` only when they say they sign it off, with their name and the date; until then write the section with no such line, and say that `/relay:build` will refuse it.
