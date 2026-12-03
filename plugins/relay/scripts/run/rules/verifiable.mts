@@ -7,10 +7,14 @@
 // auditor judged it autonomous. The probe is the drive's own fact: the
 // auditor's answer carries none and is never read for one.
 //
-// A failing line is re-adapted as a decision point. It stands adapted once the
-// point that covers it was decided with a re-plan the tracker now holds; a
-// point decided without one, or refused, leaves it failing and stops the drive
-// at the epic, since no decision made it autonomous.
+// A failing line is re-adapted as a decision point, and stays failing until its
+// digest changes (an amendment or a redesign) or its ticket is superseded. An
+// enabling ticket that blocks the line's ticket holds the failure off only
+// while it is unbuilt: once it is built the line is probed and audited again.
+// A step that names no command or oracle is never held off, since no ticket can
+// supply what the signed-off design lacks. A point decided without a re-plan
+// that does one of these, or refused, leaves the line failing and stops the
+// drive at the epic, since no decision made it autonomous.
 import crypto from 'node:crypto';
 import type { LiveLine } from './live.mts';
 
@@ -54,6 +58,12 @@ export const doneKey = (epic: string, done: string) => `${epic}:done:${short(don
 
 /** What a raw point's id ends in when it is an audit finding. */
 export const AUDIT_RAW = /:(?:live:[\w-]+@\w+|done:\w+)$/;
+
+/** The ticket an audit finding is about, or null for a done-when line. */
+export const ticketOf = (key: string): string | null => /^(.+?):live:/.exec(key)?.[1] ?? null;
+
+/** Whether an enabling ticket can make a finding pass: a line's probe or judgement, never a step that states no command or oracle. */
+export const adaptable = (key: string): boolean => ticketOf(key) !== null && !/:live:open@\w+$/.test(key);
 
 const stands = (f: AuditFacts): boolean =>
   f.audit !== null && f.remaining.every((l) => f.audit!.judged.some((j) => j.ticket === l.ticket && j.line === l.line && j.digest === l.digest));

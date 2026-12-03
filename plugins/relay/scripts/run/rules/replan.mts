@@ -6,6 +6,7 @@
 // ticket's `Repositories` section, so a plan names no repository the tickets of
 // the roadmap do not already touch, and an amendment keeps its ticket's.
 import { repositories } from '../../resolver.mts';
+import { ticketOf } from './verifiable.mts';
 
 export interface Create { title: string; body: string; blockedBy: string[]; blocks: string[] }
 export interface Supersede { ticket: string; replacement: string }
@@ -78,6 +79,24 @@ export function replanProblems(p: Replan, tickets: ReadonlyMap<string, PlanTicke
       else if (t?.superseded) problems.push(`${id} is superseded already`);
     }
     for (const id of c.blockedBy) known(id);
+  }
+  return problems;
+}
+
+/** The tickets a plan creates, once the tracker holds them, to come before `ticket`. */
+export const enablersOf = (writes: { kind: string; blocks?: string[]; created?: string | null }[], ticket: string): string[] =>
+  writes.flatMap((w) => (w.kind === 'create' && w.blocks?.includes(ticket) && w.created ? [w.created] : []));
+
+/** Where a plan decided for failing audit findings touches none of what they are about, in words. */
+export function auditPlanProblems(p: Replan, keys: string[]): string[] {
+  const problems: string[] = [];
+  for (const key of keys) {
+    const ticket = ticketOf(key);
+    if (ticket === null) {
+      if (!p.create.length && !p.amend.length) problems.push('a done-when line mapped to no live line is answered by a ticket that creates one, or an amended ticket: this plan does neither');
+    } else if (!p.amend.some((a) => a.ticket === ticket) && !p.supersede.some((s) => s.ticket === ticket) && !p.create.some((c) => c.blocks.includes(ticket))) {
+      problems.push(`the plan neither amends nor supersedes ${ticket} nor creates a ticket that blocks it, so its failing live line is no better off`);
+    }
   }
   return problems;
 }

@@ -45,9 +45,9 @@ import { lineState, liveDigest, type LiveLine, type LiveRun } from './rules/live
 import { sameHeads } from './rules/merge.mts';
 import { readiness, type QueueTicket } from './rules/queue.mts';
 import type { PointShape } from './rules/decision.mts';
-import type { Write } from './rules/replan.mts';
+import { enablersOf, type Write } from './rules/replan.mts';
 import { outcomeOf, type RunFacts, type TicketState } from './rules/stop.mts';
-import { audit, failing, type AuditFacts, type AuditStep } from './rules/verifiable.mts';
+import { adaptable, audit, failing, ticketOf, type AuditFacts, type AuditStep } from './rules/verifiable.mts';
 import { CHECK_NODES } from './model.mts';
 import { GATE_LOOP } from './rules/rounds.mts';
 import { view as runView } from './view.mts';
@@ -263,7 +263,21 @@ export function driveView(drive: DriveRecord): DriveView {
   }));
   const pendingWrites = replans.flatMap((r) => r.writes.filter((w) => !w.posted));
   const superseded = new Set(posts.filter((p) => p.kind === 'supersede').map((p) => p.ticket as string));
-  const adapted = new Set(replans.filter((r) => r.writes.every((w) => w.posted)).flatMap((r) => points.filter((p) => p.id === r.source && p.state === 'decided').flatMap((p) => p.from)));
+  const builtAt = (id: string) => {
+    const merged = lastIndex('merged', (e) => e.ticket === id);
+    return merged >= 0 ? merged : syncedTickets.get(id)?.state === 'closed' ? lastIndex('synced') : -1;
+  };
+  const adapted = new Set<string>();
+  const enabledAt = new Map<string, number>();
+  for (const r of replans.filter((x) => x.writes.every((w) => w.posted))) {
+    for (const key of points.filter((p) => p.id === r.source && p.state === 'decided').flatMap((p) => p.from.filter(adaptable))) {
+      const ticket = ticketOf(key)!;
+      const built = enablersOf(r.writes, ticket).map(builtAt);
+      if (!built.length) continue;
+      if (built.includes(-1)) adapted.add(key);
+      else enabledAt.set(ticket, Math.max(enabledAt.get(ticket) ?? -1, ...built));
+    }
+  }
   const lastPost = lastIndex('replan-posted');
   const staleSync = lastPost > events.findLastIndex((e) => e.event === 'synced');
 
@@ -276,7 +290,8 @@ export function driveView(drive: DriveRecord): DriveView {
     const counted = epic.tickets.filter((t: any) => !superseded.has(t.id));
     const todo = counted.filter((t: any) => t.state === 'open' && !mergedIds.has(t.id));
     const probeOf = (ticket: string, line: LiveLine) => {
-      const p = events.findLast((e) => e.event === 'probed' && e.ticket === ticket && e.line === line.id && e.digest === liveDigest([line]));
+      const at = events.findLastIndex((e) => e.event === 'probed' && e.ticket === ticket && e.line === line.id && e.digest === liveDigest([line]));
+      const p = at > (enabledAt.get(ticket) ?? -1) ? events[at] : undefined;
       return p ? { ok: p.ok === true, problems: (p.problems ?? []) as string[] } : null;
     };
     const lastAudit = events.findLastIndex((e) => e.event === 'audited' && e.epic === epic.id);
@@ -287,7 +302,7 @@ export function driveView(drive: DriveRecord): DriveView {
       lines: counted.flatMap((t: any) => liveOf(t).live.map((line) => ({ ticket: t.id as string, line: line.id }))),
       doneWhen: epic.doneWhen ?? [],
       anchor: todo[0]?.id ?? null,
-      audit: lastAudit > lastPost ? { judged: events[lastAudit]!.judged, coverage: events[lastAudit]!.coverage } : null,
+      audit: lastAudit > Math.max(lastPost, ...epic.tickets.map((t: any) => enabledAt.get(t.id) ?? -1)) ? { judged: events[lastAudit]!.judged, coverage: events[lastAudit]!.coverage } : null,
       covered, adapted,
     };
     audits.set(epic.id, { facts, step: audit(facts) });
