@@ -1,7 +1,7 @@
 ---
 name: decider
 description: "Decides one relay drive point with a rationale and sources, researching the code, the decision records and the web. Dispatched by relay's drive-nodes workflow; its decision stands only with a rationale and at least one source."
-tools: Read, Grep, Glob, Bash, WebSearch, WebFetch
+tools: Read, Grep, Glob, WebSearch, WebFetch
 model: opus
 ---
 

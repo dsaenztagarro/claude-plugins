@@ -297,3 +297,17 @@ describe('the decider is the decision rule\'s alone', () => {
     expect(naming.sort()).toEqual([path.join('run', 'drive-design.mts'), path.join('run', 'model.mts')]);
   });
 });
+
+describe('what each drive agent can reach', () => {
+  const toolsOf = (agent: string) => {
+    const head = /^tools:\s*(.+)$/m.exec(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'agents', `${agent}.md`), 'utf-8'))![1]!;
+    return head.split(',').map((t) => t.trim()).sort();
+  };
+
+  test('each drive agent has exactly the tools its work needs, and the decider never has a shell beside web access', () => {
+    expect(toolsOf('designer')).toEqual(['Bash', 'Glob', 'Grep', 'Read']);
+    expect(toolsOf('clarifier')).toEqual(['Glob', 'Grep', 'Read']);
+    expect(toolsOf('decider')).toEqual(['Glob', 'Grep', 'Read', 'WebFetch', 'WebSearch']);
+    expect(toolsOf('epic-reviewer')).toEqual(['Bash', 'Glob', 'Grep', 'Read']);
+  });
+});
