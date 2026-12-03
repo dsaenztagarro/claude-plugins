@@ -43,6 +43,8 @@ function hub(): Ports {
     lookup: async (id) => (REMOTE[id] ? { kind: REMOTE[id].kind, state: REMOTE[id].state ?? 'open', body: REMOTE[id].body ?? '' } : null),
     children: async (id) => (REMOTE[id]?.children ?? []).map((child) => ({ id: child, title: '', body: REMOTE[child]?.body ?? '', state: REMOTE[child]?.state ?? 'open', labels: [] })),
     blockedBy: async () => [],
+    actors: async () => [],
+    mayWrite: async () => false,
     repoOf: (origin) => /[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(origin)?.[1] ?? null,
     closes: async ({ repo, number }) => REMOTE[`${repo}#${number}`]?.closes ?? [],
     pullRequests: async () => [],

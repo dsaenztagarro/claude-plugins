@@ -5,7 +5,7 @@
 // URL. Only a ticket resolves, and from there on the run calls it one; a pull
 // request is refused with the tickets it closes.
 //
-//   node item.mts resolve --for build|design <arg> [--brief <file>]
+//   node item.mts resolve --for build|design|drive <arg> [--brief <file>] [--drive <roadmap>]
 //   node item.mts check <owner/repo>...
 //   node item.mts from-branch <branch>
 //   node item.mts live --brief <file>
@@ -17,7 +17,10 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { github } from './github.mts';
 import { fromEnv, jira } from './jira.mts';
-import { check, design, forms, fromBranch, resolve, type Ports, type Purpose } from './resolver.mts';
+import { check, design, forms, fromBranch, resolve, type Ports, type Purpose, type UnderDrive } from './resolver.mts';
+import { liveBody } from './run/drive.mts';
+import { driveView } from './run/drive-view.mts';
+import { findDrive, type DriveRecord } from './run/record.mts';
 import { liveDigest } from './run/rules/live.mts';
 
 export function defaults(): Ports {
@@ -25,7 +28,16 @@ export function defaults(): Ports {
   return { trackers: [forge, jira(fromEnv())], forge };
 }
 
-const USAGE = 'usage: item.mts resolve --for build|design <arg> [--brief <file>] | check <owner/repo>... | from-branch <branch> | live --brief <file>\n';
+const USAGE = 'usage: item.mts resolve --for build|design|drive <arg> [--brief <file>] [--drive <roadmap>] | check <owner/repo>... | from-branch <branch> | live --brief <file>\n';
+
+/** The drive a build was told it runs under, as the record shows it; one that is not here is no drive. */
+function driveOf(cwd: string, roadmap: string): UnderDrive & { record: DriveRecord } {
+  const found = findDrive(cwd, roadmap);
+  if (!found) throw new Error(`no drive ${roadmap} here: a drive's ticket is built from the folder the drive runs in`);
+  const v = driveView(found);
+  return {
+    record: found, roadmap, open: v.ended === null, building: v.tickets.filter((t) => t.state === 'building').map((t) => t.id) };
+}
 
 export async function main(argv: string[], cwd = process.cwd(), ports: Ports = defaults()): Promise<number> {
   const [command, ...args] = argv;
@@ -38,8 +50,12 @@ export async function main(argv: string[], cwd = process.cwd(), ports: Ports = d
     const purpose = args[0] === '--for' ? args.splice(0, 2)[1] : undefined;
     const at = args.indexOf('--brief');
     const brief = at < 0 ? undefined : args.splice(at, 2)[1];
-    if (!args[0] || !['build', 'design'].includes(purpose ?? '') || (at >= 0 && !brief)) return usage(`${forms(ports)}\n`);
-    const { body, ...item } = await resolve(args[0], { cwd, ...ports, for: purpose as Purpose });
+    const under = args.indexOf('--drive');
+    const roadmap = under < 0 ? undefined : args.splice(under, 2)[1];
+    if (!args[0] || !['build', 'design', 'drive'].includes(purpose ?? '') || (at >= 0 && !brief) || (under >= 0 && !roadmap)) return usage(`${forms(ports)}\n`);
+    const beneath = roadmap === undefined ? undefined : driveOf(cwd, roadmap);
+    const { body, ...item } = await resolve(args[0], { cwd, ...ports, for: purpose as Purpose, drive: beneath });
+    if (beneath && await liveBody(beneath.record, item.id, { ports }) !== body) throw new Error(`${item.id} changed while it was read: nothing is built from a body that was not judged`);
     if (brief) fs.writeFileSync(brief, body);
     out(item);
   } else if (command === 'check' && args.length) check(cwd, args, ports.forge);

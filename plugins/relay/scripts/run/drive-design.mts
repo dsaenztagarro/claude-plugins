@@ -17,11 +17,11 @@ import { conforms } from './answer-contract.mts';
 import { DRIVE_SCHEMAS, parseDriveLabel, driveAgentOf } from './drive-contract.mts';
 import { decisionsBody as renderDecisions, designBlock, spliceDesign } from './drive-render.mts';
 import { driveView, rawOrigin, type DriveView } from './drive-view.mts';
-import { next, nextStep, trackerOf, type Deps } from './drive.mts';
+import { liveBody, next, nextStep, trackerOf, type Deps } from './drive.mts';
 import { vouchLaunch, type Workflow } from './ingest.mts';
 import { Refused, decide, dismiss, note } from './lifecycle.mts';
 import { cloneDir, decisionsBodyFile, designBodyFile, driveLayout, type DriveRecord } from './record.mts';
-import { auditArgs, brief, navigateArgs, takeAudit, takeNavigate, takeReplan } from './drive-audit.mts';
+import { auditArgs, brief, navigateArgs, neverBuilt, takeAudit, takeNavigate, takeReplan } from './drive-audit.mts';
 import { sameHeads } from './rules/merge.mts';
 import { attachProblems, pointProblems, standing } from './rules/decision.mts';
 import { lineDigests, liveDigest } from './rules/live.mts';
@@ -45,9 +45,7 @@ export async function args(drive: DriveRecord, leg: string, subject: string | un
   if (step.do === 'design') {
     if (subject !== undefined && subject !== step.epic.id) throw new Refused(`${subject} is not the epic the drive is at: ${step.epic.id}`);
     built.tickets = await Promise.all(step.tickets.map(async (t) => {
-      const item = await trackerOf(t.id, deps.ports).lookup(t.id);
-      if (!item) throw new Refused(`no ticket ${t.id} in the tracker`);
-      return { id: t.id, brief: brief(drive, t.id, item.body) };
+      return { id: t.id, brief: brief(drive, t.id, await liveBody(drive, t.id, deps)) };
     }));
   } else if (step.do === 'clarify') {
     built.raw = v.raw.map((r) => ({ id: r.id, ticket: r.ticket, source: r.source, what: r.what, paths: r.paths }));
@@ -58,9 +56,8 @@ export async function args(drive: DriveRecord, leg: string, subject: string | un
     built.epic = {
       id: step.epic.id, title: step.epic.title, heads: pulled[0]!.heads,
       repos: Object.entries(step.epic.branches).map(([name, branch]) => ({ name, clone: cloneDir(drive.folder, name), branch })),
-      tickets: await Promise.all(step.epic.tickets.map(async (t) => {
-        const item = await trackerOf(t.id, deps.ports).lookup(t.id);
-        return { id: t.id, brief: brief(drive, t.id, item?.body ?? '') };
+      tickets: await Promise.all(step.epic.tickets.filter((t) => !neverBuilt(t)).map(async (t) => {
+        return { id: t.id, brief: brief(drive, t.id, await liveBody(drive, t.id, deps)) };
       })),
     };
   } else if (step.do === 'audit') {
@@ -251,13 +248,12 @@ export async function designBody(drive: DriveRecord, id: string, deps: Deps): Pr
   const v = driveView(drive);
   const ticket = ticketOf(v, id);
   if (!ticket.design) throw new Refused(`${id} has no design the designer answered and ingest took`);
-  const item = await trackerOf(id, deps.ports).lookup(id);
-  if (!item) throw new Refused(`no ticket ${id} in the tracker`);
+  const body = await liveBody(drive, id, deps);
   const outcomes = v.points.filter((p) => p.state === 'decided' && p.tickets.includes(id)).map((p) => `${p.id}: ${p.decision}`);
   const block = designBlock(ticket.design.answer, drive.roadmap, today(), outcomes);
   fs.mkdirSync(driveLayout(drive.folder).bodies, { recursive: true });
   const file = designBodyFile(drive.folder, id);
-  fs.writeFileSync(file, spliceDesign(item.body, block));
+  fs.writeFileSync(file, spliceDesign(body, block));
   return `${printWrite(id, file, deps)}\nThen record it: \`drive.mts posted ${shellWord(drive.roadmap)} ${shellWord(id)}\`.`;
 }
 

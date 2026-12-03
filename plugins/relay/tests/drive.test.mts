@@ -18,6 +18,7 @@ import { estimate, next, nextStep, run as runTicket, signals } from '../scripts/
 import { driveView } from '../scripts/run/drive-view.mts';
 import { findEpicPull, pullState, type Gh } from '../scripts/run/forge-write.mts';
 import { GitFailure, pushTo, remoteTip } from '../scripts/run/git.mts';
+import { args, checkpoint, next as runNext } from '../scripts/run/lifecycle.mts';
 import { shellWord } from '../scripts/run/model.mts';
 import { FormatRefused, drives, find, findDrive } from '../scripts/run/record.mts';
 import { liveDigest } from '../scripts/run/rules/live.mts';
@@ -25,7 +26,7 @@ import { ticketMerge, epicMerge, type RepoFacts, type TicketFacts, type EpicFact
 import { readiness } from '../scripts/run/rules/queue.mts';
 import { consecutiveFailures, outcomeOf, type RunFacts } from '../scripts/run/rules/stop.mts';
 import { view } from '../scripts/run/view.mts';
-import { folder, repository, write } from './run-fixture.mts';
+import { FINDING, buildLeg, folder, planLeg, repository, write } from './run-fixture.mts';
 import { DESIGNED, ENV, LIVE_CONTRACT, ROADMAP, audited, call, drive, fakeGh, forge, git, liveBody, publishedAt, scene, ticketRun, tracker, type Spec } from './drive-fixture.mts';
 
 const [E1, E2, A, B, C, D] = ['acme/api#2', 'acme/api#3', 'acme/api#4', 'acme/api#5', 'acme/api#6', 'acme/api#7'];
@@ -283,6 +284,37 @@ const commit = (dir: string, file: string) => {
 const one: Spec = { epics: [{ id: E1, tickets: [{ id: A }] }] };
 
 describe('a ticket\'s run', () => {
+  test('a drive\'s run with no brief is refused its first launch, and its next names the brief and the approval', () => {
+    const d = drive({ epics: [{ id: E1, tickets: [{ id: A }] }] });
+    const r = ticketRun(d, A, E1, 'building')!;
+    fs.rmSync(r.record.paths.brief);
+    const named = [`item.mts resolve --for build --drive ${at} ${shellWord(A)} --brief ${shellWord(r.record.paths.brief)}`, `drive.mts approve ${at} ${shellWord(A)}`];
+    for (const text of [runNext(r.record), (() => { try { args(r.record, '/plugin/scripts'); return ''; } catch (e) { return (e as Error).message; } })()]) {
+      for (const line of named) expect(text).toContain(line);
+    }
+    fs.writeFileSync(r.record.paths.brief, DESIGNED);
+    expect(args(r.record, '/plugin/scripts')).toMatchObject({ leg: 'plan' });
+  });
+
+  test('a drive\'s run at a due checkpoint sends the session through the checkpoint to the drive, never to a person', () => {
+    const d = drive({ epics: [{ id: E1, tickets: [{ id: A }] }] });
+    const r = ticketRun(d, A, E1, 'building')!;
+    planLeg(r);
+    buildLeg(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+    const due = runNext(r.record);
+    expect(due).toContain(`run-record.mts checkpoint ${shellWord(A)} findings`);
+    expect(due).toContain(`drive.mts next ${at}`);
+    expect(due).not.toMatch(/developer/);
+    expect(() => args(r.record, '/plugin/scripts')).toThrow(new RegExp(`drive\\.mts next ${at}`));
+    expect(() => args(r.record, '/plugin/scripts')).not.toThrow(/developer/);
+
+    checkpoint(r.record, 'findings');
+    const waiting = runNext(r.record);
+    expect(waiting).toContain(`drive.mts next ${at}`);
+    expect(waiting).not.toMatch(/`(?:run-record\.mts )?(?:note|dismiss|decide)\b/);
+    expect(nextStep(driveView(d.record))).toMatchObject({ do: 'clarify' });
+  });
+
   test('a drive cuts each ticket\'s worktree from its own bare clone and never writes to the person\'s checkout', async () => {
     const b = await begin(one);
     const before = git(b.s.checkout, 'for-each-ref');
@@ -461,6 +493,26 @@ describe('a drive\'s live checks', () => {
     expect((await call(['resume', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
     expect((await call(['approve', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
     expect(view(find(b.s.session, A)!).live.approval).toMatchObject({ digest: liveDigest(lines), by: `relay:drive ${ROADMAP}` });
+  });
+
+  test('a drive\'s run names drive.mts approve for its live checks, never approve-live', async () => {
+    const body = liveBody('echo ok');
+    const lines = design(body).live;
+    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body }] }] }, { env: ENV, files: { 'relay.json': LIVE_CONTRACT } });
+    b.record.append('posted', { ticket: A, digest: liveDigest(lines), lines: {} });
+    audited(b.record, E1);
+    const t = await startTicket(b, A);
+    fs.writeFileSync(t.record.paths.brief, body);
+    let refusal = '';
+    try {
+      args(t.record, '/plugin/scripts');
+    } catch (error) {
+      refusal = (error as Error).message;
+    }
+    expect(refusal).toContain(`drive.mts approve ${at} ${shellWord(A)}`);
+    expect(refusal).not.toContain('approve-live');
+    expect((await call(['approve', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
+    expect(() => args(find(b.s.session, A)!, '/plugin/scripts')).not.toThrow();
   });
 
   test('a live line that runs red on the published head after publishing holds the ticket off its epic branch', async () => {

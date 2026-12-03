@@ -67,6 +67,7 @@ A plugin's `workflows/` directory is discovered like its skills, and a script is
 `sdlc` ships none: `/sdlc:build` builds an epic one ticket at a time with plain subagents, since parallel writers buy wall-clock only and pay for it in alignment, coherence review and integration, and `/sdlc:review` splits a large change into one fresh reviewer per pull request.
 
 `relay` conducts the same pipeline with a workflow, `build-nodes`, which runs the stretch from the plan to the last check where nobody is needed; the steps that need a person stay in the session.
+It ships two workflows, `build-nodes` for a ticket's run and `drive-nodes` for a drive's designing, deciding, auditing, navigating and reviewing, and `/relay:drive` is the only command that merges: through `drive.mts`, whose merges are record-gated scripts that push the commit the gate ran on, or merge an epic on the reviewer's approval of its head, and never an agent's or the session's.
 It is a whole pipeline of its own — agents, run record, gate, hooks — and not a second conductor over `sdlc`'s parts, because the comparison is between two pipelines and is measured by what a run records.
 It is a plugin apart, not a second skill in `sdlc`: one pipeline shipped as a skill and as a workflow under two names writes its rules twice, in prose and in code, and they drift.
 How it runs is the workflow-runs record.

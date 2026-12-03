@@ -8,7 +8,9 @@
 // The facts, by event:
 //   start        the terms: mergeEpics, maxTickets, maxFailures, decisions
 //   synced       the epics and their tickets as the tracker showed them: id,
-//                title, state, labels and blockers, in the tracker's order
+//                title, state, labels and blockers, in the tracker's order, and
+//                each ticket's and epic's intake verdict: `refused`, why its
+//                writers may not be built from, or null
 //   epic-branch  {epic, repo, branch}: an epic's branch in a repository
 //   posted       {ticket, digest, lines}: the live lines a drive's designer
 //                posted, by digest
@@ -229,6 +231,8 @@ export function driveView(drive: DriveRecord): DriveView {
   const postedOf = (id: string) => events.findLast((e) => e.event === 'posted' && e.ticket === id);
   const needsDesign = (id: string) => syncedTickets.get(id)?.designed === false && postedOf(id) === undefined;
   const blockedWhy = (id: string): string | null => {
+    const unfit = syncedTickets.get(id)?.refused;
+    if (typeof unfit === 'string') return unfit;
     const blocked = lastIndex('blocked', (e) => e.ticket === id);
     const refused = refusedAt(id);
     const at = Math.max(blocked, refused);
@@ -287,7 +291,7 @@ export function driveView(drive: DriveRecord): DriveView {
   const audits = new Map<string, { facts: AuditFacts; step: AuditStep }>();
   for (const epic of synced?.epics ?? []) {
     const counted = epic.tickets.filter((t: any) => !superseded.has(t.id));
-    const todo = counted.filter((t: any) => t.state === 'open' && !mergedIds.has(t.id));
+    const todo = counted.filter((t: any) => t.state === 'open' && !mergedIds.has(t.id) && typeof t.refused !== 'string' && blockedWhy(t.id) === null);
     const probeOf = (ticket: string, line: LiveLine) => {
       const at = events.findLastIndex((e) => e.event === 'probed' && e.ticket === ticket && e.line === line.id && e.digest === liveDigest([line]));
       const p = at > (enabledAt.get(ticket) ?? -1) ? events[at] : undefined;

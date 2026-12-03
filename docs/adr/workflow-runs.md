@@ -130,6 +130,7 @@ An epic merges into the default branch through one pull request per repository, 
 The merge is a merge commit pinned to the approved head with `--match-head-commit`, never `--admin`, `--auto`, `--squash` or `--rebase`, and its state is read back: a pull request the forge left unmerged (queued, auto-merge enabled, merge commits not allowed) stops the drive at the epic boundary for a person.
 A merge commit keeps each ticket's gated commit on the default branch; a squash or a rebase would write commits no gate ran on.
 A drive's live approval is pinned from what the drive posted, never from the session: `drive.mts approve` appends it to the run's record after the brief is written, and a ticket whose design has live lines nobody posted is blocked.
+A ticket's run under a drive therefore takes its steps in one order, `worktrees`, the brief, then `approve`, and a launch the run refuses for want of an approval names `drive.mts approve`, never `run-record.mts approve-live`, which a drive's run refuses.
 
 While a drive is open, stopped or not, the guard refuses the session's raw push and pull request, a merge in any spelling, `gh pr ready` and the GraphQL merge, auto-merge and ready mutations, naming `drive.mts merge` and `merge-epic`; a drive guards until its `ended` fact.
 The drive's record and result files are script-owned like a run's, and a plugin agent runs only `drive.mts`'s read-only `next`, `status`, `signals` and `estimate`, every other verb being refused, so a verb added later is refused by default.
@@ -162,6 +163,24 @@ A single shell line could otherwise append a fact only a script may, `posted` or
 The scripts' own verbs and the readers, `jq` among them, pass, and with nothing open the session's shell is untouched.
 The guard reads text, so a script written then run, a path built from a variable, `eval` or an alias still pass; the boundary that holds an unattended `--merge-epics` is the forge's branch protection, which `merge-epic` never bypasses.
 Signing each fact was rejected, since the session can read any key the scripts can.
+
+### A drive builds only from text whose writers may write
+
+A ticket's text steers the designer that writes and approves the live commands a drive then runs with a person's whole environment, so the drive designs and builds only a ticket whose author, and every editor of its body over the whole edit history, may write: `admin` or `write` on the repository its issue lives in and on every repository its `## Repositories` section lists on GitHub, Edit Issues on the issue on Jira.
+The home repository is always judged beside the listed ones, because an issue's text gains authority where it is filed, and anyone can open an issue on a public repository; judging only the listed repositories would let an outsider who administers their own repository pass by listing only it.
+Refusing listed repositories outside the roadmap's owner was rejected: it would refuse a legitimate cross-owner ticket.
+The same holds for its epic's body (the roadmap's, when the roadmap is the epic), and an epic that fails refuses each of its tickets; any other ticket is a refused point that blocks only that ticket.
+`rules/intake.mts` alone decides, and computes which repositories are judged (`judgedRepos`), and a source test refuses any other file that does.
+An actor the rule cannot judge (a deleted user, a missing editor, a bot or app, a changelog entry with no author) refuses its ticket, and a read the tracker refuses (401, 403, a missing permission) stops the drive with the tracker's reason, since a drive that guessed at what it could not read would build from whoever it could not name.
+
+The facts come through two Tracker reads, `actors` and `mayWrite`, which sit in both plugins' adapters and are tested in `sdlc`'s suite so the copies stay identical: GitHub reads the issue's author and its `userContentEdits` page by page, and each repository's collaborator permission; Jira reads the creator, the changelog's `description` entries and the users who hold Edit Issues on the issue.
+`sync` reads and records the verdict for every open ticket and every epic, and every later read of a body the drive hands an agent or builds from goes through one function, `liveBody`, which reads the body and its writers again and asks the rule again, so an edit made after `sync` is judged at the next read.
+Its limits are stated rather than closed: a Jira editor is judged by Edit Issues on the issue, not by write on the repositories, since Jira holds no such fact, and a Jira drive needs Administer Projects to read it; comments are never read, and the drive agents are told to read none; the history is the tracker's own, so an edit its author removed from it is not seen; and a drive runs with a person's token, never an app's, whose edits the rule would refuse.
+
+The resolver has two drive forms.
+`item.mts resolve --for drive` takes a roadmap or an epic, which a build refuses, and `--for build --drive <roadmap>` accepts an autonomous design only while that drive is open and building that ticket.
+A plain `/relay:build` refuses it, naming the drive, even with a `**Signed off:**` line beside the `**Autonomous:**` line: `**Autonomous:**` wins until a person replaces it with `**Signed off:**`, so a person's word is never inferred from a line that sits next to the drive's.
+The decisions ticket is named by a `Decisions: <id>` line in the roadmap's body and is never a child of the roadmap or an epic, which `sync` stops the drive on; the navigator is handed the decisions as `drive-render.mts` renders them from the record, never the tracker's body.
 
 ### A drive audits an epic's live lines before it builds, and navigates it while it does
 

@@ -15,11 +15,12 @@ import { design } from '../scripts/resolver.mts';
 import { nextStep } from '../scripts/run/drive.mts';
 import { decisionsBody, designBlock } from '../scripts/run/drive-render.mts';
 import { driveView } from '../scripts/run/drive-view.mts';
-import { checkpoint } from '../scripts/run/lifecycle.mts';
+import { args as runArgs, checkpoint, next as runNext } from '../scripts/run/lifecycle.mts';
+import { shellWord } from '../scripts/run/model.mts';
 import { find, findDrive } from '../scripts/run/record.mts';
 import { liveDigest } from '../scripts/run/rules/live.mts';
 import { view } from '../scripts/run/view.mts';
-import { FINDING, buildLeg, planLeg, run } from './run-fixture.mts';
+import { FINDING, STEP, answer, buildLeg, launched, planLeg, run, take } from './run-fixture.mts';
 import { DESIGNED, ROADMAP, audited, call, drive, fakeGh, scene, type Spec } from './drive-fixture.mts';
 
 const [E1, A, B, DECISIONS] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#9'];
@@ -93,6 +94,17 @@ describe('writing a design without a person', () => {
     const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body: foreign }, { id: B }] }] });
     expect(driveView(b.record()).tickets.map((t) => [t.id, t.state])).toEqual([[A, 'designing'], [B, 'planned']]);
     expect(nextStep(driveView(b.record()))).toMatchObject({ do: 'design', tickets: [expect.objectContaining({ id: A })] });
+  });
+
+  test('an edit after the designer answered by a user without write access refuses the body the drive would write', async () => {
+    const spec = bare();
+    const b = await begin(spec);
+    await b.launch('design', E1, () => [{ label: `design:${A}`, agent: 'designer', output: DESIGN }]);
+    spec.people = { [A]: [{ id: 'dev', kind: 'user' }, { id: 'mallory', kind: 'user' }] };
+    spec.writers = { mallory: false };
+    const written = await call(['design-body', ROADMAP, A], b.s.session, b.deps);
+    expect(written.code).toBe(1);
+    expect(written.err).toMatch(/acme\/api#4 is blocked: .*mallory, who has no write access/);
   });
 
   test('posted takes its digest from the designer\'s answer and refuses a ticket that reads back otherwise', async () => {
@@ -241,6 +253,42 @@ describe('points and decisions', () => {
     };
     expect(quiet(['decide', A, 'F1', 'x', '--by', 'relay:decider'])).toBe(2);
     expect(quiet(['decide', A, 'F1', 'x'])).toBe(1);
+  });
+
+  test('a drive\'s run whose point the decider answered is no longer held at the drive: its next names the leg to launch, on the plan and on the findings', async () => {
+    const source = ['docs/adr/workflow-runs.md:40'];
+    const decider = (decision: string) => () => [{ label: 'decide:D1', agent: 'decider', output: { decision, rationale: 'the repository is acme/api', sources: source } }];
+    const clarify = (given: any) => ({ label: 'clarify', agent: 'clarifier', output: { points: [{ question: 'which repository?', from: given.raw.map((x: any) => x.id), tickets: [A], paths: [], theme: 'none' }] } });
+    const spec: Spec = { epics: [{ id: E1, tickets: [{ id: A }] }] };
+
+    const plan = await begin(spec);
+    const r = run({ drive: ROADMAP, straight: true }, {}, A, plan.s.session);
+    answer(r, launched(r), 'plan', 'planner', { summary: 'one step', steps: [{ ...STEP, repo: 'ghost' }] });
+    take(r);
+    plan.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
+    expect(runNext(r.record)).toContain(`run-record.mts checkpoint ${shellWord(A)} plan`);
+    checkpoint(r.record, 'plan');
+    expect(runNext(r.record)).toContain('drive.mts next');
+    expect(runNext(r.record)).not.toContain('run-record.mts args');
+    expect(nextStep(driveView(plan.record()))).toMatchObject({ do: 'clarify', count: 1 });
+    await plan.launch('clarify', undefined, (given) => [clarify(given)]);
+    await plan.launch('decide', undefined, decider('plan it in api'));
+    expect(runNext(find(plan.s.session, A)!)).toContain(`run-record.mts args ${shellWord(A)}`);
+    expect(runNext(find(plan.s.session, A)!)).not.toContain('drive.mts next');
+    expect(runArgs(find(plan.s.session, A)!, '/plugin/scripts')).toMatchObject({ leg: 'plan' });
+
+    const findings = await begin(spec);
+    const f = run({ drive: ROADMAP, straight: true }, {}, A, findings.s.session);
+    planLeg(f);
+    buildLeg(f, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+    checkpoint(f.record, 'findings');
+    findings.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
+    expect(runNext(f.record)).toContain('drive.mts next');
+    await findings.launch('clarify', undefined, (given) => [clarify(given)]);
+    await findings.launch('decide', undefined, decider('zero'));
+    expect(runNext(find(findings.s.session, A)!)).toContain(`run-record.mts args ${shellWord(A)}`);
+    expect(runNext(find(findings.s.session, A)!)).not.toContain('drive.mts next');
+    expect(runArgs(find(findings.s.session, A)!, '/plugin/scripts')).toMatchObject({ leg: 'fix' });
   });
 
   test('ingest takes no answer from a launch nobody started as printed: no workflow, other arguments, or another script', async () => {
