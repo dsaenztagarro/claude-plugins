@@ -83,8 +83,8 @@ Without it `next` names a stop at the epic boundary, which says a person merges 
 ## 5. The stop conditions
 
 The drive stops, and the session stops with it, when `next` says so: a ticket failed or left unverified, the failure or ticket limit, a ticket blocked, nothing ready, an order conflict, a live line red on an epic's head, a reviewer that did not approve, a pull request the forge left unmerged, a tracker read the tracker refused, the decisions ticket linked as a child, or an epic boundary without `--merge-epics`.
-A ticket whose writers may not be built from is blocked alone and the drive goes on; a manual or red live line in a ticket a person signed off stops it until a person edits that ticket.
-Say why it stopped, in the words `next` and `status` print, and what a person does to go on: fix the cause, then `drive.mts resume '<roadmap>'`.
+A ticket whose writers may not be built from is blocked alone and the drive goes on, and only a person clears it: grant the writer write access, or replace the ticket with a fresh issue and unlink the old one from the epic, since an edit cannot clear a ticket's edit history and closing it does not either; then `drive.mts sync '<roadmap>'` reads it again, and then `drive.mts resume '<roadmap>'`, which alone does not; a manual or red live line in a ticket a person signed off stops it until a person edits that ticket.
+Say why it stopped, in the words `next` and `status` print, and what a person does to go on: fix the cause, `drive.mts sync '<roadmap>'` when the cause is a ticket's writers or its design, then `drive.mts resume '<roadmap>'`.
 
 ## 6. Report
 
