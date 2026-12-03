@@ -87,5 +87,10 @@ export const DRIVE_SCHEMAS: Record<DriveKind, Schema> = {
   review: answer({
     approved: { type: 'boolean', description: 'Whether the epic\'s diff meets every ticket\'s design.' },
     summary: text('What was checked, and what is missing when not approved.'),
-  }, ['approved', 'summary']),
+    diffed: {
+      type: 'array',
+      description: 'One entry per repository: the commit you diffed against the default branch, exactly as the brief names it.',
+      items: { type: 'object', properties: { repository: text('The repository, as the brief names it.'), head: text('The full commit SHA you diffed.') }, required: ['repository', 'head'] },
+    },
+  }, ['approved', 'summary', 'diffed']),
 };

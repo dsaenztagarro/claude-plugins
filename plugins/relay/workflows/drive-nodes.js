@@ -164,8 +164,13 @@ var DRIVE_SCHEMAS = {
   }, ["decision", "rationale", "sources"]),
   review: answer({
     approved: { type: "boolean", description: "Whether the epic's diff meets every ticket's design." },
-    summary: text("What was checked, and what is missing when not approved.")
-  }, ["approved", "summary"])
+    summary: text("What was checked, and what is missing when not approved."),
+    diffed: {
+      type: "array",
+      description: "One entry per repository: the commit you diffed against the default branch, exactly as the brief names it.",
+      items: { type: "object", properties: { repository: text("The repository, as the brief names it."), head: text("The full commit SHA you diffed.") }, required: ["repository", "head"] }
+    }
+  }, ["approved", "summary", "diffed"])
 };
 
 // drive-args.mts
@@ -222,10 +227,11 @@ var decide = (args2, label, point2) => lines(
 var review = (args2, label) => lines(
   header(args2, label),
   `Review epic ${args2.epic.id} at the heads below against each ticket's design.`,
-  `Heads, by repository:
+  `Heads, by repository (the commit to review, not the branch):
 ${list2(Object.entries(args2.epic.heads).map(([name, head]) => `${name}: ${head}`))}`,
-  `Repositories, each a bare clone with the epic's branch:
+  `Repositories, each a clone to diff in; fetch the head first when the clone lacks it, then diff the default branch against that commit (\`<default>...<head>\`):
 ${list2(args2.epic.repos.map((r) => `${r.name}: ${r.clone}, branch ${r.branch}`))}`,
+  "Answer `diffed` with each repository and the full head you diffed, exactly as named above.",
   `Each ticket's design:
 ${list2(args2.epic.tickets.map((t) => `${t.id}: ${t.brief}`))}`
 );

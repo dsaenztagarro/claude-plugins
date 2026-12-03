@@ -298,6 +298,30 @@ describe('the decider is the decision rule\'s alone', () => {
   });
 });
 
+describe('an epic review covers the heads it diffed', () => {
+  const HEAD = 'a1b2c3d';
+  const epicArgs = { id: E1, title: 'cart', heads: { 'acme/api': HEAD }, repos: [{ name: 'acme/api', clone: '/clones/api', branch: 'epic-1' }], tickets: [] };
+
+  async function reviewed(diffed: { repository: string; head: string }[]) {
+    const b = await begin(bare());
+    b.record().append('launch', { id: 'L-review', leg: 'review', args: { launch: 'L-review', leg: 'review', roadmap: ROADMAP, folder: b.record().folder, scripts: 'x', tickets: [], raw: [], known: [], points: [], epic: epicArgs } });
+    const { ingested } = await b.launch('review', E1, () => [{ label: `review:${E1}`, agent: 'epic-reviewer', output: { approved: true, summary: 'every line is met', diffed } }]);
+    return { b, ingested, events: () => b.record().events.filter((e) => e.event === 'epic-review') };
+  }
+
+  test('an approval records the epic\'s heads only when the reviewer echoes the heads it diffed', async () => {
+    const ok = await reviewed([{ repository: 'acme/api', head: HEAD }]);
+    expect(ok.ingested.out).toContain(`took 1: review:${E1}`);
+    expect(ok.events()).toEqual([expect.objectContaining({ epic: E1, approved: true, heads: { 'acme/api': HEAD } })]);
+
+    for (const diffed of [[{ repository: 'acme/api', head: 'ffffff0' }], [], [{ repository: 'acme/api', head: HEAD }, { repository: 'acme/web', head: HEAD }]]) {
+      const bad = await reviewed(diffed);
+      expect(bad.ingested.out).toMatch(/could not take:\n- review:acme\/api#2: .*diffed/);
+      expect(bad.events()).toEqual([]);
+    }
+  });
+});
+
 describe('what each drive agent can reach', () => {
   const toolsOf = (agent: string) => {
     const head = /^tools:\s*(.+)$/m.exec(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'agents', `${agent}.md`), 'utf-8'))![1]!;

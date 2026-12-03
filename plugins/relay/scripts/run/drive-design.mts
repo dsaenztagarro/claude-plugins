@@ -193,6 +193,12 @@ export function ingest(drive: DriveRecord, workflow: Workflow): Ingested {
           refused.push(`${a.label}: ${parts.epic} is not the epic handed to the reviewer`);
           continue;
         }
+        const diffed = Object.fromEntries((out.diffed as { repository: string; head: string }[]).map((d) => [d.repository, d.head]));
+        const heads = Object.entries(epic.heads);
+        if (Object.keys(diffed).length !== heads.length || heads.some(([name, head]) => diffed[name] !== head)) {
+          refused.push(`${a.label}: the heads it diffed (${JSON.stringify(diffed)}) are not the epic's heads (${JSON.stringify(epic.heads)})`);
+          continue;
+        }
         drive.append('epic-review', { epic: epic.id, approved: out.approved === true, heads: epic.heads, summary: out.summary, launch: launch.id });
         break;
       }

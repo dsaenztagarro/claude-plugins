@@ -30,7 +30,8 @@ export const decide = (args: DriveArgs, label: string, point: Point) => lines(
 export const review = (args: DriveArgs, label: string) => lines(
   header(args, label),
   `Review epic ${args.epic!.id} at the heads below against each ticket's design.`,
-  `Heads, by repository:\n${list(Object.entries(args.epic!.heads).map(([name, head]) => `${name}: ${head}`))}`,
-  `Repositories, each a bare clone with the epic's branch:\n${list(args.epic!.repos.map((r) => `${r.name}: ${r.clone}, branch ${r.branch}`))}`,
+  `Heads, by repository (the commit to review, not the branch):\n${list(Object.entries(args.epic!.heads).map(([name, head]) => `${name}: ${head}`))}`,
+  `Repositories, each a clone to diff in; fetch the head first when the clone lacks it, then diff the default branch against that commit (\`<default>...<head>\`):\n${list(args.epic!.repos.map((r) => `${r.name}: ${r.clone}, branch ${r.branch}`))}`,
+  'Answer `diffed` with each repository and the full head you diffed, exactly as named above.',
   `Each ticket's design:\n${list(args.epic!.tickets.map((t) => `${t.id}: ${t.brief}`))}`,
 );
