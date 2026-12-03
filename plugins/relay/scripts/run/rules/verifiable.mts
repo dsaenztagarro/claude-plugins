@@ -17,6 +17,7 @@
 // drive at the epic, since no decision made it autonomous.
 import crypto from 'node:crypto';
 import type { LiveLine } from './live.mts';
+import { enablersOf } from './replan.mts';
 
 export interface Probe { ok: boolean; problems: string[] }
 export interface Remaining { ticket: string; line: string; digest: string; title: string; probe: Probe | null; /** The line itself, for the drive to probe. */ live?: LiveLine }
@@ -104,4 +105,27 @@ export function audit(f: AuditFacts): AuditStep {
     return { do: 'stop', why: `no decision made ${found.map((x) => x.what).join('; ')} autonomous: ${[...new Set(found.map((x) => x.ticket))].join(' ')} stay blocked` };
   }
   return stands(f) ? { do: 'proceed' } : { do: 'audit' };
+}
+
+/**
+ * Which failing findings a posted re-plan adapted, and when each ticket was last enabled.
+ * A finding is adapted while an enabler of its ticket is unbuilt (`builtAt` gives -1); once every enabler is built the ticket is enabled at the latest of them, and its line is probed and audited again.
+ */
+export function enabling(
+  replans: { source: string; writes: { kind: string; blocks?: string[]; created?: string | null; posted: boolean }[] }[],
+  points: { id: string; state: string; from: string[] }[],
+  builtAt: (ticket: string) => number,
+): { adapted: Set<string>; enabledAt: Map<string, number> } {
+  const adapted = new Set<string>();
+  const enabledAt = new Map<string, number>();
+  for (const r of replans.filter((x) => x.writes.every((w) => w.posted))) {
+    for (const key of points.filter((p) => p.id === r.source && p.state === 'decided').flatMap((p) => p.from.filter(adaptable))) {
+      const ticket = ticketOf(key)!;
+      const built = enablersOf(r.writes, ticket).map(builtAt);
+      if (!built.length) continue;
+      if (built.includes(-1)) adapted.add(key);
+      else enabledAt.set(ticket, Math.max(enabledAt.get(ticket) ?? -1, ...built));
+    }
+  }
+  return { adapted, enabledAt };
 }
