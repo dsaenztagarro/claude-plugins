@@ -160,6 +160,18 @@ describe('outward steps', () => {
     for (const mutation of MUTATIONS) expect(bash(r, graphql(mutation)), mutation).toBeNull();
   });
 
+  test('a repository flag between pr and its verb hides neither a merge nor a ready', () => {
+    const r = run();
+    const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
+    for (const command of ['gh pr -R o/r merge 3 --squash', 'gh pr --repo o/r merge 3', 'gh pr --repo=o/r merge --auto', 'gh pr -R o/r ready 3']) {
+      expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
+    }
+    for (const command of ['gh pr -R o/r merge 3 --squash', 'gh pr --repo o/r merge 3']) {
+      expect(bash(r, command, AGENT), command).toBe('Nothing in a relay run merges a pull request: a person does.');
+    }
+    for (const command of ['gh pr -R o/r view 3', 'gh pr --repo o/r comment 3 --body merge', 'gh pr -R o/r list']) expect(bash(r, command, session), command).toBeNull();
+  });
+
   test('an agent never answers at a checkpoint as the developer', () => {
     const r = run();
     const record = path.join(plugin, 'scripts', 'run-record.mts');

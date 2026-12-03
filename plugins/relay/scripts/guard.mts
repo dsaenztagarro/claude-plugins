@@ -29,8 +29,10 @@ const block = (reason: string): Decision => ({ decision: 'block', reason });
 const ours = (agentType: unknown) => typeof agentType === 'string' && agentType.toLowerCase().startsWith(`${PLUGIN}:`);
 
 const PUSH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b/;
-const PR_MERGE = /\bgh\s+pr\s+merge\b/;
-const PR_READY = /\bgh\s+pr\s+ready\b/;
+// gh takes the repository flag between `pr` and its verb, with its value after a space or an equals sign.
+const PR_FLAGS = String.raw`(?:\s+--?[\w-]+(?:=\S*|\s+(?!-)\S+)?)*`;
+const PR_MERGE = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+merge\b`);
+const PR_READY = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+ready\b`);
 const API_MERGE = /\/pulls\/\d+\/merge\b/;
 // A merge, an auto-merge or a draft made ready, spelled as a GraphQL mutation; the first two merge, so an agent is refused them too.
 const GRAPHQL_MERGE = /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/;
