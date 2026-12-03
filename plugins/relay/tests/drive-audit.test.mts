@@ -13,12 +13,13 @@ import { design } from '../scripts/resolver.mts';
 import { next, nextStep, signals } from '../scripts/run/drive.mts';
 import { printReplan } from '../scripts/run/drive-audit.mts';
 import { driveView } from '../scripts/run/drive-view.mts';
+import { designBlock } from '../scripts/run/drive-render.mts';
 import { shellWord } from '../scripts/run/model.mts';
 import { findDrive } from '../scripts/run/record.mts';
 import { audit, type AuditFacts } from '../scripts/run/rules/verifiable.mts';
 import { crossed, navigateDue, verdictOf } from '../scripts/run/rules/navigate.mts';
 import { auditPlanProblems, replanProblems, type PlanTicket, type Replan } from '../scripts/run/rules/replan.mts';
-import { DESIGNED, ENV, LIVE_CONTRACT, MANUAL, ROADMAP, audited, beginDrive, call, drive, liveBody, ticketRun, type Spec } from './drive-fixture.mts';
+import { DESIGNED, ENV, LIVE_CONTRACT, MANUAL, ROADMAP, audited, beginDrive, call, drive, liveBody, liveDigest, ticketRun, type Spec } from './drive-fixture.mts';
 
 const [E1, A, B, C, D, E, F, G, H, N] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#6', 'acme/api#7', 'acme/api#8', 'acme/api#9', 'acme/api#11', 'acme/api#12', 'acme/api#20'];
 const SOURCE = ['docs/adr/workflow-runs.md:40'];
@@ -434,6 +435,31 @@ describe('a re-plan', () => {
       expect(nextStep(driveView(d.record)), 'the old audit does not stand').toMatchObject({ do: 'audit' });
       audited(d.record, E1);
       expect(nextStep(driveView(d.record))).toMatchObject({ do: 'run' });
+    });
+
+    test('is cured by an amend of a ticket the drive designed: the amended body is the design, its digest the one the run is approved against', () => {
+      const answer = { kind: 'story', decisions: ['d'], repositories: ['acme/api'], acceptance: ['a'], cause: '', live: [{ title: 'the total', role: 'staging', environment: 'shared', access: 'read', run: ['echo bad'], exit: 0, stdout: 'ok' }], open: [] };
+      const old = designBlock(answer, ROADMAP, '2026-12-03');
+      const amended = liveBody('echo ok');
+      const d = drive({ epics: [{ id: E1, tickets: [{ id: A, body: old }, { id: B }] }] });
+      const oldDigest = liveDigest(design(old).live);
+      d.record.append('designed', { ticket: A, launch: 'L0', digest: oldDigest, answer });
+      d.record.append('posted', { ticket: A, digest: oldDigest, lines: {} });
+      const [line] = driveView(d.record).epics[0]!.audit.facts.remaining.filter((l) => l.ticket === A);
+      d.record.append('probed', { epic: E1, ticket: A, line: 'L1', digest: line!.digest, ok: false, problems: ['staging has no target'], notices: [], ref: {} });
+      const key = driveView(d.record).raw[0]!.id;
+      d.record.append('point', { id: 'D1', from: [key], question: 'q', tickets: [A], paths: [], theme: 'none', launch: 'L1' });
+      d.record.append('decided', { point: 'D1', decision: 'x', rationale: 'y', sources: SOURCE, dismiss: false, launch: 'L2' });
+      d.record.append('replan', { id: 'R1', epic: E1, source: 'D1', launch: 'L2', writes: [{ id: 'R1.1', kind: 'amend', ticket: A, body: amended }] });
+      d.record.append('replan-posted', { write: 'R1.1', kind: 'amend', ticket: A });
+      const read = design(amended);
+      d.record.append('synced', { epics: [{ id: E1, title: E1, state: 'open', doneWhen: [], tickets: [A, B].map((id) => ({ id, title: id, state: 'open', labels: [], blockers: [], designed: true, live: id === A ? read.live : [], incomplete: [], home: 'acme/api', repos: ['acme/api'] })) }] });
+
+      const view = () => driveView(d.record);
+      expect(view().tickets.find((t) => t.id === A)!.posted?.digest, 'the digest the run is approved against is the amend\'s').toBe(liveDigest(read.live));
+      expect(nextStep(view()), 'the amended line is probed afresh').toMatchObject({ do: 'probe', lines: [expect.objectContaining({ ticket: A, digest: liveDigest(read.live) })] });
+      audited(d.record, E1);
+      expect(nextStep(view())).toMatchObject({ do: 'run' });
     });
 
     test('is refused a re-plan that touches neither its ticket nor blocks it', async () => {

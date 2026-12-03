@@ -41,7 +41,7 @@ import { designBlock } from './drive-render.mts';
 import type { Event, DriveRecord, RunRecord } from './record.mts';
 import { epicLiveFile } from './record.mts';
 import { blocking } from './rules/blocking.mts';
-import { lineState, liveDigest, type LiveLine, type LiveRun } from './rules/live.mts';
+import { lineDigests, lineState, liveDigest, type LiveLine, type LiveRun } from './rules/live.mts';
 import { sameHeads } from './rules/merge.mts';
 import { readiness, type QueueTicket } from './rules/queue.mts';
 import type { PointShape } from './rules/decision.mts';
@@ -271,9 +271,18 @@ export function driveView(drive: DriveRecord): DriveView {
   const lastPost = lastIndex('replan-posted');
   const staleSync = lastPost > events.findLastIndex((e) => e.event === 'synced');
 
+  // A ticket's latest amend that came after its design or its posting: the amended body is the design from then on.
+  const amended = new Map<string, { live: LiveLine[]; incomplete: string[] }>();
+  for (const e of events) {
+    if (e.event === 'designed' || e.event === 'posted') amended.delete(e.ticket);
+    if (e.event === 'replan-posted' && e.kind === 'amend') {
+      const write = replans.flatMap((r) => r.writes).find((w) => w.id === e.write);
+      if (write?.kind === 'amend') amended.set(e.ticket, { live: design(write.body).live, incomplete: design(write.body).openPoints });
+    }
+  }
   const liveOf = (t: any): { live: LiveLine[]; incomplete: string[] } => {
     const d = designs.get(t.id);
-    return d ? { live: design(designBlock(d.answer, drive.roadmap, '')).live, incomplete: [] } : { live: t.live ?? [], incomplete: t.incomplete ?? [] };
+    return amended.get(t.id) ?? (d ? { live: design(designBlock(d.answer, drive.roadmap, '')).live, incomplete: [] } : { live: t.live ?? [], incomplete: t.incomplete ?? [] });
   };
   const audits = new Map<string, { facts: AuditFacts; step: AuditStep }>();
   for (const epic of synced?.epics ?? []) {
@@ -337,7 +346,7 @@ export function driveView(drive: DriveRecord): DriveView {
         id: t.id, title: t.title, epic: epic.id, state, why,
         ready: ready[t.id]!.ready && state === 'planned', waitingOn: ready[t.id]!.waitingOn, conflict: ready[t.id]!.conflict,
         runKey: placed?.key ?? null, started: placed !== undefined && drive.run(placed.key) !== null, repos: placed?.repos ?? [],
-        posted: posted ? { digest: posted.digest, lines: posted.lines ?? {} } : null,
+        posted: posted ? (amended.has(t.id) ? { digest: liveDigest(amended.get(t.id)!.live), lines: lineDigests(amended.get(t.id)!.live) } : { digest: posted.digest, lines: posted.lines ?? {} }) : null,
         merged: mergedIds.has(t.id),
         design: designs.get(t.id) ?? null, needsDesign: needsDesign(t.id), signedOff: t.designed === true, home: t.home ?? null, sites: t.repos ?? [],
       };
