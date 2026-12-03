@@ -6,11 +6,11 @@
 // commands a drive runs with a person's whole environment.
 import { describe, expect, test } from 'vitest';
 import { bodyRefusal, intakeRefusal } from '../scripts/run/rules/intake.mts';
-import { nextStep } from '../scripts/run/drive.mts';
+import { liveBody as readBody, nextStep } from '../scripts/run/drive.mts';
 import { driveView } from '../scripts/run/drive-view.mts';
 import { decisionsBody } from '../scripts/run/drive-render.mts';
 import { findDrive } from '../scripts/run/record.mts';
-import { ROADMAP, beginDrive, call, fakeGh, scene, type Spec } from './drive-fixture.mts';
+import { ROADMAP, beginDrive, call, drive, fakeGh, scene, type Spec } from './drive-fixture.mts';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -48,6 +48,19 @@ describe('the intake rule', () => {
 });
 
 describe('what a drive designs and builds', () => {
+  test('a closed ticket the drive never built is judged at every read, a merged one is not', async () => {
+    const s: Spec = { epics: [{ id: E1, tickets: [{ id: A, state: 'closed' }, { id: B }] }], writers: { mallory: false } };
+    const d = drive(s);
+    const deps = { ports: scene().deps(fakeGh().gh, s).ports };
+    expect(d.record && driveView(d.record).tickets.find((t) => t.id === A)!.state).toBe('done');
+    s.people = { [A]: [dev, mallory], [B]: [dev, mallory] };
+    await expect(readBody(d.record, A, deps)).rejects.toThrow(/mallory, who has no write access/);
+    d.record.append('run-started', { ticket: B, key: B, epic: E1, repos: ['api'] });
+    d.record.append('merged', { ticket: B, epic: E1, head: 'x' });
+    expect(driveView(d.record).tickets.find((t) => t.id === B)!.state, 'the fixture merged it').toBe('merged');
+    await expect(readBody(d.record, B, deps)).resolves.toEqual(expect.any(String));
+  });
+
   const spec = (over: Partial<Spec> = {}): Spec => ({ epics: [{ id: E1, tickets: [{ id: A, body: PLAIN }, { id: B }] }], ...over });
 
   test('a drive never designs a ticket a user without write access wrote or edited', async () => {

@@ -212,12 +212,13 @@ export async function sync(drive: DriveRecord, ports: Ports): Promise<{ epics: n
   return { epics: epics.length, tickets: epics.reduce((n, e) => n + e.tickets.length, 0) };
 }
 
-const BUILT = ['merged', 'done', 'superseded'];
+const BUILT = ['merged', 'superseded'];
 
 /**
  * A ticket's or epic's body as the tracker holds it now, for an agent to be handed or the drive to build from: its
  * writers are read again and the intake rule asked again, so an edit after `sync` is judged at this read. A ticket
- * refused is blocked as a point nobody decided; an epic refused stops the drive. Nothing built is judged.
+ * refused is blocked as a point nobody decided; an epic refused stops the drive. A ticket the drive merged or
+ * superseded passed the intake when it was open and is not judged again; a closed one it never built is.
  */
 export async function liveBody(drive: DriveRecord, id: string, deps: Pick<Deps, 'ports'>): Promise<string> {
   const v = driveView(drive);
@@ -238,7 +239,7 @@ export async function liveBody(drive: DriveRecord, id: string, deps: Pick<Deps, 
   const own = await guarded(drive, () => writersOf(tracker)(id, item.body));
   const why = ticket ? intakeRefusal(own, above) : bodyRefusal(own);
   if (why === null) return item.body;
-  if (ticket) refusePoint(drive, id, `Whose edits steer ${id}?`, why);
+  if (ticket && ticket.state !== 'done') refusePoint(drive, id, `Whose edits steer ${id}?`, why);
   stop(drive, why);
   throw new Refused(`the drive stops: ${why}`);
 }
