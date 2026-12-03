@@ -12,6 +12,9 @@ export interface Child { id: string; title: string; body: string; state: 'open' 
 /** A ticket that blocks another, as `blockedBy` lists it. */
 export interface Blocker { id: string; title: string; state: 'open' | 'closed' }
 
+/** Who wrote or edited a ticket's body: a person, an app or bot, or an actor the tracker cannot name (a deleted user, a missing editor). */
+export interface Actor { id: string; kind: 'user' | 'bot' | 'unknown' }
+
 /** A ticket's place on a forge, when its id says it: GitHub's `owner/repo#12`. */
 export interface Place { repo: string; number: number }
 
@@ -33,6 +36,10 @@ export interface Tracker {
   children(id: string): Promise<Child[]>;
   /** The tickets that block this one, each id in the tracker's full form. */
   blockedBy(id: string): Promise<Blocker[]>;
+  /** Who wrote the ticket's body: its author first, then each editor of the body over its whole edit history, in order. A refused read throws with the tracker's reason. */
+  actors(id: string): Promise<Actor[]>;
+  /** Whether the actor may write on every repository given (GitHub: `admin` or `write`), or to the issue (Jira: Edit Issues). An actor the tracker does not know may not. A refused read throws with the tracker's reason. */
+  mayWrite(id: string, actor: string, repos: string[]): Promise<boolean>;
 }
 
 export interface Forge {

@@ -53,6 +53,8 @@ function fakePorts(remote: Record<string, Remote>, pulls: Pulls): Ports {
     lookup,
     children,
     blockedBy,
+    actors: async () => [],
+    mayWrite: async () => false,
     repoOf: (origin) => /[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(origin)?.[1] ?? null,
     closes: async ({ repo, number }) => remote[`${repo}#${number}`]?.closes ?? [],
     pullRequests: async (ticket, repo, state) => (pulls[repo] ?? []).filter((pr) => pr.state === state && pr.carries.includes(ticket)).map((pr) => pr.number),
@@ -67,6 +69,8 @@ function fakePorts(remote: Record<string, Remote>, pulls: Pulls): Ports {
     lookup,
     children,
     blockedBy,
+    actors: async () => [],
+    mayWrite: async () => false,
   };
   return { trackers: [hub, keys], forge: hub };
 }

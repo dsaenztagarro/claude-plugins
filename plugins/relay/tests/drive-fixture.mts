@@ -8,7 +8,7 @@ import { decide as hook } from '../scripts/guard.mts';
 import { main } from '../scripts/drive.mts';
 import { design } from '../scripts/resolver.mts';
 import { driveView } from '../scripts/run/drive-view.mts';
-import type { Forge, Tracker } from '../scripts/ports.mts';
+import type { Actor, Forge, Tracker } from '../scripts/ports.mts';
 import type { Deps } from '../scripts/run/drive.mts';
 import { type Gh } from '../scripts/run/forge-write.mts';
 import { liveDigest } from '../scripts/run/rules/live.mts';
@@ -25,7 +25,17 @@ export const MANUAL = `${DESIGNED}\n### Live checks\n- look at the total on the 
 export const ENV = { ...process.env, STAGING: 'https://staging.example.test' };
 
 export interface SpecTicket { id: string; title?: string; blockers?: string[]; state?: 'open' | 'closed'; body?: string }
-export interface Spec { epics: { id: string; doneWhen?: string[]; tickets: SpecTicket[] }[] }
+/**
+ * `people` names who wrote a ticket or an epic's body (default: one user, `dev`); `writers` says whether an actor may
+ * write (default: yes), and an actor named in `refused` makes the tracker refuse the permission read. Read live, so a
+ * test edits them after the drive synced.
+ */
+export interface Spec {
+  epics: { id: string; doneWhen?: string[]; tickets: SpecTicket[] }[];
+  people?: Record<string, Actor[]>;
+  writers?: Record<string, boolean>;
+  refused?: string[];
+}
 
 const doneWhenBody = (lines: string[] = []) => (lines.length ? `## Done when\n\n${lines.map((l) => `- [ ] ${l}`).join('\n')}\n` : '');
 
@@ -45,6 +55,11 @@ export function tracker(spec: Spec): Tracker {
       return { kind: 'issue', state: state(id), body: ticket ? ticket.body ?? DESIGNED : epic ? doneWhenBody(epic.doneWhen) : DESIGNED };
     },
     children: async (id) => (id === ROADMAP ? spec.epics.map((e) => child(e.id, doneWhenBody(e.doneWhen))) : spec.epics.find((e) => e.id === id)?.tickets.map((t) => child(t.id, t.body ?? DESIGNED)) ?? []),
+    actors: async (id) => spec.people?.[id] ?? [{ id: 'dev', kind: 'user' }],
+    mayWrite: async (_id, actor) => {
+      if (spec.refused?.includes(actor)) throw new Error('HTTP 403: Resource not accessible by personal access token');
+      return spec.writers?.[actor] ?? true;
+    },
     blockedBy: async (id) => (tickets().find((t) => t.id === id)?.blockers ?? []).map((b) => ({ id: b, title: b, state: state(b) })),
   };
 }
