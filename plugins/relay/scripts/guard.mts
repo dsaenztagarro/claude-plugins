@@ -33,8 +33,9 @@ const PUSH = /\bgit(?:\s+-[Cc]\s+\S+)*\s+push\b/;
 const PR_FLAGS = String.raw`(?:\s+--?[\w-]+(?:=\S*|\s+(?!-)\S+)?)*`;
 const PR_MERGE = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+merge\b`);
 const PR_READY = new RegExp(String.raw`\bgh\s+pr${PR_FLAGS}\s+ready\b`);
-// A pull request merged by number, and a branch merged into another by the repository's merges endpoint.
-const API_MERGE = /\/pulls\/[^/\s'"]+\/merge\b|(?:^|[\s\/'"])repos\/[^/\s'"]+\/[^/\s'"]+\/merges\b/;
+// A pull request merged by whatever names it, and a branch merged into another by the repository's merges endpoint.
+// Read on the text with its quote characters removed, so quoting the endpoint or a variable in it changes nothing.
+const API_MERGE = /\/pulls\/[^/]+\/merge\b|(?:^|[\s\/])repos\/[^/\s]+\/[^/\s]+\/merges\b/;
 // A merge, an auto-merge, a queued merge or a draft made ready, spelled as a GraphQL mutation; all but the draft merge, so an agent is refused them too.
 const GRAPHQL_MERGE = /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b/;
 const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
@@ -132,7 +133,7 @@ const opensPullRequest = ({ words, text }: { words: string; text: string }) =>
 
 /** Whether a command merges a pull request: `gh pr merge`, the REST endpoint, or a GraphQL mutation among `mutations`. */
 const merges = ({ words, text }: { words: string; text: string }, ...mutations: RegExp[]) =>
-  PR_MERGE.test(words) || (GH_API.test(words) && (API_MERGE.test(text) || mutations.some((m) => m.test(text)) || fileQuery(text)));
+  PR_MERGE.test(words) || (GH_API.test(words) && (API_MERGE.test(text.replace(/["']/g, '')) || mutations.some((m) => m.test(text)) || fileQuery(text)));
 
 function bash(raw: string, event: any, cwd: string): Decision {
   const said = read(raw);
