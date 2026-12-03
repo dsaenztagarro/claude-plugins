@@ -540,6 +540,37 @@ describe('a drive is open', () => {
   });
 });
 
+describe('the drive commands of the audit and the navigator', () => {
+  const open = () => drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });
+  const said = (d: ReturnType<typeof drive>, command: string, who: Record<string, string> = {}) =>
+    refusal(decide({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: d.dir, session_id: SESSION, ...who, tool_input: { command } }));
+  const script = path.join(plugin, 'scripts', 'drive.mts');
+
+  test('a plugin agent never runs a drive command this ticket adds that writes', () => {
+    const d = open();
+    for (const verb of ['probe', 'replan']) {
+      for (const command of [`node ${script} ${verb} ${ROADMAP}`, `node "${script}" '${verb}' x`, `R=${script}; node "$R" ${verb} x`]) {
+        expect(said(d, command, AGENT), command).toMatch(/^`drive\.mts \w[\w-]*` changes the drive/);
+        expect(said(d, command), command).toBeNull();
+      }
+    }
+    expect(said(d, `node ${script} posted ${ROADMAP} R1.1 acme/api#9`, AGENT)).toMatch(/^`drive\.mts posted` changes the drive/);
+    expect(said(d, `node ${script} signals ${ROADMAP}`, AGENT)).toBeNull();
+  });
+
+  test('every verb drive.mts takes is refused to a plugin agent unless it writes nothing', () => {
+    const d = open();
+    const verbs = [...fs.readFileSync(script, 'utf-8').matchAll(/case '([\w-]+)':/g)].map((m) => m[1]!);
+    expect(verbs).toEqual(expect.arrayContaining(['probe', 'replan', 'signals', 'posted']));
+    const reading = new Set(['next', 'status', 'signals', 'estimate']);
+    for (const verb of verbs) {
+      const said_ = said(d, `node ${script} ${verb} ${ROADMAP}`, AGENT);
+      if (reading.has(verb)) expect(said_, verb).toBeNull();
+      else expect(said_, verb).toMatch(/^`drive\.mts [\w-]+` changes the drive/);
+    }
+  });
+});
+
 describe('a drive-nodes launch', () => {
   test('a drive\'s answers are recorded by its launch id', () => {
     const d = drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });

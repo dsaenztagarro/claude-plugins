@@ -119,11 +119,13 @@ export function argsFor(overrides: Partial<Args> = {}): Args {
 export const kinds = (calls: Call[]) => calls.map((c) => c.label.split(':')[0]);
 export const labels = (calls: Call[]) => calls.map((c) => c.label);
 
-const driveBase = { launch: 'L1', roadmap: 'acme/api#1', folder: '/drives/x', scripts: '/plugin/scripts', tickets: [], raw: [], known: ['acme/api#4'], points: [], epic: null };
+const driveBase = { launch: 'L1', roadmap: 'acme/api#1', folder: '/drives/x', scripts: '/plugin/scripts', tickets: [], raw: [], known: ['acme/api#4'], points: [], epic: null, audit: null, navigate: null };
 export const driveLegs = {
   design: { ...driveBase, leg: 'design', tickets: [{ id: 'acme/api#4', brief: '/b/4.md' }, { id: 'acme/api#5', brief: '/b/5.md' }] },
   clarify: { ...driveBase, leg: 'clarify', raw: [{ id: 'r1', ticket: 'acme/api#4', source: 'design', what: 'which cap?', paths: ['a.rb:1'] }] },
   decide: { ...driveBase, leg: 'decide', points: [{ id: 'D1', question: 'which cap?', tickets: ['acme/api#4'], paths: [], theme: 'none' }, { id: 'D2', question: 'which name?', tickets: ['acme/api#4'], paths: [], theme: 'none' }] },
+  audit: { ...driveBase, leg: 'audit', audit: { epic: 'acme/api#2', title: 'e', doneWhen: ['it totals'], tickets: [{ id: 'acme/api#4', brief: '/b/4.md', lines: [{ id: 'L1', title: 'the total', digest: 'd1', probe: { ok: true, problems: [] } }] }] } },
+  navigate: { ...driveBase, leg: 'navigate', navigate: { epic: 'acme/api#2', title: 'e', reason: 'midpoint', crossed: [], heads: { api: 'h1' }, repos: [{ name: 'api', clone: '/c/api.git', branch: 'relay-epic/x' }], plan: '/b/2.md', designs: [{ id: 'acme/api#5', brief: '/b/5.md' }], decisions: null } },
   review: { ...driveBase, leg: 'review', epic: { id: 'acme/api#2', title: 'e', heads: { api: 'h1' }, repos: [{ name: 'api', clone: '/c/api.git', branch: 'relay-epic/x' }], tickets: [{ id: 'acme/api#4', brief: '/b/4.md' }] } },
 };
 

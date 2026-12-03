@@ -103,9 +103,9 @@ var SCHEMAS = {
 };
 
 // ../../scripts/run/drive-contract.mts
-var DRIVE_LABEL_PARTS = { design: ["ticket"], clarify: [], decide: ["point"], review: ["epic"] };
+var DRIVE_LABEL_PARTS = { design: ["ticket"], clarify: [], decide: ["point"], review: ["epic"], audit: ["epic"], navigate: ["epic"] };
 var DRIVE_KINDS = Object.keys(DRIVE_LABEL_PARTS);
-var DRIVE_AGENT = { design: "designer", clarify: "clarifier", decide: "decider", review: "epic-reviewer" };
+var DRIVE_AGENT = { design: "designer", clarify: "clarifier", decide: "decider", review: "epic-reviewer", audit: "verification-auditor", navigate: "navigator" };
 var driveLabel = (kind, parts = {}) => [kind, ...DRIVE_LABEL_PARTS[kind].map((part) => parts[part])].join(":");
 function parseDriveLabel(label) {
   const [kind, ...values] = label.split(":");
@@ -126,6 +126,27 @@ var point = (extra = {}, required = []) => ({
   },
   required: ["question", "paths", "theme", ...required]
 });
+var replan = {
+  type: "object",
+  description: "The changes to the tracker this answer asks for; every ticket it creates, closes or amends is made by the session, and a ticket a person signed off is never touched.",
+  properties: {
+    create: {
+      type: "array",
+      description: "Tickets to create under the epic.",
+      items: { type: "object", properties: { title: text("The new ticket's title."), body: text("Its description."), blockedBy: list("Tickets that must merge before it."), blocks: list("Tickets that wait for it: it is placed first.") }, required: ["title", "body", "blockedBy", "blocks"] }
+    },
+    supersede: {
+      type: "array",
+      description: "Tickets to close as not planned, each linking its replacement.",
+      items: { type: "object", properties: { ticket: text("The ticket to close."), replacement: text("A ticket of this drive, or create:<n> for the n-th ticket of this answer (from 0).") }, required: ["ticket", "replacement"] }
+    },
+    amend: {
+      type: "array",
+      description: "Tickets whose description is replaced.",
+      items: { type: "object", properties: { ticket: text("The ticket to amend."), body: text("Its whole new description.") }, required: ["ticket", "body"] }
+    }
+  }
+};
 var live = {
   type: "object",
   properties: {
@@ -160,7 +181,8 @@ var DRIVE_SCHEMAS = {
     decision: text("The decision, in a sentence or two."),
     rationale: text("Why, from the code, the decision records and the research."),
     sources: list("A path:line, a decision-record path or an https:// URL each."),
-    dismiss: { type: "boolean", description: "True when the decision is to leave a finding as it is." }
+    dismiss: { type: "boolean", description: "True when the decision is to leave a finding as it is." },
+    replan
   }, ["decision", "rationale", "sources"]),
   review: answer({
     approved: { type: "boolean", description: "Whether the epic's diff meets every ticket's design." },
@@ -170,7 +192,26 @@ var DRIVE_SCHEMAS = {
       description: "One entry per repository: the commit you diffed against the default branch, exactly as the brief names it.",
       items: { type: "object", properties: { repository: text("The repository, as the brief names it."), head: text("The full commit SHA you diffed.") }, required: ["repository", "head"] }
     }
-  }, ["approved", "summary", "diffed"])
+  }, ["approved", "summary", "diffed"]),
+  audit: answer({
+    lines: {
+      type: "array",
+      description: "One entry per live line the brief lists with a probe: whether a command alone can run it.",
+      items: { type: "object", properties: { ticket: text("The ticket, as the brief names it."), line: text("The line, as the brief names it."), autonomous: { type: "boolean", description: "Whether the line needs nobody to look or act." }, why: text("Why, from the line and the probe recorded beside it.") }, required: ["ticket", "line", "autonomous", "why"] }
+    },
+    coverage: {
+      type: "array",
+      description: "One entry per line of the epic's done-when, as the brief gives it: the live lines that prove it, which may be none.",
+      items: { type: "object", properties: { done: text("The done-when line, verbatim."), covered: { type: "array", items: { type: "object", properties: { ticket: text("The ticket."), line: text("Its live line.") }, required: ["ticket", "line"] } } }, required: ["done", "covered"] }
+    },
+    summary: text("What was checked.")
+  }, ["lines", "coverage", "summary"]),
+  navigate: answer({
+    verdict: { type: "string", enum: ["continue", "amend", "insert", "redirect"], description: "Whether the epic goes on as planned, or its plan changes." },
+    evidence: list("Each a path:line, a ticket id or a signal the verdict rests on; none means continue."),
+    summary: text("What was seen across the epic."),
+    replan
+  }, ["verdict", "evidence", "summary"])
 };
 
 // drive-args.mts
@@ -178,6 +219,9 @@ var object = (value) => typeof value === "object" && value !== null && !Array.is
 var text2 = (value) => typeof value === "string" && value.length > 0;
 var texts = (value) => Array.isArray(value) && value.every((v) => typeof v === "string");
 var each = (value, ok) => Array.isArray(value) && value.every((item) => object(item) && ok(item));
+var probeOk = (p) => p === null || object(p) && typeof p.ok === "boolean" && texts(p.problems);
+var auditOk = (a) => text2(a.epic) && text2(a.title) && texts(a.doneWhen) && each(a.tickets, (t) => text2(t.id) && typeof t.brief === "string" && each(t.lines, (l) => text2(l.id) && text2(l.digest) && typeof l.title === "string" && probeOk(l.probe)));
+var navigateOk = (n) => text2(n.epic) && text2(n.title) && text2(n.reason) && texts(n.crossed) && object(n.heads) && each(n.repos, (r) => text2(r.name) && text2(r.clone) && text2(r.branch)) && text2(n.plan) && each(n.designs, (t) => text2(t.id) && typeof t.brief === "string") && (n.decisions === null || object(n.decisions) && text2(n.decisions.id) && typeof n.decisions.brief === "string");
 var CHECKS = {
   launch: text2,
   leg: (v) => DRIVE_KINDS.includes(v),
@@ -188,6 +232,8 @@ var CHECKS = {
   raw: (v, all) => each(v, (r) => text2(r.id) && text2(r.ticket) && text2(r.source) && text2(r.what) && texts(r.paths)) && (all.leg !== "clarify" || v.length > 0),
   known: texts,
   points: (v, all) => each(v, (p) => text2(p.id) && text2(p.question) && texts(p.tickets) && texts(p.paths) && text2(p.theme)) && (all.leg !== "decide" || v.length > 0),
+  audit: (v, all) => v === null ? all.leg !== "audit" : object(v) && auditOk(v),
+  navigate: (v, all) => v === null ? all.leg !== "navigate" : object(v) && navigateOk(v),
   epic: (v, all) => v === null ? all.leg !== "review" : object(v) && text2(v.id) && object(v.heads) && each(v.repos, (r) => text2(r.name) && text2(r.clone) && text2(r.branch)) && each(v.tickets, (t) => text2(t.id) && typeof t.brief === "string")
 };
 function validate(raw) {
@@ -235,11 +281,34 @@ ${list2(args2.epic.repos.map((r) => `${r.name}: ${r.clone}, branch ${r.branch}`)
   `Each ticket's design:
 ${list2(args2.epic.tickets.map((t) => `${t.id}: ${t.brief}`))}`
 );
+var audit = (args2, label) => lines(
+  header(args2, label),
+  `Audit the live lines of epic ${args2.audit.epic} before any ticket of it builds. Each line is listed with the probe the drive recorded for it; judge from the line and that probe, and report no probe result of your own.`,
+  `The epic's done-when lines, each to map to the live lines that prove it:
+${list2(args2.audit.doneWhen)}`,
+  `Each ticket's design, and its live lines with their probes:
+${list2(args2.audit.tickets.map((t) => `${t.id}: ${t.brief}
+${t.lines.map((l) => `  - ${l.id} ${l.title}: ${l.probe ? l.probe.ok ? "probe green" : `probe red (${l.probe.problems.join("; ")})` : "not probed (already built)"}`).join("\n")}`))}`
+);
+var navigate = (args2, label) => {
+  const n = args2.navigate;
+  return lines(
+    header(args2, label),
+    `Look across epic ${n.epic} (${n.reason}${n.crossed.length ? `: ${n.crossed.join(", ")}` : ""}) and say whether its plan still fits the code: continue, amend, insert or redirect, with the evidence.`,
+    `The plan: ${n.plan}`,
+    `Each repository's epic branch head, in the drive's clone (diff the default branch against the commit):
+${list2(Object.entries(n.heads).map(([name, head]) => `${name}: ${head}, clone ${n.repos.find((r) => r.name === name)?.clone ?? ""}`))}`,
+    `Run \`node ${args2.scripts}/drive.mts signals ${args2.roadmap}\` for what the runs and decisions show.`,
+    `The designs of the tickets still to build:
+${list2(n.designs.map((t) => `${t.id}: ${t.brief}`))}`,
+    n.decisions && `The decisions ticket ${n.decisions.id}: ${n.decisions.brief}`
+  );
+};
 
 // drive-legs.mts
 var Stopped = class extends Error {
 };
-var PHASE = { design: "Design", clarify: "Clarify", decide: "Decide", review: "Review" };
+var PHASE = { design: "Design", clarify: "Clarify", decide: "Decide", review: "Review", audit: "Audit", navigate: "Navigate" };
 function pinned(kind, label, launch) {
   const schema = DRIVE_SCHEMAS[kind];
   return { ...schema, properties: { ...schema.properties, label: { type: "string", const: label }, launch: { type: "string", const: launch } } };
@@ -271,6 +340,12 @@ async function run(raw, rt) {
         break;
       case "review":
         await ask("review", { epic: args2.epic.id }, (label) => review(args2, label));
+        break;
+      case "audit":
+        await ask("audit", { epic: args2.audit.epic }, (label) => audit(args2, label));
+        break;
+      case "navigate":
+        await ask("navigate", { epic: args2.navigate.epic }, (label) => navigate(args2, label));
         break;
     }
   } catch (error) {

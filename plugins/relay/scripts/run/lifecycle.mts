@@ -14,6 +14,7 @@ import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWo
 import type { RunRecord } from './record.mts';
 import { holdsAtFindings } from './rules/checkpoint.mts';
 import { lineDigests, liveDigest, type LiveLine } from './rules/live.mts';
+import { sameHeads } from './rules/merge.mts';
 import { publication, type Publication } from './rules/publication.mts';
 import { GATE_LOOP, NO_ROUND, roundsLeftOf } from './rules/rounds.mts';
 import { remainingNodes, view, type Finding, type GateRound, type State } from './view.mts';
@@ -156,7 +157,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
 /** Whether the pass's latest gate round ran on the commit each worktree is at now. */
 export function gateOnHead(record: RunRecord, heads: Record<string, string>): boolean {
   const last = view(record).latest;
-  return last !== null && JSON.stringify(Object.entries(last.heads ?? {}).sort()) === JSON.stringify(Object.entries(heads).sort());
+  return last !== null && sameHeads(last.heads ?? {}, heads);
 }
 
 /** How the run publishes with its worktrees at `heads`: ready, as a draft, or not yet. */

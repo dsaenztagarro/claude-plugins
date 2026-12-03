@@ -12,6 +12,7 @@ import { defaults } from './item.mts';
 import { folderOf } from './resolver.mts';
 import { approve, end, estimate, next, resume, run, signals, status, stop, sync, type Deps } from './run/drive.mts';
 import { DRIVE_WORKFLOW } from './run/drive-contract.mts';
+import { WRITE, postedWrite, printReplan, probeEpic } from './run/drive-audit.mts';
 import { args, decisionsBody, designBody, ingest, posted } from './run/drive-design.mts';
 import { epicPr, mergeEpic, mergeTicket } from './run/drive-merge.mts';
 import { driveView } from './run/drive-view.mts';
@@ -26,8 +27,9 @@ const USAGE = `usage: drive.mts <command> <roadmap> ...
   sync | estimate | next | status | signals <roadmap>
   run <roadmap> <ticket> | approve <roadmap> <ticket> | merge <roadmap> <ticket>
   epic-pr <roadmap> <epic> | merge-epic <roadmap> <epic>
-  args <roadmap> design|clarify|decide|review [<epic>] | ingest <roadmap>
-  design-body <roadmap> <ticket> | decisions-body <roadmap> | posted <roadmap> <ticket>
+  args <roadmap> design|clarify|decide|review|audit|navigate [<epic>] | ingest <roadmap>
+  probe <roadmap> <epic> | replan <roadmap>
+  design-body <roadmap> <ticket> | decisions-body <roadmap> | posted <roadmap> <ticket> | posted <roadmap> <write> [<new ticket>]
   stop <roadmap> <why> | resume <roadmap> [<ticket>...] | end <roadmap> <why>
 `;
 
@@ -140,9 +142,18 @@ export async function main(argv: string[], cwd = process.cwd(), deps?: Deps, wor
       case 'decisions-body':
         out(decisionsBody(drive, using));
         return 0;
+      case 'probe':
+        if (!subject) return needs();
+        out((await probeEpic(drive, subject, using)).join('\n'));
+        out(next(driveView(drive)));
+        return 0;
+      case 'replan':
+        out(printReplan(drive));
+        return 0;
       case 'posted':
         if (!subject) return needs();
-        await posted(drive, subject, using);
+        if (WRITE.test(subject)) await postedWrite(drive, subject, rest[1], using);
+        else await posted(drive, subject, using);
         out(`${subject}'s design is recorded as posted.\n${next(driveView(drive))}`);
         return 0;
       case 'stop':

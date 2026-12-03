@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { main as gateMain, round } from '../scripts/gate.mts';
-import { LOCAL_FILE, probe, readLocal, runLine } from '../scripts/live.mts';
+import { LOCAL_FILE, main as liveMain, probe, probeAt, readLocal, runLine } from '../scripts/live.mts';
 import { design } from '../scripts/resolver.mts';
 import { stillOpen } from '../scripts/run/findings.mts';
 import { main as recordMain } from '../scripts/run-record.mts';
@@ -21,7 +21,7 @@ import { lineState, liveDigest } from '../scripts/run/rules/live.mts';
 import { status } from '../scripts/run/status.mts';
 import { view } from '../scripts/run/view.mts';
 import { RunRecord } from '../scripts/run/record.mts';
-import { CONTRACT, folder, git, planLeg, run, take, answer, launched, write, type Run } from './run-fixture.mts';
+import { CONTRACT, folder, git, planLeg, repository, run, take, answer, launched, write, type Run } from './run-fixture.mts';
 import { kinds, leg, world, type Answerer } from './workflow-harness.mts';
 
 const ENV = { STAGING: 'https://staging.example.test' };
@@ -370,5 +370,66 @@ describe('a line runs only as approved', () => {
     fs.writeFileSync(r.record.paths.brief, '## Design\n\n**Signed off:** dev, today\n\n### Acceptance\n- the total is right\n');
     expect(args(r.record, '/plugin/scripts').live).toEqual([]);
     expect(r.record.of('live-approved')).toEqual([]);
+  });
+});
+
+describe('a drive\'s probe', () => {
+  const roles = { named: { access: 'read', variable: 'RELAY_TEST_NAMED' } };
+  const line = (role: string, over = {}) => design(designOf({ role, ...over })).live;
+  /** A repository whose relay.json declares `named`, a bare clone of it, and the first commit. */
+  function cloned(contract: Record<string, unknown> = { ...CONTRACT, live: { roles } }) {
+    const home = folder();
+    const origin = repository(path.join(home, 'origin'), { 'relay.json': JSON.stringify(contract) });
+    const clone = path.join(home, 'api.git');
+    git(home, 'clone', '-q', '--bare', origin, clone);
+    return { home, origin, clone, first: git(origin, 'rev-parse', 'HEAD') };
+  }
+
+  test('a probe reads relay.json through git from the bare clone at a ref, and takes targets from the roles\' variables alone', () => {
+    const c = cloned();
+    expect(probeAt([{ clone: c.clone, ref: c.first }], line('named'), {}).problems).toEqual([expect.stringMatching(/live role named has no target/)]);
+    expect(probeAt([{ clone: c.clone, ref: c.first }], line('named'), { RELAY_TEST_NAMED: 'x' }).problems).toEqual([]);
+
+    write(c.origin, { [LOCAL_FILE]: JSON.stringify({ targets: { named: 'https://committed.example.test' } }) });
+    git(c.origin, 'add', '-A');
+    git(c.origin, 'commit', '-qm', 'a local file nobody should read');
+    git(c.clone, 'fetch', '-q', c.origin, 'HEAD:refs/heads/more');
+    expect(probeAt([{ clone: c.clone, ref: 'more' }], line('named'), {}).problems).toEqual([expect.stringMatching(/live role named has no target/)]);
+
+    write(c.origin, { 'relay.json': JSON.stringify({ ...CONTRACT, live: { roles: { ...roles, late: { access: 'read', variable: 'RELAY_TEST_NAMED' } } } }) });
+    git(c.origin, 'commit', '-qam', 'declare another role');
+    git(c.clone, 'fetch', '-q', c.origin, 'HEAD:refs/heads/later');
+    const env = { RELAY_TEST_NAMED: 'x' };
+    expect(probeAt([{ clone: c.clone, ref: 'more' }], line('late'), env).problems).toEqual(['L1 names the role late, which no relay.json declares']);
+    expect(probeAt([{ clone: c.clone, ref: 'later' }], line('late'), env).problems).toEqual([]);
+  });
+
+  test('a probe of an isolated line sets its environment up and down in a worktree it removes after', () => {
+    const home = folder();
+    const log = path.join(home, 'env.log');
+    const c = cloned({ ...CONTRACT, live: { roles, environment: { setup: `pwd >> ${log}`, teardown: `echo down >> ${log}` } } });
+    const isolated = line('named', { environment: 'isolated' });
+    expect(probeAt([{ clone: c.clone, ref: c.first }], isolated, { RELAY_TEST_NAMED: 'x' }).problems).toEqual([]);
+    const [where, down] = fs.readFileSync(log, 'utf-8').trim().split('\n');
+    expect(down).toBe('down');
+    expect(where).not.toBe(c.clone);
+    expect(git(c.clone, 'worktree', 'list').split('\n')).toHaveLength(1);
+  });
+
+  test('live.mts probe is a command: it prints the result and exits red when a line cannot run', () => {
+    const c = cloned();
+    const brief = path.join(c.home, 'brief.md');
+    fs.writeFileSync(brief, designOf({ role: 'named' }));
+    const quiet = (env: NodeJS.ProcessEnv) => {
+      const out = process.stdout.write;
+      process.stdout.write = (() => true) as typeof out;
+      try {
+        return liveMain(['probe', c.clone, c.first, brief], c.home, env);
+      } finally {
+        process.stdout.write = out;
+      }
+    };
+    expect(quiet({ RELAY_TEST_NAMED: 'x' })).toBe(0);
+    expect(quiet({})).toBe(1);
   });
 });

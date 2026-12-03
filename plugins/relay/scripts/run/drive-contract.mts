@@ -8,17 +8,19 @@
 //   clarify             the clarifier, over the raw points
 //   decide:<point>      the decider, for one point
 //   review:<epic>       the epic-reviewer, for one epic's head
+//   audit:<epic>        the verification-auditor, for one epic's live lines
+//   navigate:<epic>     the navigator, across one epic
 import { answer, text, type Schema } from './answer-contract.mts';
 import { PLUGIN } from './model.mts';
 
 export const DRIVE_WORKFLOW = 'drive-nodes';
 
-export const DRIVE_LABEL_PARTS = { design: ['ticket'], clarify: [], decide: ['point'], review: ['epic'] } as const;
+export const DRIVE_LABEL_PARTS = { design: ['ticket'], clarify: [], decide: ['point'], review: ['epic'], audit: ['epic'], navigate: ['epic'] } as const;
 export type DriveKind = keyof typeof DRIVE_LABEL_PARTS;
 export const DRIVE_KINDS = Object.keys(DRIVE_LABEL_PARTS) as DriveKind[];
 
 /** The agent that answers each kind of label. */
-export const DRIVE_AGENT: Record<DriveKind, string> = { design: 'designer', clarify: 'clarifier', decide: 'decider', review: 'epic-reviewer' };
+export const DRIVE_AGENT: Record<DriveKind, string> = { design: 'designer', clarify: 'clarifier', decide: 'decider', review: 'epic-reviewer', audit: 'verification-auditor', navigate: 'navigator' };
 
 export interface DriveLabel { kind: DriveKind; parts: Record<string, string> }
 
@@ -46,6 +48,25 @@ const point = (extra: Record<string, Schema> = {}, required: readonly string[] =
   },
   required: ['question', 'paths', 'theme', ...required],
 });
+
+const replan: Schema = {
+  type: 'object',
+  description: 'The changes to the tracker this answer asks for; every ticket it creates, closes or amends is made by the session, and a ticket a person signed off is never touched.',
+  properties: {
+    create: {
+      type: 'array', description: 'Tickets to create under the epic.',
+      items: { type: 'object', properties: { title: text('The new ticket\'s title.'), body: text('Its description.'), blockedBy: list('Tickets that must merge before it.'), blocks: list('Tickets that wait for it: it is placed first.') }, required: ['title', 'body', 'blockedBy', 'blocks'] },
+    },
+    supersede: {
+      type: 'array', description: 'Tickets to close as not planned, each linking its replacement.',
+      items: { type: 'object', properties: { ticket: text('The ticket to close.'), replacement: text('A ticket of this drive, or create:<n> for the n-th ticket of this answer (from 0).') }, required: ['ticket', 'replacement'] },
+    },
+    amend: {
+      type: 'array', description: 'Tickets whose description is replaced.',
+      items: { type: 'object', properties: { ticket: text('The ticket to amend.'), body: text('Its whole new description.') }, required: ['ticket', 'body'] },
+    },
+  },
+};
 
 const live: Schema = {
   type: 'object',
@@ -83,6 +104,7 @@ export const DRIVE_SCHEMAS: Record<DriveKind, Schema> = {
     rationale: text('Why, from the code, the decision records and the research.'),
     sources: list('A path:line, a decision-record path or an https:// URL each.'),
     dismiss: { type: 'boolean', description: 'True when the decision is to leave a finding as it is.' },
+    replan,
   }, ['decision', 'rationale', 'sources']),
   review: answer({
     approved: { type: 'boolean', description: 'Whether the epic\'s diff meets every ticket\'s design.' },
@@ -93,4 +115,23 @@ export const DRIVE_SCHEMAS: Record<DriveKind, Schema> = {
       items: { type: 'object', properties: { repository: text('The repository, as the brief names it.'), head: text('The full commit SHA you diffed.') }, required: ['repository', 'head'] },
     },
   }, ['approved', 'summary', 'diffed']),
+  audit: answer({
+    lines: {
+      type: 'array',
+      description: 'One entry per live line the brief lists with a probe: whether a command alone can run it.',
+      items: { type: 'object', properties: { ticket: text('The ticket, as the brief names it.'), line: text('The line, as the brief names it.'), autonomous: { type: 'boolean', description: 'Whether the line needs nobody to look or act.' }, why: text('Why, from the line and the probe recorded beside it.') }, required: ['ticket', 'line', 'autonomous', 'why'] },
+    },
+    coverage: {
+      type: 'array',
+      description: 'One entry per line of the epic\'s done-when, as the brief gives it: the live lines that prove it, which may be none.',
+      items: { type: 'object', properties: { done: text('The done-when line, verbatim.'), covered: { type: 'array', items: { type: 'object', properties: { ticket: text('The ticket.'), line: text('Its live line.') }, required: ['ticket', 'line'] } } }, required: ['done', 'covered'] },
+    },
+    summary: text('What was checked.'),
+  }, ['lines', 'coverage', 'summary']),
+  navigate: answer({
+    verdict: { type: 'string', enum: ['continue', 'amend', 'insert', 'redirect'], description: 'Whether the epic goes on as planned, or its plan changes.' },
+    evidence: list('Each a path:line, a ticket id or a signal the verdict rests on; none means continue.'),
+    summary: text('What was seen across the epic.'),
+    replan,
+  }, ['verdict', 'evidence', 'summary']),
 };

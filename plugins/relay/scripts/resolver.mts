@@ -113,6 +113,14 @@ export function design(body: string): Design {
   };
 }
 
+const DONE_WHEN = /^#{2,4}\s+Done when\s*$([\s\S]*?)(?=^#{1,4}\s|(?![\s\S]))/im;
+
+/** The lines of an epic's `Done when` section, one per bullet, its checkbox taken off. */
+export function doneWhen(body: string): string[] {
+  const section = DONE_WHEN.exec(body)?.[1] ?? '';
+  return section.split('\n').flatMap((line) => /^[-*]\s+(?:\[[ xX]\]\s+)?(\S.*?)\s*$/.exec(line)?.[1] ?? []);
+}
+
 function git(dir: string, args: string[]): string | null {
   try {
     return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();

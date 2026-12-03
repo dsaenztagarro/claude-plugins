@@ -1,0 +1,78 @@
+// What a re-plan may do to the tickets of a drive. It may create tickets,
+// order them, and amend or close a ticket the drive designed itself; it never
+// edits, supersedes or closes a ticket whose design carries a person's
+// sign-off, never touches a merged or superseded ticket, and never writes a
+// sign-off of its own.
+
+export interface Create { title: string; body: string; blockedBy: string[]; blocks: string[] }
+export interface Supersede { ticket: string; replacement: string }
+export interface Amend { ticket: string; body: string }
+export interface Replan { create: Create[]; supersede: Supersede[]; amend: Amend[] }
+
+export interface PlanTicket { signedOff: boolean; merged: boolean; superseded: boolean }
+
+export type Write =
+  | { id: string; kind: 'create'; title: string; body: string; parent: string; blockedBy: string[]; blocks: string[] }
+  | { id: string; kind: 'supersede'; ticket: string; replacement: string }
+  | { id: string; kind: 'amend'; ticket: string; body: string };
+
+const REPLACEMENT = /^create:(\d+)$/;
+
+/** A re-plan as an answer gave it, with what it left out as nothing. */
+export function normalise(raw: unknown): Replan {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Replan>;
+  return { create: r.create ?? [], supersede: r.supersede ?? [], amend: r.amend ?? [] };
+}
+
+export const isEmpty = (p: Replan) => !p.create.length && !p.supersede.length && !p.amend.length;
+
+/** Every existing ticket the plan edits, closes or orders. */
+export const touched = (p: Replan): string[] => [...new Set([...p.supersede.map((s) => s.ticket), ...p.amend.map((a) => a.ticket), ...p.create.flatMap((c) => [...c.blockedBy, ...c.blocks])])];
+
+const FORGED = /\*\*Signed off:\*\*/;
+
+/** Where the plan breaks a rule, in words. */
+export function replanProblems(p: Replan, tickets: ReadonlyMap<string, PlanTicket>): string[] {
+  const problems: string[] = [];
+  const known = (id: string) => {
+    const t = tickets.get(id);
+    if (!t) problems.push(`${id} is no ticket of this drive`);
+    return t;
+  };
+  const edited = (id: string) => {
+    const t = known(id);
+    if (!t) return;
+    if (t.signedOff) problems.push(`${id} carries a design a person signed off, which a re-plan never edits, supersedes or closes`);
+    else if (t.merged) problems.push(`${id} is merged, which a re-plan never reverts`);
+    else if (t.superseded) problems.push(`${id} is superseded already`);
+  };
+  for (const s of p.supersede) {
+    edited(s.ticket);
+    const made = REPLACEMENT.exec(s.replacement);
+    if (made ? Number(made[1]) >= p.create.length : !tickets.has(s.replacement)) problems.push(`the replacement ${s.replacement} of ${s.ticket} is neither a ticket of this drive nor a create:<n> of this plan`);
+    else if (s.replacement === s.ticket) problems.push(`the replacement of ${s.ticket} is itself`);
+  }
+  for (const a of p.amend) {
+    edited(a.ticket);
+    if (FORGED.test(a.body)) problems.push(`the body for ${a.ticket} holds a sign-off line, which only a person writes`);
+  }
+  for (const c of p.create) {
+    if (FORGED.test(c.body)) problems.push(`the ticket "${c.title}" holds a sign-off line, which only a person writes`);
+    for (const id of c.blocks) {
+      const t = known(id);
+      if (t?.merged) problems.push(`${id} is merged, which a re-plan never reverts`);
+      else if (t?.superseded) problems.push(`${id} is superseded already`);
+    }
+    for (const id of c.blockedBy) known(id);
+  }
+  return problems;
+}
+
+/** The writes a plan asks the session to make, in the order to make them: creations, then closings, then amendments. */
+export function writesOf(replan: string, p: Replan, parent: string): Write[] {
+  const id = (n: number) => `${replan}.${n}`;
+  const creates = p.create.map((c, i): Write => ({ id: id(i + 1), kind: 'create', title: c.title, body: c.body, parent, blockedBy: c.blockedBy, blocks: c.blocks }));
+  const closes = p.supersede.map((s, i): Write => ({ id: id(creates.length + i + 1), kind: 'supersede', ticket: s.ticket, replacement: REPLACEMENT.test(s.replacement) ? id(Number(REPLACEMENT.exec(s.replacement)![1]) + 1) : s.replacement }));
+  const amends = p.amend.map((a, i): Write => ({ id: id(creates.length + closes.length + i + 1), kind: 'amend', ticket: a.ticket, body: a.body }));
+  return [...creates, ...closes, ...amends];
+}

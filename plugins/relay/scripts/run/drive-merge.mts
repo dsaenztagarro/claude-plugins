@@ -11,7 +11,7 @@ import { findEpicPull, mergeApproved, open as openPullRequest, pullState } from 
 import { GitFailure, defaultBranch, head, pushTo, remoteTip } from './git.mts';
 import { Refused } from './lifecycle.mts';
 import { blocking } from './rules/blocking.mts';
-import { epicMerge, ticketMerge } from './rules/merge.mts';
+import { epicMerge, sameHeads, ticketMerge } from './rules/merge.mts';
 import { lineState } from './rules/live.mts';
 import { cloneDir, epicBodyFile, epicLiveFile, epicWorktree, driveLayout, type DriveRecord } from './record.mts';
 import { execution, type Site } from '../live.mts';
@@ -78,8 +78,6 @@ export function mergeTicket(drive: DriveRecord, id: string): string[] {
 const epicHeads = (drive: DriveRecord, epic: EpicView): Record<string, string> =>
   Object.fromEntries(Object.entries(epic.branches).map(([repo, branch]) => [repo, remoteTip(cloneDir(drive.folder, repo), branch) ?? '']));
 
-const sameHeads = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
-
 /**
  * Open one pull request per repository from the epic's branch, each carrying `Closes` for the tickets that touched it,
  * then run the epic head's live lines again with no agent: each merged ticket's lines as its run approved them, in a
@@ -89,7 +87,7 @@ export function epicPr(drive: DriveRecord, epicId: string, deps: Deps): string[]
   const v = driveView(drive);
   const epic = v.epics.find((e) => e.id === epicId);
   if (!epic) throw new Refused(`${epicId} is no epic of ${drive.roadmap}`);
-  const open = epic.tickets.filter((t) => t.state !== 'merged' && t.state !== 'done');
+  const open = epic.counted.filter((t) => t.state !== 'merged' && t.state !== 'done');
   if (open.length) throw new Refused(`${epicId} is not complete: ${open.map((t) => `${t.id} is ${t.state}`).join(', ')}`);
   const heads = epicHeads(drive, epic);
   const next = v.epics[epic.index + 1];
@@ -158,7 +156,7 @@ export function mergeEpic(drive: DriveRecord, epicId: string, deps: Deps): strin
   });
   const decision = epicMerge({
     mergeEpics: v.terms.mergeEpics,
-    tickets: epic.tickets.map((t) => ({ id: t.id, merged: t.state === 'merged' || t.state === 'done' })),
+    tickets: epic.counted.map((t) => ({ id: t.id, merged: t.state === 'merged' || t.state === 'done' })),
     heads, live: { expected: epic.lines.length, green: epic.liveGreen(heads) },
     review: epic.review,
     pulls: pending.map((p) => ({ repo: p.repo, head: p.pr.head, clean: p.pr.clean, checksGreen: p.pr.checksGreen, crossRepository: p.pr.crossRepository, base: p.pr.base, defaultBranch: defaultBranch(cloneDir(drive.folder, p.repo)) })),

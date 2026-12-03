@@ -22,6 +22,12 @@ test('each leg asks its agents with the kind\'s schema, the label and the launch
   }
   expect((await run(legs.design, runtime(() => ({})).rt)).asked).toEqual(['design:acme/api#4', 'design:acme/api#5']);
   expect((await run(legs.review, runtime(() => ({})).rt)).asked).toEqual(['review:acme/api#2']);
+  const audit = runtime(() => ({}));
+  expect((await run(legs.audit, audit.rt)).asked).toEqual(['audit:acme/api#2']);
+  expect(audit.calls[0]!.options).toMatchObject({ agentType: 'relay:verification-auditor', phase: 'Audit' });
+  const navigate = runtime(() => ({}));
+  expect((await run(legs.navigate, navigate.rt)).asked).toEqual(['navigate:acme/api#2']);
+  expect(navigate.calls[0]!.options).toMatchObject({ agentType: 'relay:navigator', phase: 'Navigate' });
 });
 
 test('a leg whose agent gives no answer stops, and arguments the drive did not print are refused', async () => {
@@ -29,5 +35,6 @@ test('a leg whose agent gives no answer stops, and arguments the drive did not p
   expect(silent.stopped).toMatch(/clarify gave no answer/);
   await expect(run({ ...legs.clarify, extra: 1 }, runtime(() => ({})).rt)).rejects.toThrow(/unknown extra/);
   await expect(run({ ...legs.decide, points: [] }, runtime(() => ({})).rt)).rejects.toThrow(/not as the record prints points/);
+  await expect(run({ ...legs.audit, audit: null }, runtime(() => ({})).rt)).rejects.toThrow(/not as the record prints audit/);
   await expect(run(null, runtime(() => ({})).rt)).rejects.toThrow(/given none/);
 });

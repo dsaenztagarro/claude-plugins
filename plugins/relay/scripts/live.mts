@@ -14,12 +14,15 @@
 // runs, and a line that cannot run at all is red by its environment, which no
 // fixer can mend.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CONTRACT_FILE, read, type LiveContract, type LiveRole } from './gate/contract.mts';
 import { GitFailure, git, head } from './run/git.mts';
 import { Refused } from './run/lifecycle.mts';
+import { cutDetached, remove } from './run/workspace.mts';
+import { design } from './resolver.mts';
 import { FormatRefused, find, liveFile, type Repo, type RunRecord } from './run/record.mts';
 import { accessRefusal, lineState, type Fault, type LineState, type LiveLine, type LiveRun } from './run/rules/live.mts';
 import { view } from './run/view.mts';
@@ -169,14 +172,54 @@ export function runLine(record: RunRecord, id: string, env: NodeJS.ProcessEnv = 
  * target is only said, never a failure.
  */
 export function probe(checkouts: string[], lines: LiveLine[], env: NodeJS.ProcessEnv = process.env): { problems: string[]; notices: string[] } {
-  const problems: string[] = [];
-  const notices: string[] = [];
-  const named = new Set(lines.map((l) => l.role));
   const declared = checkouts.flatMap((checkout) => {
     const file = path.join(checkout, CONTRACT_FILE);
     const live = fs.existsSync(file) ? read(fs.readFileSync(file, 'utf-8')).contract?.live : undefined;
     return live ? [{ checkout, live, local: readLocal(checkout) }] : [];
   });
+  return probeDeclared(declared, lines, env);
+}
+
+/** A repository's live contract and the folder its environment's setup and teardown run in, with the targets its local file supplies. */
+interface Declared { checkout: string; live: LiveContract; local: ReturnType<typeof readLocal> }
+
+/** A repository a drive probes: its bare clone, and the commit or ref its `relay.json` is read at. */
+export interface ProbeSite { clone: string; ref: string }
+
+/**
+ * The same probe, for a drive's lines before any worktree exists: each `relay.json` is read through git from the
+ * bare clone at its ref, the targets come from the roles' variables alone, and an isolated line's setup and teardown
+ * run in a detached worktree of that ref, made for the probe and taken away after it.
+ */
+export function probeAt(sites: ProbeSite[], lines: LiveLine[], env: NodeJS.ProcessEnv = process.env): { problems: string[]; notices: string[] } {
+  const made: { clone: string; dir: string }[] = [];
+  try {
+    const declared = sites.flatMap((site) => {
+      let live: LiveContract | undefined;
+      try {
+        live = read(git(site.clone, ['show', `${site.ref}:${CONTRACT_FILE}`])).contract?.live;
+      } catch (error) {
+        if (!(error instanceof GitFailure)) throw error;
+      }
+      if (!live) return [];
+      let dir = site.clone;
+      if (lines.some((l) => l.environment === 'isolated')) {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-probe-'));
+        cutDetached(site.clone, dir, site.ref);
+        made.push({ clone: site.clone, dir });
+      }
+      return [{ checkout: dir, live, local: readLocal(undefined) }];
+    });
+    return probeDeclared(declared, lines, env);
+  } finally {
+    for (const m of made) remove(m.dir, true);
+  }
+}
+
+function probeDeclared(declared: Declared[], lines: LiveLine[], env: NodeJS.ProcessEnv): { problems: string[]; notices: string[] } {
+  const problems: string[] = [];
+  const notices: string[] = [];
+  const named = new Set(lines.map((l) => l.role));
   for (const { live, local } of declared) {
     for (const [role, role_] of Object.entries(live.roles)) {
       const own = local.problems.filter((p) => p.role === role).map((p) => p.text);
@@ -213,10 +256,22 @@ export function probe(checkouts: string[], lines: LiveLine[], env: NodeJS.Proces
   return { problems, notices };
 }
 
-const USAGE = 'usage: live.mts run <key> <line>\n';
+const USAGE = 'usage: live.mts run <key> <line> | probe <clone> <ref> <brief>\n';
 
 export function main(argv: string[], cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env): number {
   const [command, key, id] = argv;
+  if (command === 'probe' && key && id && argv[3]) {
+    try {
+      const lines = design(fs.readFileSync(path.resolve(cwd, argv[3]), 'utf-8')).live;
+      const { problems, notices } = probeAt([{ clone: path.resolve(cwd, key), ref: id }], lines, env);
+      process.stdout.write(`${JSON.stringify({ lines: lines.map((l) => l.id), ok: problems.length === 0, problems, notices })}\n`);
+      return problems.length ? 1 : 0;
+    } catch (error) {
+      if (!(error instanceof GitFailure)) throw error;
+      process.stderr.write(`${error.message}\n`);
+      return 1;
+    }
+  }
   if (command !== 'run' || !key || !id) {
     process.stderr.write(USAGE);
     return 2;

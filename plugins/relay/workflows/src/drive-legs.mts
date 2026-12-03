@@ -14,7 +14,7 @@ export interface Result { launch: string; leg: string; asked: string[]; stopped?
 /** A leg that cannot go on; ingest says what was not answered, and the drive prints the leg again. */
 class Stopped extends Error {}
 
-const PHASE: Record<DriveKind, string> = { design: 'Design', clarify: 'Clarify', decide: 'Decide', review: 'Review' };
+const PHASE: Record<DriveKind, string> = { design: 'Design', clarify: 'Clarify', decide: 'Decide', review: 'Review', audit: 'Audit', navigate: 'Navigate' };
 
 function pinned(kind: DriveKind, label: string, launch: string): Record<string, unknown> {
   const schema = DRIVE_SCHEMAS[kind] as { properties: Record<string, unknown> };
@@ -48,6 +48,12 @@ export async function run(raw: unknown, rt: Runtime): Promise<Result> {
         break;
       case 'review':
         await ask('review', { epic: args.epic!.id }, (label) => brief.review(args, label));
+        break;
+      case 'audit':
+        await ask('audit', { epic: args.audit!.epic }, (label) => brief.audit(args, label));
+        break;
+      case 'navigate':
+        await ask('navigate', { epic: args.navigate!.epic }, (label) => brief.navigate(args, label));
         break;
     }
   } catch (error) {

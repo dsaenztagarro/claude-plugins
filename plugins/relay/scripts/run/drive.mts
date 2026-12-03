@@ -3,19 +3,20 @@
 // nothing here folds the record's events itself. A drive builds a roadmap one
 // ticket at a time, each in a run of its own, and each merges into its epic's
 // branch only through the merge rule (drive-merge.mts).
-import { design, repositories, type Ports } from '../resolver.mts';
+import { design, doneWhen, repositories, type Ports } from '../resolver.mts';
 import type { Tracker } from '../ports.mts';
-import { driveView, type DriveView, type EpicView, type TicketView } from './drive-view.mts';
+import { driveView, type DriveView, type EpicView, type Signals, type TicketView, type WriteView } from './drive-view.mts';
 import { type Gh } from './forge-write.mts';
 import { defaultBranch, pushTo, remoteTip, revParse } from './git.mts';
 import { Refused, approveLive } from './lifecycle.mts';
 import { DRIVE_WORKFLOW } from './drive-contract.mts';
 import { liveDigest } from './rules/live.mts';
+import { reviewCovers } from './rules/merge.mts';
+import { beforeMerge, crossed, navigateDue } from './rules/navigate.mts';
 import { CHECK_NODES, NODE_AGENTS, DEFAULT_FIX_ROUNDS, PLUGIN, shellWord } from './model.mts';
 import { cloneDir, type DriveRecord } from './record.mts';
 import { beforeStart, leaveEpic } from './rules/stop.mts';
-import { GATE_LOOP } from './rules/rounds.mts';
-import { view as runView } from './view.mts';
+import type { Remaining } from './rules/verifiable.mts';
 import { ensureClone } from './workspace.mts';
 
 /** What a drive's verbs reach outside the machine through. */
@@ -36,6 +37,10 @@ export type Step =
   | { do: 'decide'; count: number }
   | { do: 'design'; epic: EpicView; tickets: TicketView[] }
   | { do: 'post'; ticket: TicketView }
+  | { do: 'probe'; epic: EpicView; lines: Remaining[] }
+  | { do: 'audit'; epic: EpicView }
+  | { do: 'replan'; writes: WriteView[] }
+  | { do: 'navigate'; epic: EpicView; reason: 'crossing' | 'midpoint' | 'before-merge'; crossed: string[] }
   | { do: 'review'; epic: EpicView }
   | { do: 'build'; ticket: TicketView }
   | { do: 'merge'; ticket: TicketView }
@@ -45,18 +50,29 @@ export type Step =
   | { do: 'stop'; why: string }
   | { do: 'end' };
 
-const sameHeads = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+const now = (v: DriveView) => crossed({ files: v.signals.files, themes: v.signals.themes });
+
+/** Why the navigator runs between this epic's tickets, as the navigate rule says. */
+function navigation(v: DriveView, epic: EpicView): 'crossing' | 'midpoint' | null {
+  const ran = v.navigations;
+  return navigateDue({
+    merged: epic.counted.filter((t) => t.state === 'merged').length, total: epic.counted.length,
+    crossed: now(v), last: ran.length ? ran.at(-1)!.crossed : null,
+    midpoint: ran.some((n) => n.epic === epic.id && n.reason === 'midpoint'),
+  });
+}
 
 /** The one action the drive is at. */
 export function nextStep(v: DriveView): Step {
   if (v.ended !== null) return { do: 'ended' };
   if (v.stopped !== null) return { do: 'resume', why: v.stopped };
-  if (!v.synced) return { do: 'sync' };
-  const epic = v.epics.find((e) => !e.merged && !e.tickets.every((t) => t.state === 'done'));
+  if (!v.synced || v.staleSync) return { do: 'sync' };
+  const epic = v.epics.find((e) => !e.merged && !e.tickets.every((t) => t.state === 'done' || t.state === 'superseded'));
   if (!epic) return { do: 'end' };
 
   // What a decision waits on comes first: a run at a checkpoint is held by it, and a ticket without a design is held by the designer.
   if (v.launch && !v.launch.ingested) return { do: v.launch.started ? 'ingest' : 'launch', id: v.launch.id, leg: v.launch.leg };
+  if (v.pendingWrites.length) return { do: 'replan', writes: v.pendingWrites };
   if (v.raw.length) return { do: 'clarify', count: v.raw.length };
   const open = v.points.filter((p) => p.state === 'open');
   if (open.length) return { do: 'decide', count: open.length };
@@ -70,6 +86,16 @@ export function nextStep(v: DriveView): Step {
   const published = epic.tickets.find((t) => t.state === 'published');
   if (published) return { do: 'merge', ticket: published };
 
+  if (epic.tickets.some((t) => t.state === 'planned')) {
+    const gate = epic.audit.step;
+    if (gate.do === 'probe') return { do: 'probe', epic, lines: gate.lines };
+    if (gate.do === 'audit') return { do: 'audit', epic };
+    if (gate.do === 'readapt') return { do: 'clarify', count: gate.failing.length };
+    if (gate.do === 'stop') return { do: 'stop', why: gate.why };
+  }
+  const due = navigation(v, epic);
+  if (due) return { do: 'navigate', epic, reason: due, crossed: now(v) };
+
   const conflicts = epic.tickets.filter((t) => t.state === 'planned' && t.conflict).map((t) => t.conflict!);
   const ready = epic.tickets.find((t) => t.ready);
   const barred = beforeStart({ settled: v.settled, started: v.started, terms: v.terms, conflicts });
@@ -81,9 +107,12 @@ export function nextStep(v: DriveView): Step {
 
   const pulled = Object.values(epic.pulls);
   if (!pulled.length || epic.liveGreen(pulled[0]!.heads) < epic.lines.length) return { do: 'epic-pr', epic };
+  const heads = pulled[0]!.heads;
+  if (beforeMerge(v.navigations.filter((n) => n.epic === epic.id && n.reason === 'before-merge'), heads)) return { do: 'navigate', epic, reason: 'before-merge', crossed: now(v) };
   if (!v.terms.mergeEpics) return { do: 'stop', why: `epic boundary: ${epic.id} is complete, and a person merges its pull requests` };
-  if (epic.review && sameHeads(epic.review.heads, pulled[0]!.heads)) {
-    if (epic.review.approved) return { do: 'merge-epic', epic };
+  const reviewed = reviewCovers(epic.review, heads);
+  if (reviewed.covers) {
+    if (reviewed.approved) return { do: 'merge-epic', epic };
     return { do: 'stop', why: `the reviewer did not approve ${epic.id}'s head` };
   }
   return { do: 'review', epic };
@@ -105,6 +134,10 @@ export function next(v: DriveView): string {
     case 'decide': return `${step.count} point(s) are undecided: \`drive.mts args ${at} decide\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
     case 'design': return `${step.tickets.map((t) => t.id).join(' ')} have no design: \`drive.mts args ${at} design ${shellWord(step.epic.id)}\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
     case 'post': return `${step.ticket.id}'s design is written: \`drive.mts design-body ${at} ${shellWord(step.ticket.id)}\` prints the tracker write to make, which \`posted\` then records.`;
+    case 'probe': return `${step.epic.id}'s live lines are not probed: \`drive.mts probe ${at} ${shellWord(step.epic.id)}\`.`;
+    case 'audit': return `${step.epic.id}'s live lines are probed: \`drive.mts args ${at} audit ${shellWord(step.epic.id)}\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
+    case 'replan': return `${step.writes.length} re-plan write(s) wait for the session: \`drive.mts replan ${at}\` prints them, and \`drive.mts posted ${at} <write> [<new ticket>]\` records each.`;
+    case 'navigate': return `The navigator is due at ${step.epic.id} (${step.reason}): \`drive.mts args ${at} navigate ${shellWord(step.epic.id)}\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
     case 'review': return `${step.epic.id}'s pull requests are open: \`drive.mts args ${at} review ${shellWord(step.epic.id)}\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
     case 'build': return step.ticket.started
       ? `${step.ticket.id} is building: \`run-record.mts next ${shellWord(step.ticket.runKey!)}\` names what is due.`
@@ -129,18 +162,21 @@ export const trackerOf = (id: string, ports: Ports): Tracker => {
   return found;
 };
 
-/** Read the tracker: the roadmap's epics in order, each with its tickets, their blockers and labels. */
+/** Read the tracker: the roadmap's epics in order, each with its done-when and its tickets, their blockers, labels and live lines. */
 export async function sync(drive: DriveRecord, ports: Ports): Promise<{ epics: number; tickets: number }> {
   const tracker = trackerOf(drive.roadmap, ports);
   const kids = await tracker.children(drive.roadmap);
   const grand = await Promise.all(kids.map((k) => tracker.children(k.id)));
   const nested = grand.some((g) => g.length > 0);
   const groups = nested
-    ? kids.map((k, i) => ({ id: k.id, title: k.title, state: k.state, tickets: grand[i]! }))
-    : [{ id: drive.roadmap, title: drive.roadmap, state: 'open' as const, tickets: kids }];
+    ? kids.map((k, i) => ({ id: k.id, title: k.title, state: k.state, body: k.body, tickets: grand[i]! }))
+    : [{ id: drive.roadmap, title: drive.roadmap, state: 'open' as const, body: (await tracker.lookup(drive.roadmap))?.body ?? '', tickets: kids }];
   const epics = await Promise.all(groups.map(async (g) => ({
-    id: g.id, title: g.title, state: g.state,
-    tickets: await Promise.all(g.tickets.map(async (t) => ({ id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id), designed: design(t.body).signedOff !== null }))),
+    id: g.id, title: g.title, state: g.state, doneWhen: doneWhen(g.body),
+    tickets: await Promise.all(g.tickets.map(async (t) => {
+      const read = design(t.body);
+      return { id: t.id, title: t.title, state: t.state, labels: t.labels, blockers: await tracker.blockedBy(t.id), designed: read.signedOff !== null, live: read.live, incomplete: read.openPoints };
+    })),
   })));
   drive.append('synced', { epics });
   return { epics: epics.length, tickets: epics.reduce((n, e) => n + e.tickets.length, 0) };
@@ -246,7 +282,7 @@ const ROLE_MAX_STEPS = 5;
 
 /** The dispatches the tickets left would cost, by role: the fewest, and the most with every fix round spent. Assumes one repository and at most five plan steps per ticket. */
 export function estimate(v: DriveView): { tickets: number; roles: Record<string, [number, number]> } {
-  const left = v.tickets.filter((t) => !['merged', 'done'].includes(t.state)).length;
+  const left = v.tickets.filter((t) => !['merged', 'done', 'superseded'].includes(t.state)).length;
   const tickets = v.terms.maxTickets === null ? left : Math.min(left, v.terms.maxTickets);
   const rounds = 1 + DEFAULT_FIX_ROUNDS;
   const per: Record<string, [number, number]> = { planner: [1, 2], implementer: [1, ROLE_MAX_STEPS], gate: [1, rounds], verifier: [0, rounds], fixer: [0, DEFAULT_FIX_ROUNDS * CHECK_NODES.length] };
@@ -254,17 +290,8 @@ export function estimate(v: DriveView): { tickets: number; roles: Record<string,
   return { tickets, roles: Object.fromEntries(Object.entries(per).map(([role, [min, max]]) => [role, [min * tickets, max * tickets]])) };
 }
 
-/** What the drive's runs show across the roadmap: fix rounds per node, findings per file, red live lines. */
-export function signals(drive: DriveRecord): { ticket: string; epic: string; fixRounds: Record<string, number>; files: Record<string, number>; redLive: string[] }[] {
-  return driveView(drive).tickets.flatMap((t) => {
-    const record = t.runKey ? drive.run(t.runKey) : null;
-    if (!record) return [];
-    const rv = runView(record);
-    const files: Record<string, number> = {};
-    for (const f of rv.findings) files[f.where.split(':')[0]!] = (files[f.where.split(':')[0]!] ?? 0) + 1;
-    return [{ ticket: t.id, epic: t.epic, fixRounds: Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((n) => [n, rv.rounds(n)])), files, redLive: [...rv.live.red.map((l) => l.id), ...rv.live.environment.map((e) => e.line.id)] }];
-  });
-}
+/** What the drive's runs and points show across the roadmap: derived from the record when read, never stored. */
+export const signals = (drive: DriveRecord): Signals => driveView(drive).signals;
 
 export function status(v: DriveView): string {
   return [
