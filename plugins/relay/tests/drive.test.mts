@@ -109,7 +109,7 @@ describe('what is next', () => {
 
 const pull = (name = 'api'): EpicFacts['pulls'][number] => ({ repo: name, head: 'h1', clean: true, checksGreen: true, crossRepository: false, base: 'main', defaultBranch: 'main' });
 const green = (name = 'api'): RepoFacts => ({ name, published: 'p1', draft: false, current: 'p1', gate: 'p1', gateGreen: true, base: 'b0', tip: 'b0', placed: true });
-const ready = (over: Partial<TicketFacts> = {}): TicketFacts => ({ closed: true, driven: true, started: ['api'], repos: [green()], liveGreen: true, blocking: [], ...over });
+const ready = (over: Partial<TicketFacts> = {}): TicketFacts => ({ closed: true, driven: true, started: ['api'], roadmap: ROADMAP, posted: null, approval: null, repos: [green()], liveGreen: true, blocking: [], ...over });
 
 describe('the merge rule', () => {
   test('a ticket merges only green on HEAD with its live checks, no blocking finding, not a draft, and the epic tip at its base', () => {
@@ -124,6 +124,11 @@ describe('the merge rule', () => {
     expect(refused({ driven: false })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/not a run of this drive/)] });
     expect(refused({ started: ['api', 'web'] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/repositories/)] });
     expect(refused({ repos: [{ ...green(), placed: false }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/api.*epic branch and clone/)] });
+    const posted = { posted: 'd1' };
+    expect(ticketMerge(ready({ ...posted, approval: { digest: 'd1', by: `relay:drive ${ROADMAP}` } }))).toMatchObject({ verdict: 'merge' });
+    expect(refused(posted)).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/approved/)] });
+    expect(refused({ ...posted, approval: { digest: 'd2', by: `relay:drive ${ROADMAP}` } })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/approved/)] });
+    expect(refused({ ...posted, approval: { digest: 'd1', by: 'developer' } })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/approved/)] });
     expect(refused({ liveGreen: false })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/live/)] });
     expect(refused({ blocking: ['F2'] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/F2/)] });
     expect(refused({ repos: [{ ...green(), tip: 'elsewhere' }] })).toMatchObject({ verdict: 'conflict', reasons: [expect.stringMatching(/api: the epic branch is at elsewhere/)] });
@@ -463,6 +468,20 @@ describe('a drive\'s live checks', () => {
     const refused = await call(['merge', ROADMAP, A], b.s.session, b.deps);
     expect(refused.code).toBe(1);
     expect(refused.err).toMatch(/live/);
+    expect(git(b.s.origin, 'rev-parse', t.record.baseBranches.api!)).toBe(tip);
+  });
+
+  test('a ticket the drive posted live lines for merges only once its run holds the drive\'s approval of them', async () => {
+    const body = liveBody('echo ok');
+    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body }] }] }, { env: ENV, files: { 'relay.json': LIVE_CONTRACT } });
+    b.record.append('posted', { ticket: A, digest: liveDigest(design(body).live), lines: {} });
+    const t = await startTicket(b, A);
+    commit(t.worktree, 'a.txt');
+    publishedAt({ record: t.record, worktree: t.worktree } as any);
+    const tip = git(b.s.origin, 'rev-parse', t.record.baseBranches.api!);
+    const refused = await call(['merge', ROADMAP, A], b.s.session, b.deps);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toMatch(/live lines.*approved/);
     expect(git(b.s.origin, 'rev-parse', t.record.baseBranches.api!)).toBe(tip);
   });
 

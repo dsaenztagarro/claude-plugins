@@ -7,7 +7,9 @@
 //   - its run is closed and every repository was published, not as a draft;
 //   - the gate ran green on the published commit, and the worktree is still
 //     at it;
-//   - every live line is green on it, and no blocking finding is open;
+//   - every live line is green on it, no blocking finding is open, and when
+//     the drive posted live lines for it, the run holds the drive's approval
+//     of exactly that digest;
 //   - the epic branch's tip is the commit the run was cut from.
 // A tip that is already the published commit counts as merged there, so a
 // retry finishes a merge a crash cut short; a tip anywhere else is an order
@@ -44,6 +46,10 @@ export interface TicketFacts {
   started: string[];
   closed: boolean;
   repos: RepoFacts[];
+  /** The drive this is a run of, the digest of the live lines it posted for the ticket, and the approval the run holds. */
+  roadmap: string;
+  posted: string | null;
+  approval: { digest: string; by: string } | null;
   /** Every live line has a green run on the commits the gate last ran on. */
   liveGreen: boolean;
   /** The blocking findings still open. */
@@ -68,6 +74,7 @@ export function ticketMerge(f: TicketFacts): TicketMerge {
     else if (r.current !== r.published) reasons.push(`${r.name} moved after it was published`);
     else if (r.gate !== r.published || !r.gateGreen) reasons.push(`the gate is not green on ${r.name}'s published commit`);
   }
+  if (f.posted !== null && (f.approval?.digest !== f.posted || f.approval.by !== `relay:drive ${f.roadmap}`)) reasons.push('the live lines the drive posted are not approved on its run');
   if (!f.liveGreen) reasons.push('a live line is not green on the published commits');
   if (f.blocking.length) reasons.push(`a blocking finding is open: ${f.blocking.join(' ')}`);
   if (reasons.length) return { verdict: 'refuse', reasons };
