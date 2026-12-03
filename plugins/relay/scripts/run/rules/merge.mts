@@ -2,6 +2,8 @@
 //
 // A ticket merges into the epic branch, by a fast-forward push of the commit
 // it was published at, only when
+//   - its run is the drive's: started for the drive, on the repositories the
+//     drive started it on, each on the drive's clone and the epic's branch;
 //   - its run is closed and every repository was published, not as a draft;
 //   - the gate ran green on the published commit, and the worktree is still
 //     at it;
@@ -30,9 +32,15 @@ export interface RepoFacts {
   base: string;
   /** The epic branch's tip now. */
   tip: string | null;
+  /** The run's source clone and base branch are the drive's clone and the epic's branch here. */
+  placed: boolean;
 }
 
 export interface TicketFacts {
+  /** The run says it belongs to this drive. */
+  driven: boolean;
+  /** The repositories the drive started the run on. */
+  started: string[];
   closed: boolean;
   repos: RepoFacts[];
   /** Every live line has a green run on the commits the gate last ran on. */
@@ -48,8 +56,12 @@ export type TicketMerge =
 
 export function ticketMerge(f: TicketFacts): TicketMerge {
   const reasons: string[] = [];
+  if (!f.driven) reasons.push('its run is not a run of this drive');
+  const names = f.repos.map((r) => r.name).sort().join(' ');
+  if (names !== [...f.started].sort().join(' ')) reasons.push(`its run's repositories (${names}) are not those the drive started it on (${[...f.started].sort().join(' ')})`);
   if (!f.closed) reasons.push('its run is not closed');
   for (const r of f.repos) {
+    if (!r.placed) reasons.push(`${r.name} is not on the epic branch and clone the drive prepared`);
     if (r.published === null) reasons.push(`${r.name} was never published`);
     else if (r.draft) reasons.push(`${r.name} was published as a draft`);
     else if (r.current !== r.published) reasons.push(`${r.name} moved after it was published`);
