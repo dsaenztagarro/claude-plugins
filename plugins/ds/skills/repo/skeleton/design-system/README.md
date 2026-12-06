@@ -49,7 +49,7 @@ bin/serve              every page from a real origin, with a directory listing a
 
 ```bash
 bundle install  # once: the gems rake needs
-bin/sync        # mirror ~/Downloads/__NAME__.zip; refuses an incomplete export, a Project's, a note, or an edited upstream file
+bin/sync        # mirror ~/Downloads/__NAME__-project.zip; refuses an incomplete export, a Project's, a note, or an edited upstream file
 rake            # every check, then the tests — the gate before each merge
 bin/serve       # browse every page on http://localhost:8000
 ```

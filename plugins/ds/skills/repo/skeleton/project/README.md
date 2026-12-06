@@ -46,7 +46,7 @@ bin/serve              every page from a real origin, with a directory listing a
 
 ```bash
 bundle install  # once: the gems rake needs
-bin/sync        # mirror ~/Downloads/__NAME__.zip; refuses an incomplete export, a Design System's, a note, or an edited upstream file
+bin/sync        # mirror ~/Downloads/__NAME__-project.zip; refuses an incomplete export, a Design System's, a note, or an edited upstream file
 rake            # every check, then the tests — the gate before each merge
 bin/ds-status   # what pages/_ds/ lacks, from the two manifests
 bin/shots       # screenshot every page in every state, and name each page that breaks the page contract

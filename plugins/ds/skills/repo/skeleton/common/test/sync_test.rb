@@ -9,7 +9,8 @@ require "tmpdir"
 #
 # The mirror is `rsync --delete`, so whatever an export carries becomes this repository's truth,
 # and every refusal has to happen before anything is copied: an incomplete export, the other kind,
-# a note beside the pages, an edit to a file this repository authors. Authoring screenshots never cross.
+# a note beside the pages, an edit to a file this repository authors. Authoring screenshots never cross,
+# and neither does what the export packs beside the design to open its pages from a folder.
 # Each test runs a copy of bin/sync in a throwaway checkout, set to the export kind under test,
 # because the script resolves its target from its own location and a real run would mirror over
 # this repository.
@@ -29,6 +30,71 @@ class SyncTest < Minitest::Test
     assert status.success?, out
     assert_path_exists File.join(@root, "pages/surface.html")
     assert_path_exists File.join(@root, "pages/_ds/shared/_ds_manifest.json")
+  end
+
+  test "with no source named, the export is the project zip Claude Design downloads" do
+    checkout(kind: "project")
+    project_export
+    home = downloads("board-ds-project.zip" => @export)
+
+    status, out = sync(source: nil, home: home)
+
+    assert status.success?, out
+    assert_path_exists File.join(@root, "pages/surface.html")
+  end
+
+  test "with no zip in Downloads, the export is the project folder unpacked there" do
+    checkout(kind: "project")
+    project_export
+    home = downloads({})
+    FileUtils.cp_r(@export, File.join(home, "Downloads/board-ds-project"))
+
+    status, out = sync(source: nil, home: home)
+
+    assert status.success?, out
+    assert_path_exists File.join(@root, "pages/surface.html")
+  end
+
+  test "a download under the repository's bare name is not taken for the export" do
+    checkout(kind: "project")
+    project_export
+    home = downloads("board-ds.zip" => @export)
+
+    status, out = sync(source: nil, home: home)
+
+    refute status.success?
+    assert_includes out, "board-ds-project.zip"
+    refute_path_exists File.join(@root, "pages/surface.html")
+  end
+
+  test "what the export packs to open its pages from a folder is never mirrored" do
+    checkout(kind: "project")
+    project_export
+    write(File.join(@export, "_runtime/open-from-disk.js"), "")
+    write(File.join(@export, "_runtime/files/surface.html.js"), "")
+    write(File.join(@export, "README.md"), "# board-ds — entire project\n")
+
+    status, out = sync
+
+    assert status.success?, out
+    assert_path_exists File.join(@root, "pages/surface.html")
+    refute_path_exists File.join(@root, "pages/_runtime")
+    refute_path_exists File.join(@root, "pages/README.md")
+    assert_path_exists File.join(@export, "_runtime/open-from-disk.js"), "the export itself is left as downloaded"
+  end
+
+  test "the export's packing list is not taken for a readme this repository authors" do
+    checkout(kind: "project", upstream: ["system/readme.md:readme.md"])
+    project_export
+    write(File.join(@root, "system/readme.md"), "# board-ds\n")
+    write(File.join(@export, "_runtime/open-from-disk.js"), "")
+    write(File.join(@export, "README.md"), "# board-ds — entire project\n")
+
+    status, out = sync
+
+    refute status.success?
+    assert_includes out, "the export is missing readme.md"
+    refute_path_exists File.join(@root, "pages/surface.html")
   end
 
   test "a project mirror is followed by shots, and a breach does not undo it" do
@@ -320,6 +386,7 @@ class SyncTest < Minitest::Test
     FileUtils.mkdir_p(File.join(@root, "bin"))
     script = File.read(SCRIPT)
       .sub(/^KIND=".*"$/, %(KIND="#{kind}"))
+      .sub(/^NAME=".*"$/, %(NAME="board-ds"))
       .sub(/^UPSTREAM=\(.*\)$/, "UPSTREAM=(#{upstream.map { |entry| %("#{entry}") }.join(' ')})")
       .sub(/^REQUIRED_ROOT_FILES=\(.*\)$/, "REQUIRED_ROOT_FILES=(#{required.join(' ')})")
     script = script.sub(/^PROJECT_FILES=\(.*\)$/, "PROJECT_FILES=(#{project_files.map { |p| %('#{p}') }.join(' ')})") if project_files
@@ -344,8 +411,19 @@ class SyncTest < Minitest::Test
     File.write(path, body)
   end
 
-  def sync
-    out, err, status = Open3.capture3(File.join(@root, "bin/sync"), @export)
+  # A home directory whose Downloads holds each named zip, packed from the folder beside its name.
+  def downloads(zips)
+    home = File.join(@root, "home")
+    FileUtils.mkdir_p(File.join(home, "Downloads"))
+    zips.each do |name, folder|
+      _, status = Open3.capture2e("zip", "-q", "-r", File.join(home, "Downloads", name), ".", chdir: folder)
+      raise "could not pack #{name}" unless status.success?
+    end
+    home
+  end
+
+  def sync(source: @export, home: Dir.home)
+    out, err, status = Open3.capture3({ "HOME" => home }, File.join(@root, "bin/sync"), *source)
     [status, out + err]
   end
 end
