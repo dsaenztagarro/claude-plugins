@@ -83,6 +83,21 @@ class SyncTest < Minitest::Test
     assert_path_exists File.join(@export, "_runtime/open-from-disk.js"), "the export itself is left as downloaded"
   end
 
+  test "the packing list an export renames beside the project's own readme is not a note" do
+    checkout(kind: "project", upstream: ["system/readme.md:readme.md"])
+    project_export
+    write(File.join(@root, "system/readme.md"), "# board-ds\n")
+    write(File.join(@export, "readme.md"), "# board-ds\n")
+    write(File.join(@export, "_runtime/open-from-disk.js"), "")
+    write(File.join(@export, "README-2.md"), "# board-ds — entire project\n")
+
+    status, out = sync
+
+    assert status.success?, out
+    assert_path_exists File.join(@root, "pages/readme.md")
+    refute_path_exists File.join(@root, "pages/README-2.md")
+  end
+
   test "the export's packing list is not taken for a readme this repository authors" do
     checkout(kind: "project", upstream: ["system/readme.md:readme.md"])
     project_export

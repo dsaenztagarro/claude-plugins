@@ -120,11 +120,12 @@ done
 
 # --- Drop what the export packs to open its pages from a folder ---------------
 # _runtime/ holds a second copy of every text file, and beside it the export writes its packing
-# list as README.md. Neither is the design. The list is matched by its exact name, which find
-# compares even on a filesystem that would open it as readme.md, the name of a project's own.
+# list as README.md, or as README-2.md when the project keeps a readme.md of its own. Neither is
+# the design. The list is matched by its exact name, which find compares even on a filesystem
+# that would open README.md as readme.md.
 if [[ -d "$export_root/_runtime" ]]; then
   rm -rf "$export_root/_runtime"
-  find "$export_root" -maxdepth 1 -type f -name README.md -delete
+  find "$export_root" -maxdepth 1 -type f \( -name README.md -o -name 'README-[0-9].md' \) -delete
 fi
 
 # --- No note beside the pages ------------------------------------------------
