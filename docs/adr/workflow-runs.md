@@ -20,7 +20,7 @@ It holds facts only: a launch printed and started, each agent's answer, each gat
 Where the run stands — the next leg, a checkpoint due, the open findings, whether a fix moved anything — is derived from those facts each time it is read, by one view that every reader asks; nothing writes a judgement down, so a later fact never leaves one stale.
 A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it, naming the relay version that finishes it.
 Format 2 adds what a drive needs of a start — the drive it belongs to, the repositories' sources and the base branch each pull request opens against — and who answered at a checkpoint.
-Format 3 names content in place of commits: each gate round, live run and check's answer records the content it ran on, a cut records its origin and hooks, and a publish records the one commit it wrote.
+Format 3 names content in place of commits: each gate round, live run and check's answer records the content it ran on, a cut records its origin and hooks, and a publish records each commit it writes before pushing it.
 Only the plugin's scripts write the record and the gate's results; the hooks refuse an edit of either.
 
 ### Every rule of a run has one module, which the record and the workflow both ask
@@ -47,7 +47,8 @@ A file a gate step writes and the repository does not ignore moves the content u
 The agents are told nothing about commits, and a plugin agent's git is refused only a push and a write to the stash: its commit, amend, reset or merge is its own business.
 Publish is the only writer of a commit.
 It refuses while the gate has not proved the worktrees' content as it stands, then writes exactly one commit per repository of that content over the recorded base, folding in whatever an agent committed, with the pull request's Conventional Commit title as its message, under the recorded hooks path; a commit the hooks refuse, or one whose files the hooks change, stops it with nothing pushed and the work left in the worktree.
-It pushes only to an origin that still fetches and pushes where the cut recorded, replacing what it pushed there before under a lease on the commit the record says it published, and refuses a branch someone else moved, with every local branch it moved put back; it refuses a repository whose content is its base, and renders each pull request's description from the record as it runs: the session supplies a summary, the one part the record cannot know, and nothing else.
+It records each commit it writes, with its content and branch, before it pushes it, and that fact alone says whether a commit is publish's: a commit is reused only when publish wrote it for this content, and any other, an agent's included, is folded into one publish writes under the recorded hooks.
+It pushes only to an origin that still fetches and pushes where the cut recorded, and only while origin's branch is absent or at a commit publish wrote, which it replaces under a lease; a branch at any other commit is someone else's and is refused. A publish cut short — a push refused, a pull request that failed to open — continues from those facts on the next; it refuses a repository whose content is its base, and renders each pull request's description from the record as it runs: the session supplies a summary, the one part the record cannot know, and nothing else.
 The ticket's previous and next pull requests are not in the description, since the record holds neither: the ticket the Sequence names carries them.
 
 ### Three legs, with a person's checkpoint between them
