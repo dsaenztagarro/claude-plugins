@@ -136,11 +136,42 @@ test('a commit the repository\'s hooks refuse pushes nothing and leaves the work
   buildLeg(r);
   const proven = contentOf(r.worktree);
 
-  expect(() => publish(r.record, SAID, gh)).toThrow(/^api's hooks refused the commit, so nothing is pushed and the work stays in its worktree:[\s\S]*the total needs a test/);
+  expect(() => publish(r.record, SAID, gh)).toThrow(/^api's hooks or git refused its commit, so nothing is pushed and the work stays in its worktree:[\s\S]*the total needs a test/);
   expect([pushed(r), calls]).toEqual(['', []]);
   expect(git(r.worktree, 'rev-parse', 'HEAD')).toBe(r.base);
   expect(fs.readFileSync(path.join(r.worktree, 'a.rb'), 'utf-8')).toBe('total = 2\n');
   expect(contentOf(r.worktree)).toBe(proven);
+}, 20_000);
+
+test('a run whose content equals its base is refused before any commit, naming that there is no change', () => {
+  const r = run({ straight: true });
+  const { gh, calls } = fakeGh();
+  planLeg(r);
+  buildLeg(r);
+  write(r.worktree, { 'a.rb': 'total = 1\n' });
+  round(r.record);
+  proved(r);
+  expect(() => publish(r.record, SAID, gh)).toThrow(/^api holds no change from the commit its worktree was cut from: there is nothing to publish$/);
+  expect([pushed(r), calls, git(r.worktree, 'rev-parse', 'HEAD')]).toEqual(['', [], r.base]);
+}, 20_000);
+
+test('a commit git refuses with no hook to run is reported in git\'s own words, not as the hooks\'', () => {
+  const r = run({ straight: true });
+  planLeg(r);
+  buildLeg(r);
+  git(r.worktree, 'config', '--unset', 'user.email');
+  git(r.worktree, 'config', '--unset', 'user.name');
+  git(r.worktree, 'config', 'user.useConfigOnly', 'true');
+  const env = { global: process.env.GIT_CONFIG_GLOBAL, system: process.env.GIT_CONFIG_NOSYSTEM };
+  process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  try {
+    expect(() => publish(r.record, SAID, fakeGh().gh)).toThrow(/^git refused api's commit, so nothing is pushed and the work stays in its worktree:\ngit commit in [\s\S]*email/);
+  } finally {
+    if (env.global === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = env.global;
+    if (env.system === undefined) delete process.env.GIT_CONFIG_NOSYSTEM; else process.env.GIT_CONFIG_NOSYSTEM = env.system;
+  }
+  expect([pushed(r), git(r.worktree, 'rev-parse', 'HEAD')]).toEqual(['', r.base]);
 }, 20_000);
 
 test('a pull request opens with the description the record renders as publish runs', () => {

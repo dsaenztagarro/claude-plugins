@@ -8,7 +8,9 @@
 // the session while a run is open, so the order the record keeps cannot be
 // skipped by a command spelled some other way.
 import fs from 'node:fs';
+import path from 'node:path';
 import { contentAt, contents } from './content.mts';
+import { holds } from './rules/proof.mts';
 import { notes, stillOpen } from './findings.mts';
 import { type Gh, findOpen, gh, open as openPullRequest } from './forge-write.mts';
 import { GitFailure, commitOver, git, head, moveBranch, originOf, parentsOf, push as pushBranch } from './git.mts';
@@ -61,6 +63,18 @@ export function description(record: RunRecord, repo: string, summary: string): s
   ].join('\n');
 }
 
+/** The hooks `git commit` runs. */
+const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg'];
+
+function executable(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The commit that carries a repository's proven content: the one publish already wrote, when the branch is at it,
  * else a new one over the base, under the hooks recorded when the worktree was cut.
@@ -74,7 +88,8 @@ function oneCommit(repo: Repo, content: string, message: string, hooks: string):
     was = commitOver(repo.worktree, repo.base, content, message, hooks);
   } catch (error) {
     if (!(error instanceof GitFailure)) throw error;
-    throw new Refused(`${repo.name}'s hooks refused the commit, so nothing is pushed and the work stays in its worktree:\n${error.message}`);
+    const by = COMMIT_HOOKS.some((hook) => executable(path.join(hooks, hook))) ? `${repo.name}'s hooks or git refused its commit` : `git refused ${repo.name}'s commit`;
+    throw new Refused(`${by}, so nothing is pushed and the work stays in its worktree:\n${error.message}`);
   }
   if (contentAt(repo.worktree, 'HEAD') !== content) {
     moveBranch(repo.worktree, was);
@@ -108,6 +123,8 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
     return !cut || origin.fetch !== cut.origin.fetch || origin.push !== cut.origin.push;
   }).map((r) => r.name);
   if (moved.length) throw new Refused(`the origin of ${moved.join(', ')} no longer fetches and pushes where the run recorded it when its worktree was cut: nothing is committed or pushed`);
+  const unchanged = v.repos.filter((r) => holds({ [r.name]: contentAt(r.worktree, r.base) }, { [r.name]: now[r.name]! })).map((r) => r.name);
+  if (unchanged.length) throw new Refused(`${unchanged.join(', ')} ${unchanged.length === 1 ? 'holds' : 'hold'} no change from the commit its worktree was cut from: there is nothing to publish`);
   const branches = Object.fromEntries(v.repos.map((r) => [r.name, branchOf(r.worktree)]));
   const detached = v.repos.filter((r) => !branches[r.name]).map((r) => r.name);
   if (detached.length) throw new Refused(`on no branch: ${detached.join(', ')}; a worktree of a run is on the branch it was cut with`);
