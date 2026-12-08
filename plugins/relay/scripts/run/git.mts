@@ -1,6 +1,7 @@
 // Git, called one way: in a named worktree, with its failure kept in git's
 // own words for the refusal that quotes it.
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 
 export class GitFailure extends Error {}
 
@@ -29,15 +30,31 @@ export const originOf = (worktree: string): Origin => ({
 /** The folder whose hooks git runs in a worktree, absolute. */
 export const hooksOf = (worktree: string): string => git(worktree, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
 
+/** What a merge, a rebase, a cherry-pick or a revert in progress leaves, and the command that forgets it, files untouched. */
+const IN_PROGRESS: [string, string[]][] = [
+  ['MERGE_HEAD', ['merge', '--quit']],
+  ['rebase-merge', ['rebase', '--quit']],
+  ['rebase-apply', ['rebase', '--quit']],
+  ['CHERRY_PICK_HEAD', ['cherry-pick', '--quit']],
+  ['REVERT_HEAD', ['revert', '--quit']],
+  ['sequencer', ['cherry-pick', '--quit']],
+];
+
 /**
- * The one commit of a run's work, made in `dir`, a detached worktree of the base: its index and files set to `content`,
- * and one `git commit` of them with `message`, under the hooks in `hooks` and the repository's own settings, signing
- * included. Returns the commit.
+ * The one commit of a run's work, in the agents' worktree, whatever git state they left there: any operation in
+ * progress forgotten, HEAD pointed at `branch` and the branch at `base`, by plumbing that touches no file, the index set
+ * to `content` without its files, then one `git commit` with `message` under the hooks in `hooks` and the repository's
+ * own settings, signing included. The hooks run in the worktree they are written for. Returns the commit.
  */
-export function commitIn(dir: string, content: string, message: string, hooks: string): string {
-  git(dir, ['read-tree', '-u', '--reset', content]);
-  git(dir, ['-c', `core.hooksPath=${hooks}`, 'commit', '-q', '-m', message]);
-  return git(dir, ['rev-parse', 'HEAD']);
+export function commitAt(worktree: string, branch: string, base: string, content: string, message: string, hooks: string): string {
+  for (const [left, quit] of IN_PROGRESS) {
+    if (fs.existsSync(git(worktree, ['rev-parse', '--path-format=absolute', '--git-path', left]))) git(worktree, quit);
+  }
+  git(worktree, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
+  git(worktree, ['update-ref', `refs/heads/${branch}`, base]);
+  git(worktree, ['read-tree', content]);
+  git(worktree, ['-c', `core.hooksPath=${hooks}`, 'commit', '-q', '-m', message]);
+  return git(worktree, ['rev-parse', 'HEAD']);
 }
 
 /**

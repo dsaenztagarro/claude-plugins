@@ -173,7 +173,7 @@ const CASES: { source: RegExp; name: string; check: () => void }[] = [
     },
   },
   {
-    source: /hooks changed the files of its commit/, name: 'a commit the hooks rewrite is published once the worktree holds what they write',
+    source: /files are not the content the gate proved/, name: 'a commit the hooks rewrite is published once the worktree holds what they write',
     check: () => {
       const r = built();
       hooked(r, 'pre-commit', 'echo "total = 2 # formatted" > a.rb && git add a.rb');

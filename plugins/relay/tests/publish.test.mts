@@ -242,16 +242,32 @@ function conflictingMainline(r: Run): void {
   }
 }
 
-/** Publish's one commit carries the worktree's files as they stand, over the base, and leaves them as they were. */
+/** Every file of a worktree, ignored ones included, by its path: what a person or a hook finds there. */
+function filesOf(worktree: string): Record<string, string> {
+  return Object.fromEntries((fs.readdirSync(worktree, { recursive: true, encoding: 'utf-8' }) as string[])
+    .filter((file) => !file.split(path.sep).includes('.git') && fs.statSync(path.join(worktree, file)).isFile())
+    .sort().map((file) => [file, fs.readFileSync(path.join(worktree, file), 'utf-8')]));
+}
+
+/** Publish's one commit carries the worktree's files as they stand, over the base, and no file of the worktree differs after it. */
 function publishesItsFiles(r: Run): void {
-  const files = fs.readFileSync(path.join(r.worktree, 'a.rb'), 'utf-8');
+  const files = filesOf(r.worktree);
   const proven = contentOf(r.worktree);
   const [published] = publish(r.record, SAID, fakeGh().gh);
   expect(git(r.worktree, 'rev-parse', `${published!.commit}^{tree}`)).toBe(proven);
   expect(git(r.worktree, 'rev-list', '--parents', '-n', '1', published!.commit).split(' ').slice(1)).toEqual([r.base]);
   expect(pushed(r)).toBe(published!.commit);
-  expect(fs.readFileSync(path.join(r.worktree, 'a.rb'), 'utf-8')).toBe(files);
+  expect(filesOf(r.worktree)).toEqual(files);
 }
+
+test('a pre-commit hook that needs a file the repository ignores passes on publish', () => {
+  const r = run({ straight: true }, { '.gitignore': 'deps/\n' });
+  write(r.worktree, { 'deps/tool': 'installed\n' });
+  hooked(r, 'api', 'pre-commit', 'test -e deps/tool || { echo "pre-commit: deps/tool not found, run the install" >&2; exit 1; }');
+  planLeg(r);
+  buildLeg(r);
+  publishesItsFiles(r);
+}, 20_000);
 
 test('a worktree an agent left in an unconcluded merge publishes the content the gate proved', () => {
   publishesItsFiles(leftBy((r) => {

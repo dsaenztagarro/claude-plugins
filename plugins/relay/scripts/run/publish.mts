@@ -9,17 +9,16 @@
 // skipped by a command spelled some other way.
 import fs from 'node:fs';
 import path from 'node:path';
-import { contentAt, contents } from './content.mts';
+import { contentAt, contentOf, contents } from './content.mts';
 import { holds } from './rules/proof.mts';
 import { notes, stillOpen } from './findings.mts';
 import { type Gh, describe, findOpen, gh, isDraft, open as openPullRequest, setDraft } from './forge-write.mts';
-import { GitFailure, commitIn, originOf, push as pushBranch, remoteTip } from './git.mts';
+import { GitFailure, commitAt, originOf, push as pushBranch, remoteTip } from './git.mts';
 import { Refused, publicationOf, publishRefusal, pushRefusal } from './lifecycle.mts';
 import { shellWord } from './model.mts';
-import { commitWorktree, descriptionFile, type Repo, type RunRecord } from './record.mts';
+import { descriptionFile, type Repo, type RunRecord } from './record.mts';
 import { status } from './status.mts';
 import { view, type View } from './view.mts';
-import { cutDetached, remove } from './workspace.mts';
 
 export type { Gh };
 
@@ -82,33 +81,31 @@ const remedy = (record: RunRecord) =>
 
 /**
  * The commit that carries a repository's proven content: the one publish wrote for this content, when the record says
- * so, else a new one of the content over the base. It is made with `git commit` in a detached worktree of the base,
- * apart from the agents' worktree, so whatever an agent left there — commits, an index, a merge, another branch —
- * neither reaches it nor is touched; and under the hooks recorded when the worktree was cut. A commit it writes is
- * recorded before anything pushes it.
+ * so, else a new one of the content over the base, made in the agents' worktree, where the hooks recorded when it was
+ * cut find what they need. Whatever git state an agent left there is set aside by plumbing, and no file is touched; the
+ * worktree's files are checked to be the proven content before the commit, and the commit's tree after it. A commit it
+ * writes is recorded before anything pushes it.
  */
 function oneCommit(record: RunRecord, v: View, repo: Repo, branch: string, content: string, message: string, hooks: string): string {
   const written = v.committed.findLast((c) => c.repo === repo.name && c.content === content);
   if (written && publishWrote(v, repo.name, written.commit, content)) return written.commit;
-  const dir = commitWorktree(record.folder, repo.name);
-  cutDetached(repo.worktree, dir, repo.base);
+  const moved = (files: string, when: string) => {
+    if (!holds({ [repo.name]: files }, { [repo.name]: content })) {
+      throw new Refused(`${repo.name}'s files are not the content the gate proved ${when}, and nothing is pushed. To go on: ${remedy(record)}`);
+    }
+  };
+  moved(contentOf(repo.worktree), 'as publish begins its commit');
+  let commit: string;
   try {
-    let commit: string;
-    try {
-      commit = commitIn(dir, content, message, hooks);
-    } catch (error) {
-      if (!(error instanceof GitFailure)) throw error;
-      const by = COMMIT_HOOKS.some((hook) => executable(path.join(hooks, hook))) ? `${repo.name}'s hooks or git refused its commit` : `git refused ${repo.name}'s commit`;
-      throw new Refused(`${by}, so nothing is pushed and the work stays in its worktree:\n${error.message}\nTo go on: ${remedy(record)}`);
-    }
-    if (!holds({ [repo.name]: contentAt(dir, commit) }, { [repo.name]: content })) {
-      throw new Refused(`${repo.name}'s hooks changed the files of its commit, so it is not the content the gate proved, and nothing is pushed. To go on: ${remedy(record)}`);
-    }
-    record.append('committed', { repo: repo.name, branch, commit, content });
-    return commit;
-  } finally {
-    remove(dir, true);
+    commit = commitAt(repo.worktree, branch, repo.base, content, message, hooks);
+  } catch (error) {
+    if (!(error instanceof GitFailure)) throw error;
+    const by = COMMIT_HOOKS.some((hook) => executable(path.join(hooks, hook))) ? `${repo.name}'s hooks or git refused its commit` : `git refused ${repo.name}'s commit`;
+    throw new Refused(`${by}, so nothing is pushed and the work stays in its worktree:\n${error.message}\nTo go on: ${remedy(record)}`);
   }
+  moved(contentAt(repo.worktree, commit), 'once its hooks ran: they changed the files of its commit');
+  record.append('committed', { repo: repo.name, branch, commit, content });
+  return commit;
 }
 
 /**
