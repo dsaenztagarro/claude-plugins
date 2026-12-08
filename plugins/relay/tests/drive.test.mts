@@ -109,7 +109,7 @@ describe('what is next', () => {
 });
 
 const pull = (name = 'api'): EpicFacts['pulls'][number] => ({ repo: name, head: 'h1', clean: true, checksGreen: true, crossRepository: false, base: 'main', defaultBranch: 'main' });
-const green = (name = 'api'): RepoFacts => ({ name, published: 'p1', content: 'c1', draft: false, gate: 'c1', gateGreen: true, base: 'b0', tip: 'b0', placed: true });
+const green = (name = 'api'): RepoFacts => ({ name, noChange: false, published: 'p1', content: 'c1', draft: false, gate: 'c1', gateGreen: true, base: 'b0', tip: 'b0', placed: true });
 const ready = (over: Partial<TicketFacts> = {}): TicketFacts => ({ closed: true, driven: true, started: ['api'], roadmap: ROADMAP, posted: null, approval: null, repos: [green()], liveGreen: true, blocking: [], ...over });
 
 describe('the merge rule', () => {
@@ -404,6 +404,27 @@ describe('merging a ticket', () => {
     expect(git(t.clone, 'worktree', 'list')).not.toContain(t.worktree);
     expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('merged');
     expect(merged.out).toMatch(/epic-pr/);
+  });
+
+  test('a ticket whose run leaves a repository unchanged is published, and merges on the repositories it changed', async () => {
+    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body: `${DESIGNED}\n### Repositories\n- acme/api\n- acme/web\n` }] }] });
+    const t = await startTicket(b, A);
+    expect(t.record.repos().map((r) => r.name)).toEqual(['api', 'web']);
+    const web = t.record.repos().find((r) => r.name === 'web')!;
+    const head = commit(t.worktree, 'a.txt');
+    const contents = { api: git(t.worktree, 'rev-parse', 'HEAD^{tree}'), web: git(web.worktree, 'rev-parse', `${web.base}^{tree}`) };
+    fs.mkdirSync(t.record.paths.gate, { recursive: true });
+    t.record.append('gate-ran', { round: 1 });
+    fs.writeFileSync(roundFile(t.record.folder, 1), JSON.stringify({ round: 1, green: true, problems: [], environment: [], contents, moved: true, changed: { api: ['a.txt'], web: [] }, tests: { api: [], web: [] } }));
+    t.record.append('published', { repo: 'api', branch: t.record.branch, url: 'https://example.test/pr', commit: head, content: contents.api });
+    t.record.append('unchanged', { repo: 'web' });
+    t.record.append('closed');
+    expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('published');
+
+    const merged = await call(['merge', ROADMAP, A], b.s.session, b.deps);
+    expect(merged.code, merged.err).toBe(0);
+    expect(git(b.s.origin, 'rev-parse', t.record.baseBranches.api!)).toBe(head);
+    expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('merged');
   });
 
   test('a merged ticket\'s worktree holding more than its published content is left in place', async () => {

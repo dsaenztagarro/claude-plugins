@@ -37,7 +37,7 @@ export function mergeTicket(drive: DriveRecord, id: string): string[] {
       branch,
       facts: {
         placed: branch !== '' && record.sources[repo.name] === clone && record.baseBranches[repo.name] === branch,
-        name: repo.name, published: published?.commit ?? null, content: published?.content ?? null, draft: published?.draft ?? false,
+        name: repo.name, noChange: rv.noChange.includes(repo.name), published: published?.commit ?? null, content: published?.content ?? null, draft: published?.draft ?? false,
         gate: rv.latest?.contents?.[repo.name] ?? null, gateGreen: rv.latest?.green === true, base: repo.base,
         tip: branch === '' ? null : remoteTip(clone, branch),
       },

@@ -141,6 +141,7 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
   }
   // A repository that holds no change from its base gets no commit, no push and no pull request.
   const changing = v.repos.filter((r) => !v.unchanged.includes(r.name));
+  if (changing.length) for (const repo of v.unchanged.filter((name) => !v.noChange.includes(name))) record.append('unchanged', { repo });
   if (!changing.length) throw new Refused(`no repository of ${record.key} holds a change from the commit its worktree was cut from: there is nothing to publish, and \`run-record.mts abandon ${shellWord(record.key)} "<why>"\` ends the run`);
   const branches = Object.fromEntries(changing.map((r) => [r.name, record.branch]));
 

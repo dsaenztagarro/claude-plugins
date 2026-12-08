@@ -203,7 +203,7 @@ function runFacts(run: RunRecord): RunFacts {
   return {
     abandoned: v.ended === 'abandoned',
     closed: v.ended === 'closed',
-    published: v.repos.length > 0 && v.published.length === v.repos.length,
+    published: v.published.length > 0 && v.published.length + v.noChange.length === v.repos.length,
     draft: v.published.some((p) => p.draft),
     redOnChange: v.redOnChange || v.live.red.length > 0,
     blocking: v.findings.filter((f) => f.open && blocking(f)).length,

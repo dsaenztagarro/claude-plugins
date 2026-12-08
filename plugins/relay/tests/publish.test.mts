@@ -525,6 +525,7 @@ test('a repository of the run that holds no change is left out of publish, and t
   expect(fake.bodies[0]).toContain('- web: holds no change from its base, so it has no pull request');
   expect(fake.bodies[0]).toMatch(/\nCloses acme\/api#12\n$/);
   expect(status(r.record)).toContain('No change in web.');
+  expect(r.record.events.filter((e) => e.event === 'unchanged')).toEqual([expect.objectContaining({ repo: 'web' })]);
 }, 40_000);
 
 test('a run whose agents never commit publishes one commit per repository', async () => {
