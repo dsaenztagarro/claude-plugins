@@ -53,9 +53,13 @@ export function commitOver(worktree: string, base: string, content: string, mess
 /** The branch a worktree is on taken back to a commit, with its files and its index left as they are. */
 export const moveBranch = (worktree: string, commit: string) => git(worktree, ['reset', '-q', '--soft', commit]);
 
-/** The one push of a run's work: HEAD to the branch of the same name at origin, which becomes its upstream, under the hooks in `hooks`. */
-export const push = (worktree: string, branch: string, hooks: string) =>
-  git(worktree, ['-c', `core.hooksPath=${hooks}`, 'push', '--set-upstream', 'origin', `HEAD:refs/heads/${branch}`]);
+/**
+ * The one push of a run's work: HEAD to the branch of the same name at origin, which becomes its upstream, under the
+ * hooks in `hooks`. It replaces the branch only while origin still has it at `leased`, the commit the run last pushed
+ * there, or does not have it when `leased` is null.
+ */
+export const push = (worktree: string, branch: string, hooks: string, leased: string | null) =>
+  git(worktree, ['-c', `core.hooksPath=${hooks}`, 'push', `--force-with-lease=refs/heads/${branch}:${leased ?? ''}`, '--set-upstream', 'origin', `HEAD:refs/heads/${branch}`]);
 
 /**
  * A given commit pushed to a branch of origin: a plain fast-forward, which the remote refuses for a branch that has

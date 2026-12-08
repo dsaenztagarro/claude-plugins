@@ -143,6 +143,36 @@ test('a commit the repository\'s hooks refuse pushes nothing and leaves the work
   expect(contentOf(r.worktree)).toBe(proven);
 }, 20_000);
 
+test('publish again after the content changed replaces the commit it pushed before', () => {
+  const r = run({ straight: true });
+  const fake = fakeGh();
+  planLeg(r);
+  buildLeg(r);
+  const [first] = publish(r.record, SAID, fake.gh);
+  write(r.worktree, { 'a.rb': 'total = 3\n' });
+  round(r.record);
+  proved(r);
+  const [second] = publish(r.record, SAID, fake.gh);
+  expect(second!.commit).not.toBe(first!.commit);
+  expect(pushed(r)).toBe(second!.commit);
+  expect(git(origin(r), 'log', '--format=%s', `${r.base}..${r.record.branch}`)).toBe('feat: total');
+  expect(created(fake.calls)).toHaveLength(1);
+}, 20_000);
+
+test('a run\'s branch someone else moved at its origin is refused, and the local branch is left where it was', () => {
+  const r = run({ straight: true });
+  planLeg(r);
+  buildLeg(r);
+  const [first] = publish(r.record, SAID, fakeGh().gh);
+  const other = git(origin(r), '-c', 'user.name=other', '-c', 'user.email=other@example.com', 'commit-tree', '-p', first!.commit, '-m', 'someone else', `${first!.commit}^{tree}`);
+  git(origin(r), 'update-ref', `refs/heads/${r.record.branch}`, other);
+  write(r.worktree, { 'a.rb': 'total = 3\n' });
+  round(r.record);
+  proved(r);
+  expect(() => publish(r.record, SAID, fakeGh().gh)).toThrow(/^relay\/12 at api's origin is at [0-9a-f]+, not at the commit the run published there, [0-9a-f]+: someone else moved it, and nothing is replaced$/);
+  expect([pushed(r), git(r.worktree, 'rev-parse', 'HEAD')]).toEqual([other, first!.commit]);
+}, 20_000);
+
 test('a run whose content equals its base is refused before any commit, naming that there is no change', () => {
   const r = run({ straight: true });
   const { gh, calls } = fakeGh();

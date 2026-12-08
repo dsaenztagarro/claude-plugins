@@ -13,7 +13,7 @@ import { contentAt, contents } from './content.mts';
 import { holds } from './rules/proof.mts';
 import { notes, stillOpen } from './findings.mts';
 import { type Gh, findOpen, gh, open as openPullRequest } from './forge-write.mts';
-import { GitFailure, commitOver, git, head, moveBranch, originOf, parentsOf, push as pushBranch } from './git.mts';
+import { GitFailure, commitOver, git, head, moveBranch, originOf, parentsOf, push as pushBranch, remoteTip } from './git.mts';
 import { Refused, publicationOf, publishRefusal, pushRefusal } from './lifecycle.mts';
 import { descriptionFile, type Repo, type RunRecord } from './record.mts';
 import { status } from './status.mts';
@@ -129,8 +129,23 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
   const detached = v.repos.filter((r) => !branches[r.name]).map((r) => r.name);
   if (detached.length) throw new Refused(`on no branch: ${detached.join(', ')}; a worktree of a run is on the branch it was cut with`);
 
-  const commits = Object.fromEntries(v.repos.map((repo) => [repo.name, oneCommit(repo, now[repo.name]!, publishing.title, cuts[repo.name]!.hooks)]));
-  for (const repo of v.repos) pushBranch(repo.worktree, branches[repo.name]!, cuts[repo.name]!.hooks);
+  // Publish is the only writer of a run's branch: it replaces what it pushed there before, and nothing anyone else did.
+  const was = Object.fromEntries(v.repos.map((repo) => [repo.name, head(repo.worktree)]));
+  const commits: Record<string, string> = {};
+  try {
+    for (const repo of v.repos) commits[repo.name] = oneCommit(repo, now[repo.name]!, publishing.title, cuts[repo.name]!.hooks);
+    for (const repo of v.repos) {
+      const branch = branches[repo.name]!;
+      const leased = v.published.find((p) => p.repo === repo.name)?.commit ?? null;
+      const tip = remoteTip(repo.worktree, branch);
+      if (tip === commits[repo.name]) continue;
+      if (tip !== leased) throw new Refused(`${branch} at ${repo.name}'s origin is at ${tip ?? 'nothing'}, not at the commit the run published there, ${leased ?? 'none'}: someone else moved it, and nothing is replaced`);
+      pushBranch(repo.worktree, branch, cuts[repo.name]!.hooks, leased);
+    }
+  } catch (error) {
+    for (const repo of v.repos) if (head(repo.worktree) !== was[repo.name]) moveBranch(repo.worktree, was[repo.name]!);
+    throw error;
+  }
 
   return v.repos.map((repo) => {
     const branch = branches[repo.name]!;
