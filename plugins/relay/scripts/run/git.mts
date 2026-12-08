@@ -30,10 +30,14 @@ export const originOf = (worktree: string): Origin => ({
 /** The folder whose hooks git runs in a worktree, absolute. */
 export const hooksOf = (worktree: string): string => git(worktree, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
 
-/** What a merge, a rebase, a cherry-pick or a revert in progress leaves, and the command that forgets it, files untouched. */
+/**
+ * What a merge, a rebase, a git am, a cherry-pick or a revert in progress leaves, and the command that forgets it, files
+ * untouched. A git am and a rebase both leave `rebase-apply`, the am with `applying` in it, so it is asked first.
+ */
 const IN_PROGRESS: [string, string[]][] = [
   ['MERGE_HEAD', ['merge', '--quit']],
   ['rebase-merge', ['rebase', '--quit']],
+  ['rebase-apply/applying', ['am', '--quit']],
   ['rebase-apply', ['rebase', '--quit']],
   ['CHERRY_PICK_HEAD', ['cherry-pick', '--quit']],
   ['REVERT_HEAD', ['revert', '--quit']],

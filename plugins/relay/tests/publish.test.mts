@@ -288,6 +288,25 @@ test('a worktree on a detached HEAD or on another branch publishes the content t
   publishesItsFiles(leftBy((r) => git(r.worktree, 'checkout', '-q', '-b', 'elsewhere')));
 }, 30_000);
 
+test('a worktree an agent left with a git am in progress publishes the content the gate proved', () => {
+  publishesItsFiles(leftBy((r) => {
+    git(r.worktree, 'commit', '-qam', 'wip');
+    git(r.worktree, 'checkout', '-qb', 'other', r.base);
+    write(r.worktree, { 'a.rb': 'total = 5\n' });
+    git(r.worktree, 'commit', '-qam', 'other');
+    git(r.worktree, 'checkout', '-q', r.record.branch);
+    const patch = path.join(r.record.folder, 'other.patch');
+    fs.writeFileSync(patch, `${git(r.worktree, 'format-patch', '-1', 'other', '--stdout')}\n`);
+    try {
+      git(r.worktree, 'am', patch);
+    } catch {
+      // The patch does not apply, and git am stops with its state left, as an agent's would.
+    }
+    expect(fs.existsSync(path.join(git(r.worktree, 'rev-parse', '--absolute-git-dir'), 'rebase-apply', 'applying'))).toBe(true);
+    write(r.worktree, { 'a.rb': 'total = 2\n' });
+  }));
+}, 20_000);
+
 test('a publish whose pull request failed to open goes through on the retry, after the content changed', () => {
   const r = run({ straight: true });
   const down = { create: true };
