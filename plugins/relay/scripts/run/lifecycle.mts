@@ -177,7 +177,7 @@ export function publicationOf(record: RunRecord, contents: Record<string, string
 export function pushRefusal(record: RunRecord, contents: Record<string, string>): string | null {
   const { publish, why } = publicationOf(record, contents);
   if (publish !== 'wait') return null;
-  if (why === 'not-on-content') return `the gate has not run on the worktrees' content as it stands: \`gate.mts round ${shellWord(record.key)}\` first`;
+  if (why === 'not-on-content') return `the gate has not run on the worktrees' content as it stands: \`gate.mts round ${shellWord(record.key)}\`, then do what \`run-record.mts next ${shellWord(record.key)}\` names until it says to publish`;
   if (why === 'live-red') return `a live line is red and ${roundsLeftOf(view(record).rounds('live'), view(record).terms.rounds)} of its fix rounds are left: ${lowerFirst(next(record))}`;
   const v = view(record);
   return `the gate is red and ${roundsLeftOf(v.rounds(GATE_LOOP), v.terms.rounds)} of its fix rounds are left: ${lowerFirst(next(record))}`;

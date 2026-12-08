@@ -186,7 +186,7 @@ test('a run\'s branch at a commit the record does not know is refused, and the l
   round(r.record);
   proved(r);
   const before = git(r.worktree, 'rev-parse', 'HEAD');
-  expect(() => publish(r.record, SAID, fakeGh().gh)).toThrow(/^relay\/12 at api's origin is at [0-9a-f]+, a commit the run never wrote: someone else moved it, and nothing is replaced$/);
+  expect(() => publish(r.record, SAID, fakeGh().gh)).toThrow(/^relay\/12 at api's origin is at [0-9a-f]+, a commit the run never wrote: someone else moved it, and nothing is replaced/);
   expect([pushed(r), git(r.worktree, 'rev-parse', 'HEAD')]).toEqual([other, before]);
 }, 20_000);
 
@@ -358,7 +358,7 @@ test('a run whose content equals its base is refused before any commit, naming t
   write(r.worktree, { 'a.rb': 'total = 1\n' });
   round(r.record);
   proved(r);
-  expect(() => publish(r.record, SAID, gh)).toThrow(/^no repository of 12 holds a change from the commit its worktree was cut from: there is nothing to publish$/);
+  expect(() => publish(r.record, SAID, gh)).toThrow(/^no repository of 12 holds a change from the commit its worktree was cut from: there is nothing to publish/);
   expect([pushed(r), calls, git(r.worktree, 'rev-parse', 'HEAD')]).toEqual(['', [], r.base]);
 }, 20_000);
 

@@ -119,7 +119,7 @@ function oneCommit(record: RunRecord, v: View, repo: Repo, branch: string, conte
  */
 export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh): Published[] {
   const v = view(record);
-  if (v.ended) throw new Refused(`${record.key} is ${v.ended}`);
+  if (v.ended) throw new Refused(`${record.key} is ${v.ended}: nothing is published from it, and building the ticket again is a new pass, which a person decides on`);
   if (!publishing.title.trim()) throw new Refused('a pull request needs its title: --title "<Conventional Commit title>"');
   if (!publishing.summary.trim()) throw new Refused('a pull request needs the change\'s summary: --summary "<what the change does, compared with the base branch>"');
 
@@ -135,17 +135,23 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
     const origin = originOf(r.worktree);
     return !cut || origin.fetch !== cut.origin.fetch || origin.push !== cut.origin.push;
   }).map((r) => r.name);
-  if (moved.length) throw new Refused(`the origin of ${moved.join(', ')} no longer fetches and pushes where the run recorded it when its worktree was cut: nothing is committed or pushed`);
+  if (moved.length) {
+    throw new Refused(`the origin of ${moved.join(', ')} no longer fetches and pushes where the run recorded it when its worktree was cut, so nothing is committed or pushed; to point it back: ${moved.map((name) => {
+      const worktree = v.repos.find((r) => r.name === name)!.worktree;
+      const { fetch, push } = cuts[name]!.origin;
+      return `\`git -C ${shellWord(worktree)} remote set-url origin ${shellWord(fetch)}\` and \`git -C ${shellWord(worktree)} remote set-url --push origin ${shellWord(push)}\``;
+    }).join('; ')}`);
+  }
   // A repository that holds no change from its base gets no commit, no push and no pull request.
   const changing = v.repos.filter((r) => !v.unchanged.includes(r.name));
-  if (!changing.length) throw new Refused(`no repository of ${record.key} holds a change from the commit its worktree was cut from: there is nothing to publish`);
+  if (!changing.length) throw new Refused(`no repository of ${record.key} holds a change from the commit its worktree was cut from: there is nothing to publish, and \`run-record.mts abandon ${shellWord(record.key)} "<why>"\` ends the run`);
   const branches = Object.fromEntries(changing.map((r) => [r.name, record.branch]));
 
   // Publish is the only writer of a run's branch: origin may hold it at a commit publish wrote, and nothing else.
   const tips = Object.fromEntries(changing.map((repo) => [repo.name, remoteTip(repo.worktree, branches[repo.name]!)]));
   const foreign = changing.filter((repo) => tips[repo.name] !== null && !publishWrote(v, repo.name, tips[repo.name]!));
   if (foreign.length) {
-    throw new Refused(foreign.map((repo) => `${branches[repo.name]} at ${repo.name}'s origin is at ${tips[repo.name]}, a commit the run never wrote: someone else moved it, and nothing is replaced`).join('\n'));
+    throw new Refused(foreign.map((repo) => `${branches[repo.name]} at ${repo.name}'s origin is at ${tips[repo.name]}, a commit the run never wrote: someone else moved it, and nothing is replaced: a person decides what becomes of that commit`).join('\n'));
   }
   const commits: Record<string, string> = {};
   for (const repo of changing) commits[repo.name] = oneCommit(record, v, repo, branches[repo.name]!, now[repo.name]!, publishing.title, cuts[repo.name]!.hooks);

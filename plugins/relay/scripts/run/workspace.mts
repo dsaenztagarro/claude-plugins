@@ -74,7 +74,7 @@ export function cut(source: string, branch: string, base: string, dest: string, 
         + 'Show it to the developer; only on their word, run `worktrees` again with --force, which removes the worktree.');
     }
     if (fs.realpathSync(sourceOf(dest)) !== fs.realpathSync(sourceOf(source))) {
-      throw new Refused(`${dest} is not a worktree of ${source}, and is left where it is`);
+      throw new Refused(`${dest} is not a worktree of ${source}, and is left where it is: a person moves or removes that folder, then \`worktrees\` runs again`);
     }
     remove(dest, true);
   }
