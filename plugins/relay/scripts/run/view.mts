@@ -110,6 +110,8 @@ export interface View {
   findings: Finding[];
   /** The low findings, kept for the pull request's Notes. */
   noteFindings: { node: string; where: string; what: string }[];
+  /** The repositories the latest gate round found holding no change from their base: publish leaves them out. */
+  unchanged: string[];
   /** Each commit publish wrote, with its repository, branch and content, recorded before it pushed it. */
   committed: { repo: string; branch: string; commit: string; content: string }[];
   /** Each repository's latest published pull request, the one commit publish wrote, and the content it holds. */
@@ -337,6 +339,7 @@ export function view(record: RunRecord): View {
   return {
     key: record.key, terms, repos, ended, plan, remaining, live, launch, launches, planRefusal, planAnswered, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
+    unchanged: latest?.changed ? repos.filter((r) => latest.changed![r.name]?.length === 0).map((r) => r.name) : [],
     committed: of('committed').map((e) => ({ repo: e.repo as string, branch: e.branch as string, commit: e.commit as string, content: e.content as string })),
     published: [...new Map(of('published').map((e) => [e.repo as string, { repo: e.repo as string, url: e.url as string, commit: e.commit as string, content: e.content as string, draft: e.draft === true }])).values()],
     developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, questions, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,

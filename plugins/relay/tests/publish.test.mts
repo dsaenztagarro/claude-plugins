@@ -38,8 +38,11 @@ function fakeGh(down = { create: false }) {
   const bodyOf = (args: string[]) => fs.readFileSync(args[args.indexOf('--body-file') + 1]!, 'utf-8');
   const gh: Gh = (args, cwd) => {
     calls.push(args);
-    if (args[1] === 'edit') return void held.set(args[2]!, { ...held.get(args[2]!)!, body: bodyOf(args) }) ?? '';
-    if (args[1] === 'ready') return void held.set(args[2]!, { ...held.get(args[2]!)!, draft: args.includes('--undo') }) ?? '';
+    if (args[1] === 'edit' || args[1] === 'ready') {
+      const was = held.get(args[2]!)!;
+      held.set(args[2]!, args[1] === 'edit' ? { ...was, body: bodyOf(args) } : { ...was, draft: args.includes('--undo') });
+      return '';
+    }
     if (args[1] === 'view') return String(held.get(args[2]!)!.draft);
     const branch = args[args.indexOf('--head') + 1]!;
     if (args[1] === 'list') return opened.get(`${cwd} ${branch}`) ?? '';
@@ -355,7 +358,7 @@ test('a run whose content equals its base is refused before any commit, naming t
   write(r.worktree, { 'a.rb': 'total = 1\n' });
   round(r.record);
   proved(r);
-  expect(() => publish(r.record, SAID, gh)).toThrow(/^api holds no change from the commit its worktree was cut from: there is nothing to publish$/);
+  expect(() => publish(r.record, SAID, gh)).toThrow(/^no repository of 12 holds a change from the commit its worktree was cut from: there is nothing to publish$/);
   expect([pushed(r), calls, git(r.worktree, 'rev-parse', 'HEAD')]).toEqual(['', [], r.base]);
 }, 20_000);
 
@@ -490,6 +493,23 @@ async function builtOnTwo(): Promise<Run> {
   expect(state(r.record)).toBe('finished');
   return r;
 }
+
+test('a repository of the run that holds no change is left out of publish, and the others\' pull requests and the status say so', async () => {
+  const r = twoRepositories();
+  const answerer = world(r, {
+    plan: () => ({ summary: 'one step', steps: [{ repo: 'api', agent: 'implementer', step: 'add the total' }] }),
+    implement: () => (write(path.join(r.record.paths.ws, 'api'), { 'api.rb': 'total = 1\n' }), { summary: 'done' }),
+  });
+  for (const _ of ['plan', 'build']) await leg(r, answerer);
+  const fake = fakeGh();
+  const published = publish(r.record, SAID, fake.gh);
+  expect(published.map((p) => p.repo)).toEqual(['api']);
+  const web = r.record.repos().find((repo) => repo.name === 'web')!;
+  expect(git(git(web.worktree, 'remote', 'get-url', 'origin'), 'for-each-ref', `refs/heads/${r.record.branch}`)).toBe('');
+  expect(fake.bodies[0]).toContain('- web: holds no change from its base, so it has no pull request');
+  expect(fake.bodies[0]).toMatch(/\nCloses acme\/api#12\n$/);
+  expect(status(r.record)).toContain('No change in web.');
+}, 40_000);
 
 test('a run whose agents never commit publishes one commit per repository', async () => {
   const r = twoRepositories();

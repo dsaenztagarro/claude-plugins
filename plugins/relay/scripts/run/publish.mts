@@ -35,7 +35,7 @@ export interface Published { repo: string; branch: string; url: string; opened: 
 /** A pull request's description, rendered from the record as it stands, with the session's summary. */
 export function description(record: RunRecord, repo: string, summary: string): string {
   const v = view(record);
-  const others = v.repos.filter((r) => r.name !== repo).map((r) => `- ${r.name}: ${v.published.find((p) => p.repo === r.name)?.url ?? `its pull request from ${record.branch}, opened by the same publish`}`);
+  const others = v.repos.filter((r) => r.name !== repo).map((r) => `- ${r.name}: ${v.unchanged.includes(r.name) ? 'holds no change from its base, so it has no pull request' : v.published.find((p) => p.repo === r.name)?.url ?? `its pull request from ${record.branch}, opened by the same publish`}`);
   const gate = v.latest;
   return [
     '## Sequence', '',
@@ -51,7 +51,7 @@ export function description(record: RunRecord, repo: string, summary: string): s
     notes(record).join('\n') || 'No notes.',
     '', '## Run', '',
     status(record),
-    ...(v.repos.at(-1)?.name === repo ? ['', `Closes ${record.key}`] : []),
+    ...(v.repos.filter((r) => !v.unchanged.includes(r.name)).at(-1)?.name === repo ? ['', `Closes ${record.key}`] : []),
     '',
   ].join('\n');
 }
@@ -101,7 +101,7 @@ function oneCommit(record: RunRecord, v: View, repo: Repo, branch: string, conte
       const by = COMMIT_HOOKS.some((hook) => executable(path.join(hooks, hook))) ? `${repo.name}'s hooks or git refused its commit` : `git refused ${repo.name}'s commit`;
       throw new Refused(`${by}, so nothing is pushed and the work stays in its worktree:\n${error.message}\nTo go on: ${remedy(record)}`);
     }
-    if (contentAt(dir, commit) !== content) {
+    if (!holds({ [repo.name]: contentAt(dir, commit) }, { [repo.name]: content })) {
       throw new Refused(`${repo.name}'s hooks changed the files of its commit, so it is not the content the gate proved, and nothing is pushed. To go on: ${remedy(record)}`);
     }
     record.append('committed', { repo: repo.name, branch, commit, content });
@@ -136,23 +136,24 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
     return !cut || origin.fetch !== cut.origin.fetch || origin.push !== cut.origin.push;
   }).map((r) => r.name);
   if (moved.length) throw new Refused(`the origin of ${moved.join(', ')} no longer fetches and pushes where the run recorded it when its worktree was cut: nothing is committed or pushed`);
-  const unchanged = v.repos.filter((r) => holds({ [r.name]: contentAt(r.worktree, r.base) }, { [r.name]: now[r.name]! })).map((r) => r.name);
-  if (unchanged.length) throw new Refused(`${unchanged.join(', ')} ${unchanged.length === 1 ? 'holds' : 'hold'} no change from the commit its worktree was cut from: there is nothing to publish`);
-  const branches = Object.fromEntries(v.repos.map((r) => [r.name, record.branch]));
+  // A repository that holds no change from its base gets no commit, no push and no pull request.
+  const changing = v.repos.filter((r) => !v.unchanged.includes(r.name));
+  if (!changing.length) throw new Refused(`no repository of ${record.key} holds a change from the commit its worktree was cut from: there is nothing to publish`);
+  const branches = Object.fromEntries(changing.map((r) => [r.name, record.branch]));
 
   // Publish is the only writer of a run's branch: origin may hold it at a commit publish wrote, and nothing else.
-  const tips = Object.fromEntries(v.repos.map((repo) => [repo.name, remoteTip(repo.worktree, branches[repo.name]!)]));
-  const foreign = v.repos.filter((repo) => tips[repo.name] !== null && !publishWrote(v, repo.name, tips[repo.name]!));
+  const tips = Object.fromEntries(changing.map((repo) => [repo.name, remoteTip(repo.worktree, branches[repo.name]!)]));
+  const foreign = changing.filter((repo) => tips[repo.name] !== null && !publishWrote(v, repo.name, tips[repo.name]!));
   if (foreign.length) {
     throw new Refused(foreign.map((repo) => `${branches[repo.name]} at ${repo.name}'s origin is at ${tips[repo.name]}, a commit the run never wrote: someone else moved it, and nothing is replaced`).join('\n'));
   }
   const commits: Record<string, string> = {};
-  for (const repo of v.repos) commits[repo.name] = oneCommit(record, v, repo, branches[repo.name]!, now[repo.name]!, publishing.title, cuts[repo.name]!.hooks);
-  for (const repo of v.repos) {
+  for (const repo of changing) commits[repo.name] = oneCommit(record, v, repo, branches[repo.name]!, now[repo.name]!, publishing.title, cuts[repo.name]!.hooks);
+  for (const repo of changing) {
     if (tips[repo.name] !== commits[repo.name]) pushBranch(repo.worktree, commits[repo.name]!, branches[repo.name]!, cuts[repo.name]!.hooks, tips[repo.name] ?? null);
   }
 
-  return v.repos.map((repo) => {
+  return changing.map((repo) => {
     const branch = branches[repo.name]!;
     const found = findOpen(run, repo.worktree, branch);
     const file = descriptionFile(record.folder, repo.name);
