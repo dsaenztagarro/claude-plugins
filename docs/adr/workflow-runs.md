@@ -35,18 +35,19 @@ A round that changed nothing showed no progress, whether or not a recheck answer
 ### A run proves content against a recorded base, and a commit belongs to publish
 
 A change is its content: a worktree's content id is the tree git gives its files as they stand, committed or not, taken over a copy of the worktree's index so its own is never touched, and `run/content.mts` alone spells the git commands that take it.
-Every record of a proof names the content it ran on — a gate round, a live line's run, a check's answer, taken by the hook as the answer arrives — and whether a round moved, whether the proof is stale and whether a live line holds each compare two contents, in `rules/proof.mts`.
-A gate round on the content the round before ran on runs nothing again: it is that round's result, which moved nothing.
+Every record of a proof names the content it ran on — a gate round, a live line's run, a check's answer, taken by the hook as the answer arrives — and whether such a record holds for a content is answered by one function, `holds` in `rules/proof.mts`, for a gate round taken again, a round that moved, the proof and a live line alike; a record that names no content holds for none.
+A gate round on the content a green round before it ran on runs nothing again: it is that round's result, which moved nothing. A red one runs again, since its environment may have been mended.
+A build leg that lacks only a proof taken on other content waits for a fix leg that is due, which ends by proving again.
 The workflow reads no file, so it names the content by how many of its own gate rounds found it moved, and asks the same rule.
 
 The base is recorded once, when `worktrees` cuts the worktree: the commit it stands on, its origin's fetch and push URLs as git expands them, and its hooks path.
 No reader asks git for the base again, and every reader of the change reads from that base to a content, tree to tree — the gate's changed files, and the diff a check is handed through `run-record.mts diff` — so the base a run is measured from never moves, whatever an agent merges into the worktree.
-A file a gate step or a live command writes and the repository does not ignore is content too, and moves the run.
+A file a gate step writes and the repository does not ignore moves the content under the round: the round takes the content again after its steps, records the content it leaves, and carries a problem naming each such file and the remedy, to ignore it or make it part of the change. A file a live command writes is content too.
 
 The agents are told nothing about commits, and a plugin agent's git is refused only a push and a write to the stash: its commit, amend, reset or merge is its own business.
 Publish is the only writer of a commit.
 It refuses while the gate has not proved the worktrees' content as it stands, then writes exactly one commit per repository of that content over the recorded base, folding in whatever an agent committed, with the pull request's Conventional Commit title as its message, under the recorded hooks path; a commit the hooks refuse, or one whose files the hooks change, stops it with nothing pushed and the work left in the worktree.
-It pushes only to an origin that still fetches and pushes where the cut recorded, and renders each pull request's description from the record as it runs: the session supplies a summary, the one part the record cannot know, and nothing else.
+It pushes only to an origin that still fetches and pushes where the cut recorded, replacing what it pushed there before under a lease on the commit the record says it published, and refuses a branch someone else moved, with every local branch it moved put back; it refuses a repository whose content is its base, and renders each pull request's description from the record as it runs: the session supplies a summary, the one part the record cannot know, and nothing else.
 The ticket's previous and next pull requests are not in the description, since the record holds neither: the ticket the Sequence names carries them.
 
 ### Three legs, with a person's checkpoint between them
