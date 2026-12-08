@@ -5,8 +5,10 @@
 // rules for what an earlier pass left behind.
 import fs from 'node:fs';
 import path from 'node:path';
+import { contentOf } from './content.mts';
 import { GitFailure, fetch, git, trackOrigin } from './git.mts';
 import { Refused } from './lifecycle.mts';
+import { shellWord } from './model.mts';
 
 /**
  * A bare clone of `url` at `dest`, with a refspec that makes a fetch move `origin/*`, and fetched. With a checkout
@@ -24,6 +26,19 @@ export function ensureClone(url: string, dest: string, checkout?: string): strin
 }
 
 export interface Cut { head: string; adopted: boolean }
+
+/**
+ * The content id of the work an earlier pass's worktree at `dest` holds outside every commit, or null when there is
+ * none: the agents leave their work uncommitted, so it is on no branch, and the cut that removes the folder would lose
+ * it unless the record keeps it.
+ */
+export function heldWork(dest: string, branch: string): string | null {
+  if (!fs.existsSync(dest) || branchAt(dest) === branch) return null;
+  return git(dest, ['status', '--porcelain', '--untracked-files=all']) ? contentOf(dest) : null;
+}
+
+/** The one command that writes the files of kept work into a folder of the person's choosing. */
+export const restoreCommand = (source: string, content: string) => `git -C ${shellWord(source)} archive ${content} | tar -x -C <folder>`;
 
 /** The branch a worktree is on, or null when it is on none. */
 function branchAt(worktree: string): string | null {
@@ -45,16 +60,18 @@ export function remove(dest: string, force = false): void {
 
 /**
  * Cut `branch` from `base` into `dest`. A worktree already there is either this pass's, on `branch`, left by a
- * session that died after cutting it, and is adopted as it stands; or an earlier pass's, whose commits stay on its
- * own branch, so the folder alone goes. One holding uncommitted changes is refused with its status unless `force`.
+ * session that died after cutting it, and is adopted as it stands; or an earlier pass's. Work that pass left on no
+ * branch, which the caller kept by its content id as `held`, refuses the cut unless `force`, and both name the command
+ * that restores it; the folder then goes.
  */
-export function cut(source: string, branch: string, base: string, dest: string, force = false): Cut {
+export function cut(source: string, branch: string, base: string, dest: string, force = false, held: string | null = null): Cut {
   if (fs.existsSync(dest)) {
     if (branchAt(dest) === branch) return { head: git(dest, ['rev-parse', 'HEAD']), adopted: true };
     const status = git(dest, ['status', '--porcelain', '--untracked-files=all']);
     if (status && !force) {
-      throw new Refused(`${dest} holds uncommitted changes of an earlier pass:\n${status}\n`
-        + 'Show them to the developer; only on their word, run `worktrees` again with --force, which discards them.');
+      throw new Refused(`${dest} holds an earlier pass's work, on no branch:\n${status}\n`
+        + `${held ? `Its content is kept in the run's record as ${held}: \`${restoreCommand(source, held)}\` restores its files into a folder you choose. ` : ''}`
+        + 'Show it to the developer; only on their word, run `worktrees` again with --force, which removes the worktree.');
     }
     if (fs.realpathSync(sourceOf(dest)) !== fs.realpathSync(sourceOf(source))) {
       throw new Refused(`${dest} is not a worktree of ${source}, and is left where it is`);

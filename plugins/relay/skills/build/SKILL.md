@@ -59,7 +59,7 @@ It fetches each checkout, reads the default branch from git, cuts the worktree i
 A worktree already at `ws/<name>` is one of two things:
 
 - **This pass's**, on the branch `start` printed, when `next` said no worktree is recorded: a session died after cutting it and before `cloned`. It is kept, and the commit it stands on is recorded as the base.
-- **An earlier pass's**, on another branch: its commits stay on that branch, so the folder alone goes. One holding uncommitted changes is refused with its `git status`: show it to the developer, and run `run-record.mts worktrees <key> --force` only on their word.
+- **An earlier pass's**, on another branch. Its agents left their work on no branch, so a worktree holding any is refused with its `git status`, and the record keeps the work's content id first: the refusal names it and the one command that restores its files into a folder of your choice. Show both to the developer, and run `run-record.mts worktrees <key> --force` only on their word; it removes the worktree, and the same command still restores the work.
 
 ## 4. Each leg
 

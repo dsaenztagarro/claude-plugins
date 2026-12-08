@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { main } from '../scripts/run-record.mts';
+import { execSync } from 'node:child_process';
+import { contentOf } from '../scripts/run/content.mts';
 import { find } from '../scripts/run/record.mts';
 import { cut, ensureClone } from '../scripts/run/workspace.mts';
 import { folder, git, repository, write } from './run-fixture.mts';
@@ -96,7 +98,7 @@ test('a worktree of this pass left by a dead session is adopted, and one of an e
   expect(git(checkout, 'branch', '--list', 'relay/12')).toContain('relay/12');
 });
 
-test('an earlier pass\'s worktree holding uncommitted changes is removed only with --force', () => {
+test('an earlier pass\'s worktree holding work on no branch is removed only with --force', () => {
   const err = captured();
   const { checkout } = remote();
   const cwd = folder();
@@ -110,13 +112,38 @@ test('an earlier pass\'s worktree holding uncommitted changes is removed only wi
   expect(find(cwd, 'acme/api#12')!.branch).toBe('relay/acme-api-12-2');
   err.length = 0;
   expect(main(['worktrees', 'acme/api#12'], cwd)).toBe(1);
-  expect(err.join('')).toMatch(/uncommitted changes[\s\S]*M a\.rb[\s\S]*\?\? new\.rb[\s\S]*--force/);
+  expect(err.join('')).toMatch(/an earlier pass's work, on no branch[\s\S]*M a\.rb[\s\S]*\?\? new\.rb[\s\S]*--force/);
   expect(git(worktree, 'symbolic-ref', '--short', 'HEAD')).toBe('relay/acme-api-12');
   expect(fs.readFileSync(path.join(worktree, 'a.rb'), 'utf-8')).toBe('total = 99\n');
 
   expect(main(['worktrees', 'acme/api#12', '--force'], cwd)).toBe(0);
   expect(git(worktree, 'symbolic-ref', '--short', 'HEAD')).toBe('relay/acme-api-12-2');
   expect(fs.readFileSync(path.join(worktree, 'a.rb'), 'utf-8')).toBe('total = 1\n');
+});
+
+test('an earlier pass\'s work on no branch is kept by its content id, and the command the cut names restores it after --force', () => {
+  const err = captured();
+  const out: string[] = [];
+  (process.stdout.write as any).mockImplementation((text: unknown) => (out.push(String(text)), true));
+  const { checkout } = remote();
+  const cwd = folder();
+  expect(begin(cwd, checkout)).toBe(0);
+  expect(main(['worktrees', 'acme/api#12'], cwd)).toBe(0);
+  const worktree = path.join(find(cwd, 'acme/api#12')!.paths.ws, 'api');
+  write(worktree, { 'a.rb': 'total = 99\n', 'new.rb': 'x\n' });
+  const held = contentOf(worktree);
+
+  expect(begin(cwd, checkout)).toBe(0);
+  expect(main(['worktrees', 'acme/api#12'], cwd)).toBe(1);
+  const restore = /`(git -C .+ archive [0-9a-f]+ \| tar -x -C <folder>)`/.exec(err.join(''))?.[1];
+  expect(restore).toContain(held);
+  expect(find(cwd, 'acme/api#12')!.events.filter((e) => e.event === 'kept')).toEqual([expect.objectContaining({ repo: 'api', content: held })]);
+
+  expect(main(['worktrees', 'acme/api#12', '--force'], cwd)).toBe(0);
+  expect(out.join('')).toContain(held);
+  const back = folder();
+  execSync(restore!.replace('<folder>', back), { stdio: 'ignore' });
+  expect([fs.readFileSync(path.join(back, 'a.rb'), 'utf-8'), fs.readFileSync(path.join(back, 'new.rb'), 'utf-8')]).toEqual(['total = 99\n', 'x\n']);
 });
 
 test('a repository name that is not one plain folder name is refused at start', () => {

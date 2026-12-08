@@ -17,7 +17,7 @@ import { publish } from './run/publish.mts';
 import { FormatRefused, find, start, type Cut } from './run/record.mts';
 import { status } from './run/status.mts';
 import { view } from './run/view.mts';
-import { cut } from './run/workspace.mts';
+import { cut, heldWork, restoreCommand } from './run/workspace.mts';
 
 const USAGE = `usage: run-record.mts <command> <key> ...
   start <key> --kind story|bug [--rounds N] [--straight] [--drive <name>]
@@ -98,7 +98,10 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
         for (const [name, source] of sources) {
           fetch(source);
           const worktree = path.join(record.paths.ws, name);
-          const cutAt = cut(source, record.branch, `origin/${record.baseBranches[name] ?? defaultBranch(source)}`, worktree, rest.includes('--force'));
+          const held = heldWork(worktree, record.branch);
+          if (held) record.append('kept', { repo: name, content: held, worktree, source });
+          const cutAt = cut(source, record.branch, `origin/${record.baseBranches[name] ?? defaultBranch(source)}`, worktree, rest.includes('--force'), held);
+          if (held) out(`${name}: the earlier pass's work is kept as ${held}; \`${restoreCommand(source, held)}\` restores its files`);
           bases[name] = cutAt.head;
           cuts[name] = { origin: originOf(worktree), hooks: hooksOf(worktree) };
           out(`${name}: ${cutAt.adopted ? 'adopted' : 'cut'} ${worktree} at ${cutAt.head}`);
