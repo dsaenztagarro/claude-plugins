@@ -25,7 +25,7 @@ import { liveDigest } from '../scripts/run/rules/live.mts';
 import { ticketMerge, epicMerge, type RepoFacts, type TicketFacts, type EpicFacts } from '../scripts/run/rules/merge.mts';
 import { readiness } from '../scripts/run/rules/queue.mts';
 import { consecutiveFailures, outcomeOf, type RunFacts } from '../scripts/run/rules/stop.mts';
-import { view } from '../scripts/run/view.mts';
+import { view, view as runView } from '../scripts/run/view.mts';
 import { FINDING, buildLeg, folder, planLeg, repository, write } from './run-fixture.mts';
 import { DESIGNED, ENV, LIVE_CONTRACT, ROADMAP, audited, call, drive, fakeGh, forge, git, liveBody, publishedAt, scene, ticketRun, tracker, type Spec } from './drive-fixture.mts';
 
@@ -404,6 +404,55 @@ describe('merging a ticket', () => {
     expect(git(t.clone, 'worktree', 'list')).not.toContain(t.worktree);
     expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('merged');
     expect(merged.out).toMatch(/epic-pr/);
+  });
+
+  /** A ticket on api and web, its run cut by the drive; each round of `rounds` is written as the gate and publish would leave it. */
+  async function onTwo(rounds: { api: boolean; web: boolean }[]) {
+    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body: `${DESIGNED}\n### Repositories\n- acme/api\n- acme/web\n` }] }] });
+    const webOrigin = repository(path.join(folder(), 'web'));
+    const locate = b.deps.locate;
+    b.deps.locate = (repo) => (repo.endsWith('/web') ? { url: webOrigin } : locate(repo));
+    const t = await startTicket(b, A);
+    const heads: Record<string, string> = {};
+    rounds.forEach((changed, i) => {
+      const contents: Record<string, string> = {};
+      for (const repo of t.record.repos()) {
+        const changes = changed[repo.name as 'api' | 'web'];
+        git(repo.worktree, 'reset', '-q', '--hard', repo.base);
+        if (changes) heads[repo.name] = commit(repo.worktree, `${repo.name}-${i}.txt`);
+        contents[repo.name] = git(repo.worktree, 'rev-parse', 'HEAD^{tree}');
+      }
+      fs.mkdirSync(t.record.paths.gate, { recursive: true });
+      t.record.append('gate-ran', { round: i + 1 });
+      fs.writeFileSync(roundFile(t.record.folder, i + 1), JSON.stringify({ round: i + 1, green: true, problems: [], environment: [], contents, moved: true, changed: { api: changed.api ? ['x'] : [], web: changed.web ? ['x'] : [] }, tests: { api: [], web: [] } }));
+      for (const repo of t.record.repos()) {
+        if (changed[repo.name as 'api' | 'web']) t.record.append('published', { repo: repo.name, branch: t.record.branch, url: `https://example.test/${repo.name}`, commit: heads[repo.name], content: contents[repo.name] });
+        else t.record.append('unchanged', { repo: repo.name });
+      }
+    });
+    t.record.append('closed');
+    return { b, t, heads, origins: { api: b.s.origin, web: webOrigin } };
+  }
+
+  test('a repository unchanged at one publish and changed at the next merges its commit with the others', async () => {
+    const { b, t, heads, origins } = await onTwo([{ api: true, web: false }, { api: true, web: true }]);
+    expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('published');
+    const merged = await call(['merge', ROADMAP, A], b.s.session, b.deps);
+    expect(merged.code, merged.err).toBe(0);
+    expect(git(origins.api, 'rev-parse', t.record.baseBranches.api!)).toBe(heads.api);
+    expect(git(origins.web, 'rev-parse', t.record.baseBranches.web!)).toBe(heads.web);
+  });
+
+  test('a repository published and then back to its base is not counted as published content', async () => {
+    const { b, t, heads, origins } = await onTwo([{ api: true, web: true }, { api: true, web: false }]);
+    const view = runView(find(b.s.session, A)!);
+    expect(view.published.map((p) => p.repo)).toEqual(['api']);
+    expect(view.noChange).toEqual(['web']);
+    expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('published');
+    const tip = git(origins.web, 'rev-parse', t.record.baseBranches.web!);
+    expect((await call(['merge', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
+    expect(git(origins.api, 'rev-parse', t.record.baseBranches.api!)).toBe(heads.api);
+    expect(git(origins.web, 'rev-parse', t.record.baseBranches.web!)).toBe(tip);
   });
 
   test('a ticket whose run leaves a repository unchanged is published, and merges on the repositories it changed', async () => {

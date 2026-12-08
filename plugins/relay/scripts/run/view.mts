@@ -338,13 +338,16 @@ export function view(record: RunRecord): View {
   const developerNotes = { plan: [] as string[], findings: [] as string[] };
   for (const e of of('developer-note')) developerNotes[e.checkpoint as Checkpoint].push(e.text);
 
+  // Per repository, what the latest publish did with it: published it, or left it out as holding no change.
+  const outcomes = new Map(pass.filter((e) => e.event === 'published' || e.event === 'unchanged').map((e) => [e.repo as string, e]));
+
   return {
     key: record.key, terms, repos, ended, plan, remaining, live, launch, launches, planRefusal, planAnswered, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
     unchanged: latest?.changed ? repos.filter((r) => latest.changed![r.name]?.length === 0).map((r) => r.name) : [],
-    noChange: [...new Set(of('unchanged').map((e) => e.repo as string))],
+    noChange: [...outcomes.entries()].filter(([, e]) => e.event === 'unchanged').map(([repo]) => repo),
     committed: of('committed').map((e) => ({ repo: e.repo as string, branch: e.branch as string, commit: e.commit as string, content: e.content as string })),
-    published: [...new Map(of('published').map((e) => [e.repo as string, { repo: e.repo as string, url: e.url as string, commit: e.commit as string, content: e.content as string, draft: e.draft === true }])).values()],
+    published: [...outcomes.values()].filter((e) => e.event === 'published').map((e) => ({ repo: e.repo as string, url: e.url as string, commit: e.commit as string, content: e.content as string, draft: e.draft === true })),
     developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, questions, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
     nextLeg, waitingAt, checkpointDue, state,
   };
