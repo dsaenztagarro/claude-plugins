@@ -15,7 +15,7 @@ import { round } from '../scripts/gate.mts';
 import { decide } from '../scripts/guard.mts';
 import { main } from '../scripts/run-record.mts';
 import { contentOf } from '../scripts/run/content.mts';
-import { Refused, state } from '../scripts/run/lifecycle.mts';
+import { Refused, next, state } from '../scripts/run/lifecycle.mts';
 import { PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { description, publish, type Gh } from '../scripts/run/publish.mts';
 import { find } from '../scripts/run/record.mts';
@@ -227,6 +227,26 @@ test('a publish whose second repository\'s push failed once goes through on the 
   expect(publish(r.record, SAID, fake.gh).map((p) => [p.repo, p.opened])).toEqual([['api', true], ['web', true]]);
   for (const repo of r.record.repos()) expect(git(git(repo.worktree, 'remote', 'get-url', 'origin'), 'log', '--oneline', `${repo.base}..${r.record.branch}`).split('\n')).toHaveLength(1);
 }, 40_000);
+
+test('a remedy for a commit the hooks refuse is the sequence the record accepts', () => {
+  const r = run({ straight: true });
+  hooked(r, 'api', 'pre-commit', 'test -f approved || { echo "the total needs approved" >&2; exit 1; }');
+  planLeg(r);
+  buildLeg(r);
+  let said = '';
+  try {
+    publish(r.record, SAID, fakeGh().gh);
+  } catch (error) {
+    said = (error as Error).message;
+  }
+  expect(said).toMatch(/fix what they say in the worktree, then `gate\.mts round 12`, then do what `run-record\.mts next 12` names until it says to publish, and publish again$/);
+  write(r.worktree, { approved: 'yes\n' });
+  round(r.record);
+  expect(next(r.record)).toMatch(/^The build leg stopped before it finished|^Launch the build leg/);
+  proved(r);
+  expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
+  expect(publish(r.record, SAID, fakeGh().gh)).toEqual([expect.objectContaining({ opened: true })]);
+}, 20_000);
 
 test('a run whose content equals its base is refused before any commit, naming that there is no change', () => {
   const r = run({ straight: true });

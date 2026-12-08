@@ -15,6 +15,7 @@ import { notes, stillOpen } from './findings.mts';
 import { type Gh, findOpen, gh, open as openPullRequest } from './forge-write.mts';
 import { GitFailure, commitOver, git, head, moveBranch, originOf, parentsOf, push as pushBranch, remoteTip } from './git.mts';
 import { Refused, publicationOf, publishRefusal, pushRefusal } from './lifecycle.mts';
+import { shellWord } from './model.mts';
 import { descriptionFile, type Repo, type RunRecord } from './record.mts';
 import { status } from './status.mts';
 import { view, type View } from './view.mts';
@@ -83,6 +84,10 @@ function executable(file: string): boolean {
 const publishWrote = (v: View, repo: string, commit: string | null, content?: string): boolean =>
   commit !== null && v.committed.some((c) => c.repo === repo && c.commit === commit && (content === undefined || c.content === content));
 
+/** What a person does after a commit the hooks refused or changed, in the order the record accepts it. */
+const remedy = (record: RunRecord) =>
+  `fix what they say in the worktree, then \`gate.mts round ${shellWord(record.key)}\`, then do what \`run-record.mts next ${shellWord(record.key)}\` names until it says to publish, and publish again`;
+
 /**
  * The commit that carries a repository's proven content: the one publish wrote for it, when the branch is at it, else
  * a new one over the base, under the hooks recorded when the worktree was cut, folding in whatever an agent committed.
@@ -98,11 +103,11 @@ function oneCommit(record: RunRecord, v: View, repo: Repo, branch: string, conte
   } catch (error) {
     if (!(error instanceof GitFailure)) throw error;
     const by = COMMIT_HOOKS.some((hook) => executable(path.join(hooks, hook))) ? `${repo.name}'s hooks or git refused its commit` : `git refused ${repo.name}'s commit`;
-    throw new Refused(`${by}, so nothing is pushed and the work stays in its worktree:\n${error.message}`);
+    throw new Refused(`${by}, so nothing is pushed and the work stays in its worktree:\n${error.message}\nTo go on: ${remedy(record)}`);
   }
   if (contentAt(repo.worktree, 'HEAD') !== content) {
     moveBranch(repo.worktree, was);
-    throw new Refused(`${repo.name}'s hooks changed the files of its commit, so it is not the content the gate proved; nothing is pushed: run the gate again on the worktree as the hooks left it`);
+    throw new Refused(`${repo.name}'s hooks changed the files of its commit, so it is not the content the gate proved, and nothing is pushed. To go on: ${remedy(record)}`);
   }
   const commit = head(repo.worktree);
   record.append('committed', { repo: repo.name, branch, commit, content });
