@@ -133,8 +133,18 @@ export class RunRecord {
    * the remote after its pull request merged or closed, never collides with a later one's.
    */
   get branch(): string {
-    const slug = this.key.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '');
-    return `relay/${slug}${this.passes() > 1 ? `-${this.passes()}` : ''}`;
+    return `relay/${this.slug}${this.passes() > 1 ? `-${this.passes()}` : ''}`;
+  }
+
+  /** The key as one word of a ref's name. */
+  get slug(): string {
+    return this.key.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+
+  /** The events of the pass before the latest, or none when there is one pass. */
+  earlierPass(): Event[] {
+    const starts = this.events.flatMap((e, i) => (e.event === 'start' ? [i] : []));
+    return starts.length < 2 ? [] : this.events.slice(starts.at(-2), starts.at(-1));
   }
 
   get terms(): { kind: Kind; rounds: number; straight: boolean } {

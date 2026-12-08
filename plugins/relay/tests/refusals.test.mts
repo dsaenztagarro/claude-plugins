@@ -16,7 +16,7 @@ import { publish, type Gh } from '../scripts/run/publish.mts';
 import { find } from '../scripts/run/record.mts';
 import { dispatches } from '../scripts/run/rules/triage.mts';
 import { view } from '../scripts/run/view.mts';
-import { cut } from '../scripts/run/workspace.mts';
+import { cut, keepWork } from '../scripts/run/workspace.mts';
 import { answer, buildLeg, folder, git, launched, planLeg, repository, run, take, write, type Run } from './run-fixture.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
@@ -185,21 +185,22 @@ const CASES: { source: RegExp; name: string; check: () => void }[] = [
     },
   },
   {
-    source: /an earlier pass's work, on no branch/, name: 'an earlier pass\'s work is cut away with --force on the developer\'s word, and restored by the command named',
+    source: /an earlier pass's work beyond its base/, name: 'an earlier pass\'s work is cut away with --force on the developer\'s word, and restored by the command named',
     check: () => {
       const checkout = repository(path.join(folder(), 'checkout'));
+      const base = git(checkout, 'rev-parse', 'HEAD');
       const dest = path.join(folder(), 'ws', 'api');
-      cut(checkout, 'relay/12', 'HEAD', dest);
+      cut(checkout, 'relay/12', base, dest);
       write(dest, { 'a.rb': 'total = 99\n' });
-      const held = git(dest, 'rev-parse', 'HEAD^{tree}');
-      const text = said(() => cut(checkout, 'relay/12-2', 'HEAD', dest, false, held));
+      const kept = keepWork(checkout, dest, 'relay/12-2', base, [], 'refs/relay/kept/12/pass-1/api', 'kept')!;
+      const text = said(() => cut(checkout, 'relay/12-2', base, dest, false, kept));
       expect(text).toMatch(/only on their word, run `worktrees` again with --force/);
-      const restore = /`(git -C .+ archive [0-9a-f]+ \| tar -x -C <folder>)`/.exec(text)![1]!;
-      cut(checkout, 'relay/12-2', 'HEAD', dest, true, held);
+      const restore = /`(git -C \S+ worktree add --detach <folder> \S+)`/.exec(text)![1]!;
+      cut(checkout, 'relay/12-2', base, dest, true, kept);
       expect(git(dest, 'symbolic-ref', '--short', 'HEAD')).toBe('relay/12-2');
-      const back = folder();
+      const back = path.join(folder(), 'back');
       execSync(restore.replace('<folder>', back), { stdio: 'ignore' });
-      expect(fs.readFileSync(path.join(back, 'a.rb'), 'utf-8')).toBe('total = 1\n');
+      expect(fs.readFileSync(path.join(back, 'a.rb'), 'utf-8')).toBe('total = 99\n');
     },
   },
   {

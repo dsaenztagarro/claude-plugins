@@ -27,18 +27,32 @@ export function ensureClone(url: string, dest: string, checkout?: string): strin
 
 export interface Cut { head: string; adopted: boolean }
 
+/** Work an earlier pass left beyond its base, kept under a ref of relay's own. */
+export interface Kept { ref: string; commit: string; content: string }
+
+/** What an earlier pass's publish wrote in a repository: commits that are its own, which hold nothing to keep. */
+export interface Written { commit: string; content: string }
+
 /**
- * The content id of the work an earlier pass's worktree at `dest` holds outside every commit, or null when there is
- * none: the agents leave their work uncommitted, so it is on no branch, and the cut that removes the folder would lose
- * it unless the record keeps it.
+ * Keep whatever an earlier pass's worktree at `dest` holds beyond its recorded `base` and the commits its publish
+ * wrote, uncommitted, committed on its branch or on a detached HEAD alike, before a cut removes it: a commit of its
+ * content over the base, made without hooks since it is no publish, under `ref`, so git never prunes it. Null when the
+ * worktree is this pass's, another repository's, or holds nothing beyond its base.
  */
-export function heldWork(dest: string, branch: string): string | null {
+export function keepWork(source: string, dest: string, branch: string, base: string, wrote: Written[], ref: string, message: string): Kept | null {
   if (!fs.existsSync(dest) || branchAt(dest) === branch) return null;
-  return git(dest, ['status', '--porcelain', '--untracked-files=all']) ? contentOf(dest) : null;
+  if (fs.realpathSync(sourceOf(dest)) !== fs.realpathSync(sourceOf(source))) return null;
+  const content = contentOf(dest);
+  const head = git(dest, ['rev-parse', 'HEAD']);
+  const contents = [git(dest, ['rev-parse', `${base}^{tree}`]), ...wrote.map((w) => w.content)];
+  if (contents.includes(content) && [base, ...wrote.map((w) => w.commit)].includes(head)) return null;
+  const commit = git(dest, ['commit-tree', content, '-p', base, '-m', message]);
+  git(dest, ['update-ref', ref, commit]);
+  return { ref, commit, content };
 }
 
-/** The one command that writes the files of kept work into a folder of the person's choosing. */
-export const restoreCommand = (source: string, content: string) => `git -C ${shellWord(source)} archive ${content} | tar -x -C <folder>`;
+/** The one command that restores kept work's files, into a new folder of the person's choosing; it fails when the ref is gone. */
+export const restoreCommand = (source: string, ref: string) => `git -C ${shellWord(source)} worktree add --detach <folder> ${ref}`;
 
 /** The branch a worktree is on, or null when it is on none. */
 function branchAt(worktree: string): string | null {
@@ -60,17 +74,16 @@ export function remove(dest: string, force = false): void {
 
 /**
  * Cut `branch` from `base` into `dest`. A worktree already there is either this pass's, on `branch`, left by a
- * session that died after cutting it, and is adopted as it stands; or an earlier pass's. Work that pass left on no
- * branch, which the caller kept by its content id as `held`, refuses the cut unless `force`, and both name the command
- * that restores it; the folder then goes.
+ * session that died after cutting it, and is adopted as it stands; or an earlier pass's. Work that pass left beyond its
+ * base, which the caller kept as `kept`, refuses the cut unless `force`, and both name the command that restores it;
+ * the folder then goes.
  */
-export function cut(source: string, branch: string, base: string, dest: string, force = false, held: string | null = null): Cut {
+export function cut(source: string, branch: string, base: string, dest: string, force = false, kept: Kept | null = null): Cut {
   if (fs.existsSync(dest)) {
     if (branchAt(dest) === branch) return { head: git(dest, ['rev-parse', 'HEAD']), adopted: true };
-    const status = git(dest, ['status', '--porcelain', '--untracked-files=all']);
-    if (status && !force) {
-      throw new Refused(`${dest} holds an earlier pass's work, on no branch:\n${status}\n`
-        + `${held ? `Its content is kept in the run's record as ${held}: \`${restoreCommand(source, held)}\` restores its files into a folder you choose. ` : ''}`
+    if (kept && !force) {
+      throw new Refused(`${dest} holds an earlier pass's work beyond its base:\n${git(dest, ['status', '--porcelain', '--untracked-files=all']) || `commits up to ${git(dest, ['rev-parse', 'HEAD'])}`}\n`
+        + `It is kept under ${kept.ref}: \`${restoreCommand(source, kept.ref)}\` restores its files into a new folder you choose. `
         + 'Show it to the developer; only on their word, run `worktrees` again with --force, which removes the worktree.');
     }
     if (fs.realpathSync(sourceOf(dest)) !== fs.realpathSync(sourceOf(source))) {
