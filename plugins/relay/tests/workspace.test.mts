@@ -168,6 +168,30 @@ test('the kept work survives git gc --prune=now, and the command the cut and --f
   expect(() => restoreFrom(pass.out.join(''), path.join(folder(), 'gone'))).toThrow();
 });
 
+test('a pass abandoned before its cut does not hide the work of the pass before it from the next cut', () => {
+  const pass = leftByAPass((worktree) => write(worktree, { 'a.rb': 'total = 99\n', 'new.rb': 'x\n' }));
+  expect(main(['abandon', 'acme/api#12', 'not now'], pass.cwd)).toBe(0);
+  expect(begin(pass.cwd, pass.checkout)).toBe(0);
+  expect(main(['worktrees', 'acme/api#12'], pass.cwd)).toBe(1);
+  expect(pass.err.join('')).toMatch(/holds an earlier pass's work beyond its base/);
+  expect(main(['worktrees', 'acme/api#12', '--force'], pass.cwd)).toBe(0);
+  const back = path.join(folder(), 'back');
+  restoreFrom(pass.out.join(''), back);
+  expect(fs.readFileSync(path.join(back, 'new.rb'), 'utf-8')).toBe('x\n');
+});
+
+test('a cut refused, then more work, then another pass keeps the later work', () => {
+  const pass = leftByAPass((worktree) => write(worktree, { 'a.rb': 'total = 99\n' }));
+  expect(main(['worktrees', 'acme/api#12'], pass.cwd)).toBe(1);
+  write(pass.worktree, { 'later.rb': 'more\n' });
+  expect(begin(pass.cwd, pass.checkout)).toBe(0);
+  pass.out.length = 0;
+  expect(main(['worktrees', 'acme/api#12', '--force'], pass.cwd)).toBe(0);
+  const back = path.join(folder(), 'back');
+  restoreFrom(pass.out.join(''), back);
+  expect([fs.readFileSync(path.join(back, 'a.rb'), 'utf-8'), fs.readFileSync(path.join(back, 'later.rb'), 'utf-8')]).toEqual(['total = 99\n', 'more\n']);
+});
+
 test('an earlier pass\'s worktree holding nothing beyond its base is removed with nothing kept', () => {
   const pass = leftByAPass(() => {});
   expect(main(['worktrees', 'acme/api#12'], pass.cwd)).toBe(0);

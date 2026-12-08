@@ -34,21 +34,38 @@ export interface Kept { ref: string; commit: string; content: string }
 export interface Written { commit: string; content: string }
 
 /**
- * Keep whatever an earlier pass's worktree at `dest` holds beyond its recorded `base` and the commits its publish
- * wrote, uncommitted, committed on its branch or on a detached HEAD alike, before a cut removes it: a commit of its
- * content over the base, made without hooks since it is no publish, under `ref`, so git never prunes it. Null when the
- * worktree is this pass's, another repository's, or holds nothing beyond its base.
+ * Keep whatever an earlier pass's worktree at `dest` holds beyond the latest `base` any pass recorded for it and the
+ * commits publish wrote there, uncommitted, committed on its branch or on a detached HEAD alike, before a cut removes
+ * it: a commit of its content over the base, made without hooks since it is no publish, under a ref below `refs`
+ * named by that commit, so git never prunes it and a later keep never overwrites an earlier one; work already kept
+ * under a ref still there is answered with it. With no base recorded, anything the worktree holds is work, kept over
+ * its HEAD. Null when the worktree is this pass's, another repository's, or holds nothing beyond its base.
  */
-export function keepWork(source: string, dest: string, branch: string, base: string, wrote: Written[], ref: string, message: string): Kept | null {
+export function keepWork(source: string, dest: string, branch: string, base: string | null, wrote: Written[], kept: Kept[], refs: string, message: string): Kept | null {
   if (!fs.existsSync(dest) || branchAt(dest) === branch) return null;
   if (fs.realpathSync(sourceOf(dest)) !== fs.realpathSync(sourceOf(source))) return null;
   const content = contentOf(dest);
   const head = git(dest, ['rev-parse', 'HEAD']);
-  const contents = [git(dest, ['rev-parse', `${base}^{tree}`]), ...wrote.map((w) => w.content)];
-  if (contents.includes(content) && [base, ...wrote.map((w) => w.commit)].includes(head)) return null;
-  const commit = git(dest, ['commit-tree', content, '-p', base, '-m', message]);
+  if (base !== null) {
+    const contents = [git(dest, ['rev-parse', `${base}^{tree}`]), ...wrote.map((w) => w.content)];
+    if (contents.includes(content) && [base, ...wrote.map((w) => w.commit)].includes(head)) return null;
+  }
+  const already = kept.findLast((k) => k.content === content && refHolds(dest, k.ref, k.commit));
+  if (already) return already;
+  const commit = git(dest, ['commit-tree', content, '-p', base ?? head, '-m', message]);
+  const ref = `${refs}/${commit}`;
   git(dest, ['update-ref', ref, commit]);
   return { ref, commit, content };
+}
+
+/** Whether a ref is still at the commit it was given. */
+function refHolds(dest: string, ref: string, commit: string): boolean {
+  try {
+    return git(dest, ['rev-parse', '--verify', '-q', ref]) === commit;
+  } catch (error) {
+    if (error instanceof GitFailure) return false;
+    throw error;
+  }
 }
 
 /** The one command that restores kept work's files, into a new folder of the person's choosing; it fails when the ref is gone. */

@@ -98,11 +98,9 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
         for (const [name, source] of sources) {
           fetch(source);
           const worktree = path.join(record.paths.ws, name);
-          const earlier = record.earlierPass();
-          const base = earlier.findLast((e) => e.event === 'cloned')?.bases?.[name];
-          const wrote = earlier.filter((e) => e.event === 'committed' && e.repo === name).map((e) => ({ commit: e.commit as string, content: e.content as string }));
-          const kept = base ? keepWork(source, worktree, record.branch, base, wrote, `refs/relay/kept/${record.slug}/pass-${record.passes() - 1}/${name}`, `relay: what pass ${record.passes() - 1} of ${record.key} left in ${name}`) : null;
-          if (kept) record.append('kept', { repo: name, ...kept, worktree, source });
+          const { base, wrote, kept: before } = record.history(name);
+          const kept = keepWork(source, worktree, record.branch, base, wrote, before, `refs/relay/kept/${record.slug}/${name}`, `relay: what an earlier pass of ${record.key} left in ${name}`);
+          if (kept && !before.some((k) => k.ref === kept.ref)) record.append('kept', { repo: name, ...kept, worktree, source });
           const cutAt = cut(source, record.branch, `origin/${record.baseBranches[name] ?? defaultBranch(source)}`, worktree, rest.includes('--force'), kept);
           if (kept) out(`${name}: the earlier pass's work is kept under ${kept.ref}; \`${restoreCommand(source, kept.ref)}\` restores its files`);
           bases[name] = cutAt.head;

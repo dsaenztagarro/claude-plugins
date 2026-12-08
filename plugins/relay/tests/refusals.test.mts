@@ -192,7 +192,7 @@ const CASES: { source: RegExp; name: string; check: () => void }[] = [
       const dest = path.join(folder(), 'ws', 'api');
       cut(checkout, 'relay/12', base, dest);
       write(dest, { 'a.rb': 'total = 99\n' });
-      const kept = keepWork(checkout, dest, 'relay/12-2', base, [], 'refs/relay/kept/12/pass-1/api', 'kept')!;
+      const kept = keepWork(checkout, dest, 'relay/12-2', base, [], [], 'refs/relay/kept/12/api', 'kept')!;
       const text = said(() => cut(checkout, 'relay/12-2', base, dest, false, kept));
       expect(text).toMatch(/only on their word, run `worktrees` again with --force/);
       const restore = /`(git -C \S+ worktree add --detach <folder> \S+)`/.exec(text)![1]!;

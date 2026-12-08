@@ -141,10 +141,15 @@ export class RunRecord {
     return this.key.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '');
   }
 
-  /** The events of the pass before the latest, or none when there is one pass. */
-  earlierPass(): Event[] {
-    const starts = this.events.flatMap((e, i) => (e.event === 'start' ? [i] : []));
-    return starts.length < 2 ? [] : this.events.slice(starts.at(-2), starts.at(-1));
+  /**
+   * What the whole record holds of a repository's worktree folder, every pass alike: the latest base any pass recorded
+   * for it, or null when none did, every commit publish wrote in it, and every work kept from it.
+   */
+  history(name: string): { base: string | null; wrote: { commit: string; content: string }[]; kept: { ref: string; commit: string; content: string }[] } {
+    const base = this.events.findLast((e) => e.event === 'cloned' && typeof e.bases?.[name] === 'string')?.bases[name] ?? null;
+    const wrote = this.events.filter((e) => e.event === 'committed' && e.repo === name).map((e) => ({ commit: e.commit as string, content: e.content as string }));
+    const kept = this.events.filter((e) => e.event === 'kept' && e.repo === name).map((e) => ({ ref: e.ref as string, commit: e.commit as string, content: e.content as string }));
+    return { base, wrote, kept };
   }
 
   get terms(): { kind: Kind; rounds: number; straight: boolean } {
