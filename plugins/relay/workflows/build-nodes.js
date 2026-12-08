@@ -242,8 +242,11 @@ async function recheck2(l, node, round, handed2) {
 }
 
 // ../../scripts/run/rules/proof.mts
-var sameContent = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((repo) => a[repo] === b[repo]);
-var proofStale = (provedOn, gatedOn) => provedOn !== null && gatedOn !== null && !sameContent(provedOn, gatedOn);
+function holds(ranOn, now) {
+  if (!ranOn || !now) return false;
+  const repos = Object.keys(ranOn);
+  return repos.length === Object.keys(now).length && repos.every((repo) => ranOn[repo] === now[repo]);
+}
 
 // ../../scripts/run/answer-contract.mts
 var text2 = (description) => ({ type: "string", description });
@@ -459,11 +462,11 @@ async function fixRounds(l) {
   }
 }
 async function proveAgain(l) {
-  if (!proofStale(LAUNCHED_ON, l.content)) return;
+  if (holds(LAUNCHED_ON, l.content)) return;
   await verdicts(l, await check2(l, dispatches("prove", l.repos).map((d) => ({ node: "prove", ...d }))), 2);
 }
 async function liveAgain(l) {
-  if (!l.args.live.length || !proofStale(LAUNCHED_ON, l.content)) return;
+  if (!l.args.live.length || holds(LAUNCHED_ON, l.content)) return;
   await check2(l, dispatches("live", l.repos, void 0, true).map((d) => ({ node: "live", ...d })));
 }
 

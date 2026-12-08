@@ -15,6 +15,7 @@ import { Refused, args, checkpoint, checkpointDue, closeProblems, decide as deci
 import { contentOf } from '../scripts/run/content.mts';
 import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
 import { CHECK_NODES } from '../scripts/run/model.mts';
+import { view } from '../scripts/run/view.mts';
 import { labelOf } from '../scripts/run/labels.mts';
 import { dispatches } from '../scripts/run/rules/triage.mts';
 import { gate as gatePrompt } from '../workflows/src/prompts.mts';
@@ -377,7 +378,9 @@ describe('closing', () => {
     answer(r, launch, labelOf('fix', { node: 'verify', round: 1 }), 'fixer', { summary: 'tried' });
     answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
     take(r);
-    expect(nextLeg(r.record)).toBeNull();
+    expect(view(r.record).gateToFix).toBe(false);
+    expect(nextLeg(r.record)).toBe('build');
+    expect(view(r.record).remaining.checks).toEqual(['check:prove:prover:all']);
   });
 
   test('a gate fix round no gate round followed is not one that moved nothing', () => {
@@ -402,8 +405,37 @@ describe('closing', () => {
     write(r.worktree, { broken: '' });
     git(r.worktree, 'add', 'broken');
     round(r.record);
+    const proving = launched(r);
+    for (const d of dispatches('prove', ['api'])) answer(r, proving, labelOf('check', { node: 'prove', ...d }), d.agent, { findings: [] });
+    take(r);
     expect(closeProblems(r.record, '', held(r.worktree))).toEqual(['the gate is red and not named under Still open: api check']);
     expect(closeProblems(r.record, '- gate: api check is red on the change', held(r.worktree))).toEqual([]);
+  });
+
+  test('a proof answered on other content than the gate last ran on, or on no recorded content, is taken again', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    buildLeg(r);
+    expect(view(r.record).finished('prove')).toBe(true);
+    write(r.worktree, { 'a.rb': 'total = 3\n' });
+    round(r.record);
+    expect(view(r.record).finished('prove')).toBe(false);
+    expect(nextLeg(r.record)).toBe('build');
+
+    const unnamed = run({ straight: true });
+    planLeg(unnamed);
+    const launch = launched(unnamed);
+    answer(unnamed, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer');
+    write(unnamed.worktree, { 'a.rb': 'total = 2\n' });
+    answer(unnamed, launch, labelOf('gate', { round: round(unnamed.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
+    for (const node of CHECK_NODES) for (const d of dispatches(node, ['api'])) {
+      const label = labelOf('check', { node, ...d });
+      if (node === 'prove') unnamed.record.append('answer', { agentType: `relay:${d.agent}`, output: { label, launch: launch.launch, findings: [] } });
+      else answer(unnamed, launch, label, d.agent, { findings: [] });
+    }
+    take(unnamed);
+    expect(view(unnamed.record).finished('review')).toBe(true);
+    expect(view(unnamed.record).finished('prove')).toBe(false);
   });
 
   test('a round of an earlier pass does not close a later one', () => {
@@ -437,7 +469,7 @@ describe('closing', () => {
     expect(closeProblems(r.record, '', held(r.worktree))).toEqual([]);
     write(r.worktree, { 'helper.rb': 'HELP = 1\n' });
     expect(closeProblems(r.record, '', held(r.worktree))).toEqual(['the gate has not run to its end on the worktrees\' content: `gate.mts round 12`']);
-    round(r.record);
+    fs.rmSync(`${r.worktree}/helper.rb`);
     expect(closeProblems(r.record, '', held(r.worktree))).toEqual([]);
   });
 

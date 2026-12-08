@@ -2,7 +2,7 @@
 // while the rules give the node one; and the proof taken again once a fix
 // round moved the content the prover answered on.
 import { CHECK_NODES } from '../../scripts/run/model.mts';
-import { proofStale } from '../../scripts/run/rules/proof.mts';
+import { holds } from '../../scripts/run/rules/proof.mts';
 import { nodeMayFix, progressOf } from '../../scripts/run/rules/rounds.mts';
 import { dispatches } from '../../scripts/run/rules/triage.mts';
 import { check, recheck, verdicts } from './check.mts';
@@ -29,12 +29,12 @@ export async function fixRounds(l: Launch): Promise<void> {
 
 /** The prover asked again, and its new findings verified, when a fix round of this launch moved the content: a fix leg starts only once a proof answered. */
 export async function proveAgain(l: Launch): Promise<void> {
-  if (!proofStale(LAUNCHED_ON, l.content)) return;
+  if (holds(LAUNCHED_ON, l.content)) return;
   await verdicts(l, await check(l, dispatches('prove', l.repos).map((d) => ({ node: 'prove' as const, ...d }))), 2);
 }
 
 /** The live lines run again when a fix round of this launch moved the content, since a run on the earlier content no longer counts. */
 export async function liveAgain(l: Launch): Promise<void> {
-  if (!l.args.live.length || !proofStale(LAUNCHED_ON, l.content)) return;
+  if (!l.args.live.length || holds(LAUNCHED_ON, l.content)) return;
   await check(l, dispatches('live', l.repos, undefined, true).map((d) => ({ node: 'live' as const, ...d })));
 }

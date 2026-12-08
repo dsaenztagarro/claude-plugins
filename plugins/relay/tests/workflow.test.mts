@@ -283,8 +283,6 @@ describe('across launches', () => {
     await leg(r, world(r, { check: reviewed }));
     const cut = await leg(r, world(r, { recheck: () => null }));
     expect(cut.result.stopped).toBe('the rechecks did not all finish');
-    expect(view(r.record).nextLeg).toBe('build');
-    await leg(r, world(r));
     expect(view(r.record).nextLeg).toBe('fix');
     const resumed = await leg(r, world(r));
     expect(labels(resumed.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:review:2']);

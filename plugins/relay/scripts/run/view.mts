@@ -16,7 +16,7 @@ import { fixable as isFixable } from './rules/blocking.mts';
 import { checkpointAfter } from './rules/checkpoint.mts';
 import { dispatches, triageOf, type Triage } from './rules/triage.mts';
 import { complete as legComplete, gateRemains, remainingNodes, remainingOf, triageFor, type Remaining as RemainingOf } from './rules/remaining.mts';
-import { proofStale } from './rules/proof.mts';
+import { holds } from './rules/proof.mts';
 import { redOnChange } from './rules/fault.mts';
 import { lineState, type Fault, type LineState, type LiveLine, type LiveRun } from './rules/live.mts';
 import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type LastRound, type RoundFacts } from './rules/rounds.mts';
@@ -243,10 +243,12 @@ export function view(record: RunRecord): View {
     pass.findLastIndex((a, index) => index < at(ingested) && a.event === 'answer' && a.output?.label === label);
   // A gate round or a check counts for the change only after the last step of it arrived.
   const changed = Math.max(-1, ...of('step-done').map((e) => answeredAt(labelOf('implement', { step: e.step, agent: e.agent, repo: e.repo }), e)));
-  const checked = of('checked').filter((e) => {
+  const answeredChecks = of('checked').filter((e) => {
     const answered = answeredAt(labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }), e);
-    return answered > changed && !(e.node === 'prove' && proofStale(e.content ?? null, latest?.contents ?? null)) && !(e.node === 'live' && !live.settled);
+    return answered > changed && !(e.node === 'live' && !live.settled);
   });
+  // A proof counts only on the content the gate last ran on; one on any other content, or on none recorded, is taken again.
+  const checked = answeredChecks.filter((e) => e.node !== 'prove' || holds(e.content, latest?.contents));
   const steps: number[] = plan ? plan.steps.map((_: unknown, i: number) => i).filter((i: number) => !done.has(i)) : [];
   const implemented = plan !== null && plan.steps.length > 0 && steps.length === 0;
   const gated = implemented && rounds.some((r) => r.at > changed);
@@ -260,21 +262,25 @@ export function view(record: RunRecord): View {
     if (isCheckNode(node)) return dispatches(node, repoNames, triage, liveLines.length > 0).every((d) => checked.some((e) => e.node === node && e.agent === d.agent && e.repo === d.repo));
     return false;
   };
-  const remaining = remainingOf({
+  const remainingAfter = (answered: Event[]) => remainingOf({
     steps,
     gatedSinceChange: gated,
     needed: CHECK_NODES.flatMap((node) => dispatches(node, repoNames, triage, liveLines.length > 0).map((d) => labelOf('check', { node, ...d }))),
-    answered: new Set(checked.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }))),
+    answered: new Set(answered.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }))),
     findings,
   });
+  const remaining = remainingAfter(checked);
   const complete = (leg: Leg) => legComplete(leg, plan !== null, remaining);
+  /** The build leg lacks only a proof taken on other content: a fix leg due first ends by proving again. */
+  const lacksOnlyTheProof = !complete('build') && legComplete('build', plan !== null, remainingAfter(answeredChecks));
 
   const red = redOnChange(latest);
   const gateToFix = latest !== null && gateMayFix(red, roundFacts(GATE_LOOP), terms.rounds);
   const nodesToFix = CHECK_NODES.filter((node) => nodeMayFix(fixable(node).length > 0, roundFacts(node), terms.rounds));
   const stop = (loop: string) => stopOf(loop === GATE_LOOP ? red : fixable(loop).length > 0, roundFacts(loop), terms.rounds);
   const replan = at(last('developer-note', (e) => e.checkpoint === 'plan')) > at(planned);
-  const nextLeg: Leg | null = !planned || replan ? 'plan' : !complete('build') ? 'build' : gateToFix || nodesToFix.length ? 'fix' : null;
+  const fixDue = gateToFix || nodesToFix.length > 0;
+  const nextLeg: Leg | null = !planned || replan ? 'plan' : fixDue && lacksOnlyTheProof ? 'fix' : !complete('build') ? 'build' : fixDue ? 'fix' : null;
 
   const printed = last('launch');
   const since = at(printed);

@@ -14,7 +14,7 @@ import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWo
 import type { RunRecord } from './record.mts';
 import { heldByDrive } from './rules/checkpoint.mts';
 import { lineDigests, liveDigest, type LiveLine } from './rules/live.mts';
-import { sameContent } from './rules/proof.mts';
+import { holds } from './rules/proof.mts';
 import { publication, type Publication } from './rules/publication.mts';
 import { GATE_LOOP, NO_ROUND, roundsLeftOf } from './rules/rounds.mts';
 import { remainingNodes, view, type Finding, type GateRound, type State } from './view.mts';
@@ -162,7 +162,7 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
 /** Whether the pass's latest gate round ran on the content each worktree holds now. */
 export function gateOnContent(record: RunRecord, contents: Record<string, string>): boolean {
   const last = view(record).latest;
-  return last !== null && sameContent(last.contents ?? {}, contents);
+  return holds(last?.contents, contents);
 }
 
 /** How the run publishes with its worktrees holding `contents`: ready, as a draft, or not yet. */
@@ -250,7 +250,7 @@ export function next(record: RunRecord): string {
   if (last && !last.ingested && !last.started) return `Launch ${last.event.id} (${last.event.leg}) was printed and never started: \`run-record.mts args ${shellWord(record.key)}\` prints its arguments again; start ${call} with them.`;
   if (last && !last.ingested) return `Launch ${last.event.id} (${last.event.leg}) is not ingested: \`run-record.mts ingest ${shellWord(record.key)}\`.`;
   if (v.checkpointDue && refused) return `${refused} The plan checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} plan\`, then ${afterCheckpoint(record)}.`;
-  if (last && !v.complete(last.event.leg)) return `The ${last.event.leg} leg stopped before it finished: launch it again, starting ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`;
+  if (last && !v.complete(last.event.leg) && v.nextLeg === last.event.leg) return `The ${last.event.leg} leg stopped before it finished: launch it again, starting ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`;
   if (!v.repos.length) return `No worktree is recorded: \`run-record.mts worktrees ${shellWord(record.key)}\` cuts one per repository, on branch ${record.branch}.`;
   const noBrief = missingBrief(record);
   if (!last && noBrief) return `${noBrief[0]!.toUpperCase()}${noBrief.slice(1)}.`;

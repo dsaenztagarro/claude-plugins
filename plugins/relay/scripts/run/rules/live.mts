@@ -20,7 +20,7 @@
 // The workflow reads no file and takes none of this: the record and the
 // workflow's hooks ask it. It imports only the hash.
 import crypto from 'node:crypto';
-import { sameContent } from './proof.mts';
+import { holds } from './proof.mts';
 
 export type Access = 'read' | 'write';
 
@@ -64,7 +64,7 @@ export function matchesOracle(line: Pick<LiveLine, 'run' | 'expect'>, run: Pick<
 
 /** Where a line stands: only a run made on `now`, what the gate last ran on, counts, and only its output decides. */
 export function lineState(line: Pick<LiveLine, 'run' | 'expect'>, run: LiveRun | null, ranOn: Record<string, string> | null, now: Record<string, string> | null): LineState {
-  if (!run || !ranOn || !now || !sameContent(ranOn, now)) return 'none';
+  if (!run || !holds(ranOn, now)) return 'none';
   if (run.fault) return 'environment';
   return matchesOracle(line, run) ? 'green' : 'red';
 }

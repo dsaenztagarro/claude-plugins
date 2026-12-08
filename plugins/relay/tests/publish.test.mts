@@ -20,7 +20,9 @@ import { PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { description, publish, type Gh } from '../scripts/run/publish.mts';
 import { find } from '../scripts/run/record.mts';
 import { status } from '../scripts/run/status.mts';
-import { FINDING, buildLeg, folder, git, planLeg, repository, run, write, type Run } from './run-fixture.mts';
+import { FINDING, answer, buildLeg, folder, git, launched, planLeg, repository, run, take, write, type Run } from './run-fixture.mts';
+import { labelOf } from '../scripts/run/labels.mts';
+import { dispatches } from '../scripts/run/rules/triage.mts';
 import { SESSION, leg, world, type Answerer } from './workflow-harness.mts';
 
 /** A fake `gh` that answers `pr list` from the pull requests it opened, keeps each body it was handed, and records every call. */
@@ -43,6 +45,12 @@ function fakeGh() {
 const origin = (r: Run) => git(r.worktree, 'remote', 'get-url', 'origin');
 const pushed = (r: Run) => git(origin(r), 'for-each-ref', '--format=%(objectname)', `refs/heads/${r.record.branch}`);
 const SAID = { title: 'feat: total', summary: 'Totals the cart.' };
+/** The prover answers again on the content as it stands, as the build leg a stale proof sends the run back to does. */
+function proved(r: Run): void {
+  const launch = launched(r);
+  for (const d of dispatches('prove', ['api'])) answer(r, launch, labelOf('check', { node: 'prove', ...d }), d.agent, { findings: [] });
+  take(r);
+}
 const created = (calls: string[][]) => calls.filter((c) => c[1] === 'create').map((c) => c.filter((_, i) => c[i - 1] !== '--body-file'));
 
 test('a run\'s branches are pushed and its pull requests opened only through the record\'s publish', () => {
@@ -79,6 +87,7 @@ test('whatever an agent commits, publish hands on one commit over the commit the
   git(r.worktree, 'add', 'c.rb');
   write(r.worktree, { 'd.rb': 'd = 1\n' });
   round(r.record);
+  proved(r);
   const proven = contentOf(r.worktree);
 
   const [published] = publish(r.record, SAID, fakeGh().gh);
@@ -99,6 +108,7 @@ test('publish refuses a worktree whose content the gate did not prove', () => {
   expect(() => publish(r.record, SAID, gh)).toThrow(/may not be published yet: the gate has not run on the worktrees' content as it stands/);
   expect([pushed(r), calls, git(r.worktree, 'rev-parse', 'HEAD')]).toEqual(['', [], before]);
   round(r.record);
+  proved(r);
   expect(publish(r.record, SAID, gh)).toEqual([expect.objectContaining({ opened: true })]);
 }, 20_000);
 
@@ -174,6 +184,7 @@ test('a gate red with a fix round left holds the push, and once its rounds are s
     buildLeg(r);
     write(r.worktree, { broken: '' });
     round(r.record);
+    if (!rounds) proved(r);
     return r;
   };
   const waiting = redRun(1);

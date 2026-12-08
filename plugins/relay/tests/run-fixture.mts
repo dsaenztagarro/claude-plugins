@@ -9,6 +9,7 @@ import { ingest, type Ingested, type Workflow } from '../scripts/run/ingest.mts'
 import { args } from '../scripts/run/lifecycle.mts';
 import { CHECK_NODES, PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { labelOf, placeOf } from '../scripts/run/labels.mts';
+import { contents } from '../scripts/run/content.mts';
 import { hooksOf, originOf } from '../scripts/run/git.mts';
 import { start, type RunRecord, type Start } from '../scripts/run/record.mts';
 import { dispatches, notNeeded, triageOf } from '../scripts/run/rules/triage.mts';
@@ -69,9 +70,10 @@ export function launched(r: Run): Record<string, any> {
   return printed;
 }
 
-/** An agent's answer as the hook records it. */
+/** An agent's answer as the hook records it: a check's with the content its worktrees hold as it arrives. */
 export function answer(r: Run, launch: Record<string, any>, label: string, agent: string, output: Record<string, unknown> = {}): void {
-  r.record.append('answer', { agentType: `${PLUGIN}:${agent}`, output: { label, launch: launch.launch, ...output } });
+  const content = label.startsWith('check:') ? { content: contents(r.record.repos()) } : {};
+  r.record.append('answer', { agentType: `${PLUGIN}:${agent}`, output: { label, launch: launch.launch, ...output }, ...content });
 }
 
 export const take = (r: Run): Ingested => ingest(r.record, r.workflow);

@@ -19,7 +19,7 @@ import { design } from './resolver.mts';
 import { GitFailure, git } from './run/git.mts';
 import { changedFiles, contentAt, contents as contentsOf } from './run/content.mts';
 import { FormatRefused, baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
-import { sameContent } from './run/rules/proof.mts';
+import { holds } from './run/rules/proof.mts';
 import { byConvention, notNeeded, triageOf } from './run/rules/triage.mts';
 import { sideOf } from './run/rules/fault.mts';
 import { gateResult } from './run/view.mts';
@@ -111,10 +111,10 @@ export function round(record: RunRecord): Round {
   const contents = contentsOf(record.repos());
   const before = record.last('gate-ran');
   const ran = before && gateResult(record, before.round);
-  if (ran?.green && sameContent(ran.contents ?? {}, contents)) {
+  if (ran?.green && holds(ran.contents, contents)) {
     return written(record, { ...(ran as Round), round: number, moved: false, same: ran.same ?? ran.round });
   }
-  const moved = record.repos().some((repo) => (ran?.contents?.[repo.name] ?? contentAt(repo.worktree, repo.base)) !== contents[repo.name]);
+  const moved = !holds(ran?.contents ?? Object.fromEntries(record.repos().map((repo) => [repo.name, contentAt(repo.worktree, repo.base)])), contents);
   const result: Round = { round: number, contents, green: true, problems: [], environment: [], steps: [], moved, changed: {}, tests: {} };
   for (const repo of record.repos()) {
     const { contract, problems } = contractAt(repo);
