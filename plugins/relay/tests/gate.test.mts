@@ -137,6 +137,15 @@ describe('a round', () => {
     expect(again.same).toBeUndefined();
   });
 
+  test('a gate step that writes a file the repository does not ignore is a problem naming it, on the content the round leaves', () => {
+    const r = run({}, { 'relay.json': JSON.stringify({ version: 1, steps: { check: 'echo ran > report.txt' } }) });
+    write(r.worktree, { 'a.rb': 'total = 2\n' });
+    const first = round(r.record);
+    expect(first).toMatchObject({ green: false, contents: { api: contentOf(r.worktree) }, problems: [{ repo: 'api', step: 'wrote' }] });
+    expect(fs.readFileSync(first.problems[0]!.log, 'utf-8')).toMatch(/report\.txt[\s\S]*\.gitignore/);
+    expect(round(r.record)).toMatchObject({ green: true, moved: false, problems: [] });
+  });
+
   test('a step after a red one does not run', () => {
     const r = run({}, { 'relay.json': JSON.stringify({ version: 1, steps: { install: 'false', check: 'true', test: 'true' } }) });
     expect(round(r.record).steps.map((s) => s.step)).toEqual(['install']);

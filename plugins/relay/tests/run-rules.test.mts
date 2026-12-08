@@ -78,6 +78,10 @@ describe('fault.mts', () => {
     expect(sideOf({ contract: true, onBase: () => false })).toBe('problems');
   });
 
+  test('a file the change\'s own steps wrote and the repository does not ignore is a problem of the change', () => {
+    expect(sideOf({ wrote: true })).toBe('problems');
+  });
+
   test('a round is red on the change only by a problem of the change\'s own', () => {
     expect(redOnChange({ problems: [{}] })).toBe(true);
     expect(redOnChange({ problems: [] })).toBe(false);

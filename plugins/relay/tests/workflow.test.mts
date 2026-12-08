@@ -479,3 +479,15 @@ describe('the agents', () => {
     expect(naming).toEqual([]);
   });
 });
+
+describe('a gate step that writes a file', () => {
+  test('a run whose gate step writes a file the repository does not ignore ends, its prover asked once', async () => {
+    for (const rounds of [0, 2]) {
+      const r = started({ straight: true, rounds }, { 'relay.json': JSON.stringify({ version: 1, steps: { check: 'echo ran > report.txt' } }) });
+      const asked: string[] = [];
+      for (let launch = 0; launch < 4 && state(r.record) !== 'finished'; launch++) asked.push(...labels((await leg(r, world(r))).calls).filter((l) => l.startsWith('check:prove')));
+      expect(state(r.record), `rounds ${rounds}`).toBe('finished');
+      expect(asked, `rounds ${rounds}`).toEqual(['check:prove:prover:all']);
+    }
+  }, 60_000);
+});

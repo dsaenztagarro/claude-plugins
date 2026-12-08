@@ -8,6 +8,11 @@
 // is that round's result, which moved nothing. A red one runs again, since
 // its environment may have been mended.
 //
+// The round's content is taken again after its steps: a file a step wrote
+// that the repository does not ignore moved it, and is a problem naming that
+// file, on the content the round leaves, so a proof taken after the round
+// holds for it.
+//
 // The contract is read at the base, so a change cannot edit its own gate.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +22,7 @@ import { CONTRACT_FILE, STARTER, matches, plan, read, type Contract, type Planne
 import { probe } from './live.mts';
 import { design } from './resolver.mts';
 import { GitFailure, git } from './run/git.mts';
-import { changedFiles, contentAt, contents as contentsOf } from './run/content.mts';
+import { changedFiles, contentAt, contents as contentsOf, diffOf } from './run/content.mts';
 import { FormatRefused, baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
 import { holds } from './run/rules/proof.mts';
 import { byConvention, notNeeded, triageOf } from './run/rules/triage.mts';
@@ -131,6 +136,16 @@ export function round(record: RunRecord): Round {
     const red = ran.at(-1);
     if (!red || red.exit === 0) continue;
     result[sideOf({ contract: true, onBase: () => redOnBase(record, number, repo, steps.slice(0, ran.length)) })].push(red);
+  }
+  result.contents = contentsOf(record.repos());
+  for (const repo of record.repos()) {
+    if (holds({ [repo.name]: contents[repo.name]! }, { [repo.name]: result.contents[repo.name]! })) continue;
+    const files = diffOf(repo.worktree, contents[repo.name]!, result.contents[repo.name]!, true).split('\n').filter(Boolean);
+    const log = stepLog(record.folder, number, `${repo.name}.wrote`);
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(log, `The gate's steps wrote files ${repo.name} does not ignore, so its content moved under the round:\n${files.map((f) => `- ${f}`).join('\n')}\n`
+      + 'Ignore each in the repository\'s .gitignore, or make it part of the change, then run the round again.\n');
+    result[sideOf({ wrote: true })].push({ repo: repo.name, step: 'wrote', command: files.join(' '), exit: 1, seconds: 0, log });
   }
   result.green = !result.problems.length && !result.environment.length;
   return written(record, result);
