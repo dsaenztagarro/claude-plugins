@@ -12,7 +12,7 @@ import path from 'node:path';
 import { contentAt, contents } from './content.mts';
 import { holds } from './rules/proof.mts';
 import { notes, stillOpen } from './findings.mts';
-import { type Gh, findOpen, gh, open as openPullRequest } from './forge-write.mts';
+import { type Gh, describe, findOpen, gh, isDraft, open as openPullRequest, setDraft } from './forge-write.mts';
 import { GitFailure, commitIn, originOf, push as pushBranch, remoteTip } from './git.mts';
 import { Refused, publicationOf, publishRefusal, pushRefusal } from './lifecycle.mts';
 import { shellWord } from './model.mts';
@@ -158,6 +158,12 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
     const file = descriptionFile(record.folder, repo.name);
     fs.writeFileSync(file, description(record, repo.name, publishing.summary));
     const url = found || openPullRequest(run, repo.worktree, { branch, title: publishing.title, bodyFile: file, base: record.baseBranches[repo.name], draft });
+    if (found) {
+      // A pull request already open shows what the record renders now: this round's description and draft state.
+      describe(run, repo.worktree, found, file);
+      const held = v.published.find((p) => p.url === found)?.draft ?? isDraft(run, repo.worktree, found);
+      if (held !== draft) setDraft(run, repo.worktree, found, draft);
+    }
     record.append('published', { repo: repo.name, branch, url, commit: commits[repo.name], content: now[repo.name], ...(draft ? { draft } : {}) });
     return { repo: repo.name, branch, url, opened: !found, commit: commits[repo.name]!, ...(draft ? { draft } : {}) };
   });

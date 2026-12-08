@@ -26,22 +26,31 @@ import { labelOf } from '../scripts/run/labels.mts';
 import { dispatches } from '../scripts/run/rules/triage.mts';
 import { SESSION, leg, world, type Answerer } from './workflow-harness.mts';
 
-/** A fake `gh` that answers `pr list` from the pull requests it opened, keeps each body it was handed, and records every call. */
+/**
+ * A fake `gh` that answers `pr list` from the pull requests it opened, keeps each body it was handed, holds each pull
+ * request's body and draft state as an edit or a ready leaves it, and records every call.
+ */
 function fakeGh(down = { create: false }) {
   const calls: string[][] = [];
   const bodies: string[] = [];
   const opened = new Map<string, string>();
+  const held = new Map<string, { body: string; draft: boolean }>();
+  const bodyOf = (args: string[]) => fs.readFileSync(args[args.indexOf('--body-file') + 1]!, 'utf-8');
   const gh: Gh = (args, cwd) => {
     calls.push(args);
+    if (args[1] === 'edit') return void held.set(args[2]!, { ...held.get(args[2]!)!, body: bodyOf(args) }) ?? '';
+    if (args[1] === 'ready') return void held.set(args[2]!, { ...held.get(args[2]!)!, draft: args.includes('--undo') }) ?? '';
+    if (args[1] === 'view') return String(held.get(args[2]!)!.draft);
     const branch = args[args.indexOf('--head') + 1]!;
     if (args[1] === 'list') return opened.get(`${cwd} ${branch}`) ?? '';
     if (down.create) throw new Refused('gh pr create: HTTP 502');
-    bodies.push(fs.readFileSync(args[args.indexOf('--body-file') + 1]!, 'utf-8'));
+    bodies.push(bodyOf(args));
     const url = `https://example.test/${path.basename(cwd)}/pull/${opened.size + 1}`;
     opened.set(`${cwd} ${branch}`, url);
+    held.set(url, { body: bodyOf(args), draft: args.includes('--draft') });
     return url;
   };
-  return { gh, calls, bodies };
+  return { gh, calls, bodies, held };
 }
 
 const origin = (r: Run) => git(r.worktree, 'remote', 'get-url', 'origin');
@@ -49,6 +58,7 @@ const pushed = (r: Run) => git(origin(r), 'for-each-ref', '--format=%(objectname
 const SAID = { title: 'feat: total', summary: 'Totals the cart.' };
 /** The prover answers again on the content as it stands, as the build leg a stale proof sends the run back to does. */
 function proved(r: Run): void {
+  if (view(r.record).nextLeg !== 'build') return;
   const launch = launched(r);
   for (const d of dispatches('prove', ['api'])) answer(r, launch, labelOf('check', { node: 'prove', ...d }), d.agent, { findings: [] });
   take(r);
@@ -208,7 +218,7 @@ function leftBy(leave: (r: Run) => void): Run {
   buildLeg(r);
   leave(r);
   round(r.record);
-  if (view(r.record).nextLeg === 'build') proved(r);
+  proved(r);
   return r;
 }
 
@@ -308,6 +318,34 @@ test('a remedy for a commit the hooks refuse is the sequence the record accepts'
   expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
   expect(publish(r.record, SAID, fakeGh().gh)).toEqual([expect.objectContaining({ opened: true })]);
 }, 20_000);
+
+test('a later publish updates the open pull request to what the record renders then, its description and its draft state', () => {
+  const r = run({ straight: true, rounds: 0 });
+  const fake = fakeGh();
+  planLeg(r);
+  buildLeg(r);
+  write(r.worktree, { broken: '' });
+  round(r.record);
+  proved(r);
+  const [first] = publish(r.record, SAID, fake.gh);
+  expect(fake.held.get(first!.url)).toMatchObject({ draft: true });
+  expect(fake.held.get(first!.url)!.body).toMatch(/: red\./);
+
+  fs.rmSync(path.join(r.worktree, 'broken'));
+  round(r.record);
+  proved(r);
+  const [second] = publish(r.record, { ...SAID, summary: 'Totals the cart, again.' }, fake.gh);
+  expect(second).toMatchObject({ url: first!.url, opened: false });
+  expect(second!.draft).toBeUndefined();
+  expect(fake.held.get(first!.url)).toEqual({ body: description(r.record, 'api', 'Totals the cart, again.'), draft: false });
+  expect(view(r.record).published).toEqual([expect.objectContaining({ url: first!.url, draft: false, commit: second!.commit })]);
+
+  write(r.worktree, { broken: '' });
+  round(r.record);
+  proved(r);
+  publish(r.record, SAID, fake.gh);
+  expect(fake.held.get(first!.url)!.draft).toBe(true);
+}, 30_000);
 
 test('a run whose content equals its base is refused before any commit, naming that there is no change', () => {
   const r = run({ straight: true });

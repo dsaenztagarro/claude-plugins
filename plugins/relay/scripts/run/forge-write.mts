@@ -1,5 +1,6 @@
 // The forge, written to: finding a branch's open pull request, opening one,
-// merging an epic's and reading one back. This module alone spells the `gh pr`
+// updating its description and draft state, merging an epic's and reading
+// one back. This module alone spells the `gh pr`
 // commands that change what a forge holds, so every caller opens and merges a
 // pull request the same way.
 import { execFileSync } from 'node:child_process';
@@ -45,6 +46,15 @@ export function pullState(run: Gh, cwd: string, url: string): Pull {
 }
 
 export interface Opening { branch: string; title: string; bodyFile: string; base?: string; draft?: boolean }
+
+/** An open pull request's description replaced with the file's. */
+export const describe = (run: Gh, cwd: string, url: string, bodyFile: string): string => run(['pr', 'edit', url, '--body-file', bodyFile], cwd);
+
+/** Whether the forge holds a pull request as a draft. */
+export const isDraft = (run: Gh, cwd: string, url: string): boolean => run(['pr', 'view', url, '--json', 'isDraft', '--jq', '.isDraft'], cwd) === 'true';
+
+/** A pull request made a draft, or ready for review. */
+export const setDraft = (run: Gh, cwd: string, url: string, draft: boolean): string => run(['pr', 'ready', url, ...(draft ? ['--undo'] : [])], cwd);
 
 /** Open a pull request from `opening.branch` and return its url. */
 export const open = (run: Gh, cwd: string, opening: Opening): string =>
