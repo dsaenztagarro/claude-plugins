@@ -33,22 +33,23 @@ It needs Node 22.18 or later, and each repository it builds needs a `relay.json`
         |    <-- checkpoint: dismiss a finding, or a note for the fixer
    leg 3     workflow: fix rounds -> prove again
         |
-   session   publish: push + one pull request per repository -> close -> status on the ticket
+   session   publish: one commit + push + one pull request per repository -> close -> status on the ticket
 ```
 
 A plan the run refuses — a step in a repository the ticket does not touch, code before its tests — stops at the plan checkpoint even on a straight run, and the plan launched after it is handed the refusal and your note.
 
 The checks a change calls for are read from the files the gate round found changed: the reviewer, the rules agent, the Judge and the prover check every change, and the security check runs only when the change touches code or configuration that ships, not tests, docs or styles alone. A repository's tests are the files its `relay.json` subsystems name under `tests`, else the files named and placed like tests.
 
-Every push and pull request goes through `run-record.mts publish`, which refuses until the gate ran on HEAD and every check finished. A gate still red once its fix rounds are spent, or red only by steps red on the base too, publishes its pull request as a draft, with each red step named under Still open. While a run is open below the session, a raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused, whatever repository it names.
+A run is known by the content of its worktrees, committed or not, measured from the commit each was cut from: the agents are told nothing about commits, and whatever one commits, amends or merges in moves the run only as far as it moved the files.
+Every commit, push and pull request goes through `run-record.mts publish`, which refuses until the gate ran on the worktrees' content as it stands and every check finished. It writes one commit per repository of that content over the commit the worktree was cut from, under the hooks and to the origin recorded at the cut, and opens each pull request with a description it renders from the record around the summary the session gives. A gate still red once its fix rounds are spent, or red only by steps red on the base too, publishes its pull request as a draft, with each red step named under Still open. While a run is open below the session, a raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused, whatever repository it names.
 
 ### Live checks
 
 A design may carry `### Live checks` before `### Acceptance`: one bullet per check, with indented `role:`, `environment: isolated | shared`, `access: read | write`, one or more `run:` commands in order, and `expect:` with an exit code and a regular expression over stdout.
 A check with no `expect:`, no command that drives it, or no role or access is an open point, never a live check.
 
-When a design has live checks the build leg runs a `live` node beside review, judge and prove: `relay:live-checker` runs each line through `live.mts`, which records its exit codes and output against HEAD.
-A line passes only on a recorded run on the current HEAD whose output matches its oracle; an agent's word for it counts for nothing.
+When a design has live checks the build leg runs a `live` node beside review, judge and prove: `relay:live-checker` runs each line through `live.mts`, which records its exit codes and output against the content of the worktrees.
+A line passes only on a recorded run on the content the gate last ran on whose output matches its oracle; an agent's word for it counts for nothing.
 A red line is a finding the fix rounds take and recheck by running it again.
 A line red by its environment — a role with no target, a missing tool, a failing setup or teardown, a write on a read-only role — goes to no fixer.
 A command declared `read` is not sandboxed, so a read-only role should be given read-only credentials.
@@ -137,7 +138,7 @@ As with `sdlc`: in the repository's checkout, or, for a ticket whose `### Reposi
 | conducts the order | the session, from the skill's text | the record and a workflow, in code |
 | stops for a person | clarify questions and the design gate, before code | the plan and the findings checkpoints, between legs; the design is settled before, by `/relay:design` |
 | the agents' reports | land in the session's context | go to the record through hooks; the session reads only what `ingest` prints |
-| the gate | the project's `AGENTS.md` command, run by the session | `relay.json`'s steps, run by `gate.mts`, which writes each round's result against HEAD |
+| the gate | the project's `AGENTS.md` command, run by the session | `relay.json`'s steps, run by `gate.mts`, which writes each round's result against the content it ran on |
 | what is measured | the findings ledger: rounds per node, findings by id | `run-record.mts status`: each leg's wall-clock, rounds per node, findings raised, refuted, fixed, dismissed and left open, posted on the ticket |
 
 To compare them, build like tickets with each and read the status `relay` posts beside the ledger `sdlc` keeps.
@@ -148,9 +149,9 @@ To compare them, build like tickets with each and read the status `relay` posts 
 |---|---|
 | `item.mts` | resolves the argument to one ticket and its repositories, and refuses one it cannot use |
 | `gate.mts` | `preflight` checks each repository's `relay.json`, and with `--brief` the live roles a ticket names; `round` runs a gate round |
-| `live.mts` | `run` runs one live line and records the run against HEAD; the only way a line counts |
+| `live.mts` | `run` runs one live line and records the run against the content it ran on; the only way a line counts |
 | `drive.mts` | a drive's command line: `start`, `sync`, `estimate`, `next`, `status`, `signals`, `args`, `ingest`, `design-body`, `decisions-body`, `posted`, `probe`, `replan`, `run`, `approve`, `merge`, `epic-pr`, `merge-epic`, `stop`, `resume`, `end`; the only script that merges, and only through the record's rules |
-| `run-record.mts` | the run's record: `start`, `worktrees`, `cloned`, `args`, `ingest`, `checkpoint`, `plan`, `note`, `dismiss`, `decide`, `next`, `still-open`, `notes`, `status`, `publish`, `close`, `abandon` |
+| `run-record.mts` | the run's record: `start`, `worktrees`, `args`, `ingest`, `checkpoint`, `plan`, `note`, `dismiss`, `decide`, `next`, `still-open`, `notes`, `status`, `diff`, `publish`, `close`, `abandon`; `publish` is the only writer of a run's commits |
 
 The agents — planner, test-author, implementer, gate, reviewer, rules, security, judge, prover, live-checker, verifier, fixer — are dispatched by the `build-nodes` workflow only.
 The drive's agents — designer, clarifier, decider, epic-reviewer, verification-auditor, navigator — are dispatched by the `drive-nodes` workflow only, each answering with structured output the drive's `ingest` holds to a contract; a plugin agent runs only `drive.mts next`, `status`, `signals` and `estimate`.
