@@ -40,7 +40,7 @@ A gate round on the content the round before ran on runs nothing again: it is th
 The workflow reads no file, so it names the content by how many of its own gate rounds found it moved, and asks the same rule.
 
 The base is recorded once, when `worktrees` cuts the worktree: the commit it stands on, its origin's fetch and push URLs as git expands them, and its hooks path.
-No reader asks git for the base again, and every reader of the change reads from that base to a content, tree to tree — the gate's changed files, and the diff a check is handed through `run-record.mts diff` — so a mainline an agent merges into the worktree moves nothing the gate or a check reads.
+No reader asks git for the base again, and every reader of the change reads from that base to a content, tree to tree — the gate's changed files, and the diff a check is handed through `run-record.mts diff` — so the base a run is measured from never moves, whatever an agent merges into the worktree.
 A file a gate step or a live command writes and the repository does not ignore is content too, and moves the run.
 
 The agents are told nothing about commits, and a plugin agent's git is refused only a push and a write to the stash: its commit, amend, reset or merge is its own business.
@@ -244,6 +244,7 @@ The status is what two pipelines are compared on: each leg with its wall-clock, 
 
 - **A run driven by an outside engine, fixing an open pull request's red build and review threads, gate extensions a repository owns with their credentials, proof pictures, performance and accessibility checks.** Each reopens when a ticket needs it.
 - **Proving a new test red on the base in the gate.** It needs a per-framework way to run one test; reopens when a contract can declare one.
+- **A mainline an agent merges into a worktree.** Its files become content like any other: the gate runs on them, the checks read them in the diff from the recorded base, and publish's one commit carries them into the pull request. Nothing refuses it today; publish refusing a worktree whose commits reach any commit not descended from the recorded base would. Reopens when a run shows an agent doing it.
 - **What only a sandbox around the agents would stop.** An agent can still change the origin or the hooks of the checkout its worktree belongs to, edit a hooks folder that lives in the repository, or write outside its worktree; publish refuses a changed origin and runs the hooks recorded at the cut, but the hooks' own files and anything outside the worktrees are not held. Reopens when the agents run in a sandbox that confines them to their worktree.
 
 ## References

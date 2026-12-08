@@ -20,7 +20,7 @@ import { findEpicPull, pullState, type Gh } from '../scripts/run/forge-write.mts
 import { GitFailure, pushTo, remoteTip } from '../scripts/run/git.mts';
 import { args, checkpoint, next as runNext } from '../scripts/run/lifecycle.mts';
 import { shellWord } from '../scripts/run/model.mts';
-import { FormatRefused, drives, find, findDrive } from '../scripts/run/record.mts';
+import { FormatRefused, drives, find, findDrive, roundFile } from '../scripts/run/record.mts';
 import { liveDigest } from '../scripts/run/rules/live.mts';
 import { ticketMerge, epicMerge, type RepoFacts, type TicketFacts, type EpicFacts } from '../scripts/run/rules/merge.mts';
 import { readiness } from '../scripts/run/rules/queue.mts';
@@ -404,6 +404,19 @@ describe('merging a ticket', () => {
     expect(git(t.clone, 'worktree', 'list')).not.toContain(t.worktree);
     expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('merged');
     expect(merged.out).toMatch(/epic-pr/);
+  });
+
+  test('a drive reads the commit publish wrote and the content under it, and merges nothing whose content the gate\'s latest round did not prove', async () => {
+    const b = await begin(one);
+    const t = await published(b, A);
+    const record = find(b.s.session, A)!;
+    const tip = git(b.s.origin, 'rev-parse', t.branch);
+    record.append('gate-ran', { round: 2 });
+    fs.writeFileSync(roundFile(record.folder, 2), JSON.stringify({ round: 2, green: true, problems: [], environment: [], contents: { api: git(t.worktree, 'rev-parse', `${record.repos()[0]!.base}^{tree}`) }, moved: true }));
+    const refused = await call(['merge', ROADMAP, A], b.s.session, b.deps);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toMatch(/the gate did not prove green the content of the commit api published/);
+    expect(git(b.s.origin, 'rev-parse', t.branch)).toBe(tip);
   });
 
   test('a merge that finds its own head at the epic tip finishes, and any other tip stops the drive', async () => {

@@ -40,7 +40,7 @@ test('taking a content id leaves the worktree\'s index as it was', () => {
   expect(String(before[0]).split('\n').map((line) => line.trim()).sort()).toEqual(['?? loose.rb', 'A  staged.rb', 'M a.rb']);
 });
 
-test('a mainline an agent merges into the worktree changes nothing the gate or a check reads', () => {
+test('a mainline an agent merges into the worktree is carried into the change, measured from the base the cut recorded', () => {
   const r = run();
   const elsewhere = path.join(r.record.folder, 'elsewhere');
   git(r.record.folder, 'clone', '-q', git(r.worktree, 'remote', 'get-url', 'origin'), elsewhere);
