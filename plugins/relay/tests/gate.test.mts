@@ -127,6 +127,16 @@ describe('a round', () => {
     expect(round(start(path.dirname(path.dirname(path.dirname(r.record.folder))), '12', { kind: 'story' }))).toMatchObject({ round: 4 });
   });
 
+  test('only a green round is taken again for its content: a red one runs its steps again', () => {
+    const r = run({}, { 'relay.json': JSON.stringify({ version: 1, steps: { check: 'test -f ../../db-up' } }) });
+    write(r.worktree, { 'a.rb': 'total = 2\n' });
+    expect(round(r.record)).toMatchObject({ round: 1, green: false, environment: [{ step: 'check' }] });
+    fs.writeFileSync(path.join(r.record.folder, 'db-up'), '');
+    const again = round(r.record);
+    expect(again).toMatchObject({ round: 2, green: true, moved: false, environment: [] });
+    expect(again.same).toBeUndefined();
+  });
+
   test('a step after a red one does not run', () => {
     const r = run({}, { 'relay.json': JSON.stringify({ version: 1, steps: { install: 'false', check: 'true', test: 'true' } }) });
     expect(round(r.record).steps.map((s) => s.step)).toEqual(['install']);

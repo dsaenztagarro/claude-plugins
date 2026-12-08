@@ -4,8 +4,9 @@
 // radius of the change, and writes the result of every round against the
 // content it ran on. A step that is red is run again on the base: red there
 // too, it is the environment's problem, and no fixer is sent after it. A
-// round on the content the round before ran on runs nothing again: it is
-// that round's result, which moved nothing.
+// round on the content a green round before it ran on runs nothing again: it
+// is that round's result, which moved nothing. A red one runs again, since
+// its environment may have been mended.
 //
 // The contract is read at the base, so a change cannot edit its own gate.
 import fs from 'node:fs';
@@ -110,7 +111,7 @@ export function round(record: RunRecord): Round {
   const contents = contentsOf(record.repos());
   const before = record.last('gate-ran');
   const ran = before && gateResult(record, before.round);
-  if (ran && sameContent(ran.contents ?? {}, contents)) {
+  if (ran?.green && sameContent(ran.contents ?? {}, contents)) {
     return written(record, { ...(ran as Round), round: number, moved: false, same: ran.same ?? ran.round });
   }
   const moved = record.repos().some((repo) => (ran?.contents?.[repo.name] ?? contentAt(repo.worktree, repo.base)) !== contents[repo.name]);
