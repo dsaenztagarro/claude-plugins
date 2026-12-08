@@ -18,9 +18,6 @@ export function git(worktree: string, args: string[], env: NodeJS.ProcessEnv = p
 
 export const head = (worktree: string) => git(worktree, ['rev-parse', 'HEAD']);
 
-/** The parents of a commit. */
-export const parentsOf = (worktree: string, commit: string): string[] => git(worktree, ['rev-list', '--parents', '-n', '1', commit]).split(' ').slice(1);
-
 /** Where a worktree's origin fetches from and pushes to, as git expands them. */
 export interface Origin { fetch: string; push: string }
 
@@ -33,33 +30,22 @@ export const originOf = (worktree: string): Origin => ({
 export const hooksOf = (worktree: string): string => git(worktree, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
 
 /**
- * The one commit of a run's work: the branch moved to `base`, its index set to `content`, and one commit of it made
- * with `message`, under the hooks in `hooks`. The commit the branch was at is returned, for a caller that takes the
- * commit back when a hook refuses it.
+ * The one commit of a run's work, made in `dir`, a detached worktree of the base: its index and files set to `content`,
+ * and one `git commit` of them with `message`, under the hooks in `hooks` and the repository's own settings, signing
+ * included. Returns the commit.
  */
-export function commitOver(worktree: string, base: string, content: string, message: string, hooks: string): string {
-  const was = git(worktree, ['rev-parse', 'HEAD']);
-  git(worktree, ['reset', '-q', '--soft', base]);
-  git(worktree, ['read-tree', content]);
-  try {
-    git(worktree, ['-c', `core.hooksPath=${hooks}`, 'commit', '-q', '-m', message]);
-  } catch (error) {
-    git(worktree, ['reset', '-q', '--soft', was]);
-    throw error;
-  }
-  return was;
+export function commitIn(dir: string, content: string, message: string, hooks: string): string {
+  git(dir, ['read-tree', '-u', '--reset', content]);
+  git(dir, ['-c', `core.hooksPath=${hooks}`, 'commit', '-q', '-m', message]);
+  return git(dir, ['rev-parse', 'HEAD']);
 }
 
-/** The branch a worktree is on taken back to a commit, with its files and its index left as they are. */
-export const moveBranch = (worktree: string, commit: string) => git(worktree, ['reset', '-q', '--soft', commit]);
-
 /**
- * The one push of a run's work: HEAD to the branch of the same name at origin, which becomes its upstream, under the
- * hooks in `hooks`. It replaces the branch only while origin still has it at `leased`, the commit the run last pushed
- * there, or does not have it when `leased` is null.
+ * The one push of a run's work: `commit` to `branch` at origin, under the hooks in `hooks`. It replaces the branch only
+ * while origin still has it at `leased`, or does not have it when `leased` is null.
  */
-export const push = (worktree: string, branch: string, hooks: string, leased: string | null) =>
-  git(worktree, ['-c', `core.hooksPath=${hooks}`, 'push', `--force-with-lease=refs/heads/${branch}:${leased ?? ''}`, '--set-upstream', 'origin', `HEAD:refs/heads/${branch}`]);
+export const push = (worktree: string, commit: string, branch: string, hooks: string, leased: string | null) =>
+  git(worktree, ['-c', `core.hooksPath=${hooks}`, 'push', `--force-with-lease=refs/heads/${branch}:${leased ?? ''}`, 'origin', `${commit}:refs/heads/${branch}`]);
 
 /**
  * A given commit pushed to a branch of origin: a plain fast-forward, which the remote refuses for a branch that has

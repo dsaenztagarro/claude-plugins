@@ -406,6 +406,22 @@ describe('merging a ticket', () => {
     expect(merged.out).toMatch(/epic-pr/);
   });
 
+  test('a merged ticket\'s worktree that holds its published content uncommitted is removed, and one holding more is left', async () => {
+    const b = await begin(one);
+    const t = await published(b, A);
+    git(t.worktree, 'reset', '-q', '--soft', find(b.s.session, A)!.repos()[0]!.base);
+    expect((await call(['merge', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
+    expect(fs.existsSync(t.worktree)).toBe(false);
+
+    const more = await begin(one);
+    const m = await published(more, A);
+    write(m.worktree, { 'later.rb': 'x\n' });
+    const merged = await call(['merge', ROADMAP, A], more.s.session, more.deps);
+    expect(merged.code).toBe(0);
+    expect(merged.out).toMatch(/is left in place/);
+    expect(fs.existsSync(path.join(m.worktree, 'later.rb'))).toBe(true);
+  });
+
   test('a drive reads the commit publish wrote and the content under it, and merges nothing whose content the gate\'s latest round did not prove', async () => {
     const b = await begin(one);
     const t = await published(b, A);

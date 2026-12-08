@@ -19,6 +19,7 @@ import { Refused, next, state } from '../scripts/run/lifecycle.mts';
 import { PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { description, publish, type Gh } from '../scripts/run/publish.mts';
 import { find } from '../scripts/run/record.mts';
+import { view } from '../scripts/run/view.mts';
 import { status } from '../scripts/run/status.mts';
 import { FINDING, answer, buildLeg, folder, git, launched, planLeg, repository, run, take, write, type Run } from './run-fixture.mts';
 import { labelOf } from '../scripts/run/labels.mts';
@@ -63,8 +64,9 @@ test('a run\'s branches are pushed and its pull requests opened only through the
   expect([pushed(r), calls]).toEqual(['', []]);
 
   buildLeg(r, [FINDING]);
-  expect(publish(r.record, SAID, gh)).toEqual([expect.objectContaining({ repo: 'api', branch: 'relay/12', url: 'https://example.test/api/pull/1', opened: true })]);
-  expect(pushed(r)).toBe(git(r.worktree, 'rev-parse', 'HEAD'));
+  const [first] = publish(r.record, SAID, gh);
+  expect(first).toEqual(expect.objectContaining({ repo: 'api', branch: 'relay/12', url: 'https://example.test/api/pull/1', opened: true }));
+  expect(pushed(r)).toBe(first!.commit);
   expect(created(calls)).toEqual([['pr', 'create', '--head', 'relay/12', '--title', 'feat: total', '--body-file']]);
   expect(publish(r.record, SAID, gh)).toEqual([expect.objectContaining({ url: 'https://example.test/api/pull/1', opened: false })]);
   expect(created(calls)).toHaveLength(1);
@@ -170,8 +172,9 @@ test('a run\'s branch at a commit the record does not know is refused, and the l
   write(r.worktree, { 'a.rb': 'total = 3\n' });
   round(r.record);
   proved(r);
+  const before = git(r.worktree, 'rev-parse', 'HEAD');
   expect(() => publish(r.record, SAID, fakeGh().gh)).toThrow(/^relay\/12 at api's origin is at [0-9a-f]+, a commit the run never wrote: someone else moved it, and nothing is replaced$/);
-  expect([pushed(r), git(r.worktree, 'rev-parse', 'HEAD')]).toEqual([other, first!.commit]);
+  expect([pushed(r), git(r.worktree, 'rev-parse', 'HEAD')]).toEqual([other, before]);
 }, 20_000);
 
 /** A hook in a folder of the run's own, recorded as the repository's hooks path as a cut would have found it. */
@@ -197,6 +200,64 @@ test('an agent\'s single commit holding the proven content is not what is pushed
   expect(git(origin(r), 'log', '--format=%s', `${r.base}..${r.record.branch}`)).toBe('feat: total');
   expect(fs.readFileSync(path.join(r.record.folder, 'hooks.api', 'ran'), 'utf-8')).toBe('hooked\n');
 }, 20_000);
+
+/** A run built and proved, its gate green on the worktree as `leave` left its git state. */
+function leftBy(leave: (r: Run) => void): Run {
+  const r = run({ straight: true });
+  planLeg(r);
+  buildLeg(r);
+  leave(r);
+  round(r.record);
+  if (view(r.record).nextLeg === 'build') proved(r);
+  return r;
+}
+
+/** A mainline commit at origin's `main` that changes a.rb, which a merge of the run's change conflicts with. */
+function conflictingMainline(r: Run): void {
+  const elsewhere = path.join(r.record.folder, 'elsewhere');
+  git(r.worktree, 'push', '-q', 'origin', `${r.base}:refs/heads/main`);
+  git(r.record.folder, 'clone', '-q', '-b', 'main', origin(r), elsewhere);
+  write(elsewhere, { 'a.rb': 'total = 5\n' });
+  git(elsewhere, '-c', 'user.name=dev', '-c', 'user.email=dev@example.com', 'commit', '-qam', 'on the mainline');
+  git(elsewhere, 'push', '-q', 'origin', 'main');
+  git(r.worktree, 'commit', '-qam', 'wip');
+  git(r.worktree, 'fetch', '-q', 'origin');
+  try {
+    git(r.worktree, 'merge', '-q', '--no-edit', 'origin/main');
+  } catch {
+    // The merge stops on the conflict, as an agent's would.
+  }
+}
+
+/** Publish's one commit carries the worktree's files as they stand, over the base, and leaves them as they were. */
+function publishesItsFiles(r: Run): void {
+  const files = fs.readFileSync(path.join(r.worktree, 'a.rb'), 'utf-8');
+  const proven = contentOf(r.worktree);
+  const [published] = publish(r.record, SAID, fakeGh().gh);
+  expect(git(r.worktree, 'rev-parse', `${published!.commit}^{tree}`)).toBe(proven);
+  expect(git(r.worktree, 'rev-list', '--parents', '-n', '1', published!.commit).split(' ').slice(1)).toEqual([r.base]);
+  expect(pushed(r)).toBe(published!.commit);
+  expect(fs.readFileSync(path.join(r.worktree, 'a.rb'), 'utf-8')).toBe(files);
+}
+
+test('a worktree an agent left in an unconcluded merge publishes the content the gate proved', () => {
+  publishesItsFiles(leftBy((r) => {
+    conflictingMainline(r);
+    write(r.worktree, { 'a.rb': 'total = 7\n' });
+  }));
+}, 20_000);
+
+test('a worktree with unmerged index entries publishes the content the gate proved', () => {
+  publishesItsFiles(leftBy((r) => {
+    conflictingMainline(r);
+    expect(git(r.worktree, 'ls-files', '--unmerged')).not.toBe('');
+  }));
+}, 20_000);
+
+test('a worktree on a detached HEAD or on another branch publishes the content the gate proved', () => {
+  publishesItsFiles(leftBy((r) => git(r.worktree, 'checkout', '-q', '--detach')));
+  publishesItsFiles(leftBy((r) => git(r.worktree, 'checkout', '-q', '-b', 'elsewhere')));
+}, 30_000);
 
 test('a publish whose pull request failed to open goes through on the retry, after the content changed', () => {
   const r = run({ straight: true });

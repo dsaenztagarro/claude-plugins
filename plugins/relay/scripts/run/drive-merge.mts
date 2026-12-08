@@ -17,6 +17,8 @@ import { cloneDir, epicBodyFile, epicLiveFile, epicWorktree, driveLayout, type D
 import { execution, type Site } from '../live.mts';
 import { view as runView } from './view.mts';
 import { cutDetached, remove } from './workspace.mts';
+import { contentOf } from './content.mts';
+import { holds } from './rules/proof.mts';
 
 /** Join a ticket to its epic branch in every repository it touched, or say why it may not. */
 export function mergeTicket(drive: DriveRecord, id: string): string[] {
@@ -65,7 +67,9 @@ export function mergeTicket(drive: DriveRecord, id: string): string[] {
   for (const r of repos) {
     if (!fs.existsSync(r.repo.worktree)) continue;
     try {
-      remove(r.repo.worktree);
+      // The agents leave their work uncommitted: a worktree that holds the content merged holds nothing to lose.
+      const merged = holds({ [r.repo.name]: contentOf(r.repo.worktree) }, { [r.repo.name]: r.facts.content! });
+      remove(r.repo.worktree, merged);
     } catch (error) {
       if (!(error instanceof GitFailure)) throw error;
       left.push(`${r.repo.worktree} is left in place: ${error.message}`);

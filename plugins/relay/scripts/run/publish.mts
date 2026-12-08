@@ -13,12 +13,13 @@ import { contentAt, contents } from './content.mts';
 import { holds } from './rules/proof.mts';
 import { notes, stillOpen } from './findings.mts';
 import { type Gh, findOpen, gh, open as openPullRequest } from './forge-write.mts';
-import { GitFailure, commitOver, git, head, moveBranch, originOf, parentsOf, push as pushBranch, remoteTip } from './git.mts';
+import { GitFailure, commitIn, originOf, push as pushBranch, remoteTip } from './git.mts';
 import { Refused, publicationOf, publishRefusal, pushRefusal } from './lifecycle.mts';
 import { shellWord } from './model.mts';
-import { descriptionFile, type Repo, type RunRecord } from './record.mts';
+import { commitWorktree, descriptionFile, type Repo, type RunRecord } from './record.mts';
 import { status } from './status.mts';
 import { view, type View } from './view.mts';
+import { cutDetached, remove } from './workspace.mts';
 
 export type { Gh };
 
@@ -30,15 +31,6 @@ export interface Publishing {
 }
 
 export interface Published { repo: string; branch: string; url: string; opened: boolean; commit: string; draft?: boolean }
-
-function branchOf(worktree: string): string | null {
-  try {
-    return git(worktree, ['symbolic-ref', '--short', '-q', 'HEAD']) || null;
-  } catch (error) {
-    if (error instanceof GitFailure) return null;
-    throw error;
-  }
-}
 
 /** A pull request's description, rendered from the record as it stands, with the session's summary. */
 export function description(record: RunRecord, repo: string, summary: string): string {
@@ -89,29 +81,34 @@ const remedy = (record: RunRecord) =>
   `fix what they say in the worktree, then \`gate.mts round ${shellWord(record.key)}\`, then do what \`run-record.mts next ${shellWord(record.key)}\` names until it says to publish, and publish again`;
 
 /**
- * The commit that carries a repository's proven content: the one publish wrote for it, when the branch is at it, else
- * a new one over the base, under the hooks recorded when the worktree was cut, folding in whatever an agent committed.
- * A commit it writes is recorded before anything pushes it.
+ * The commit that carries a repository's proven content: the one publish wrote for this content, when the record says
+ * so, else a new one of the content over the base. It is made with `git commit` in a detached worktree of the base,
+ * apart from the agents' worktree, so whatever an agent left there — commits, an index, a merge, another branch —
+ * neither reaches it nor is touched; and under the hooks recorded when the worktree was cut. A commit it writes is
+ * recorded before anything pushes it.
  */
 function oneCommit(record: RunRecord, v: View, repo: Repo, branch: string, content: string, message: string, hooks: string): string {
-  const at = head(repo.worktree);
-  const parents = parentsOf(repo.worktree, at);
-  if (parents.length === 1 && parents[0] === repo.base && publishWrote(v, repo.name, at, content)) return at;
-  let was: string;
+  const written = v.committed.findLast((c) => c.repo === repo.name && c.content === content);
+  if (written && publishWrote(v, repo.name, written.commit, content)) return written.commit;
+  const dir = commitWorktree(record.folder, repo.name);
+  cutDetached(repo.worktree, dir, repo.base);
   try {
-    was = commitOver(repo.worktree, repo.base, content, message, hooks);
-  } catch (error) {
-    if (!(error instanceof GitFailure)) throw error;
-    const by = COMMIT_HOOKS.some((hook) => executable(path.join(hooks, hook))) ? `${repo.name}'s hooks or git refused its commit` : `git refused ${repo.name}'s commit`;
-    throw new Refused(`${by}, so nothing is pushed and the work stays in its worktree:\n${error.message}\nTo go on: ${remedy(record)}`);
+    let commit: string;
+    try {
+      commit = commitIn(dir, content, message, hooks);
+    } catch (error) {
+      if (!(error instanceof GitFailure)) throw error;
+      const by = COMMIT_HOOKS.some((hook) => executable(path.join(hooks, hook))) ? `${repo.name}'s hooks or git refused its commit` : `git refused ${repo.name}'s commit`;
+      throw new Refused(`${by}, so nothing is pushed and the work stays in its worktree:\n${error.message}\nTo go on: ${remedy(record)}`);
+    }
+    if (contentAt(dir, commit) !== content) {
+      throw new Refused(`${repo.name}'s hooks changed the files of its commit, so it is not the content the gate proved, and nothing is pushed. To go on: ${remedy(record)}`);
+    }
+    record.append('committed', { repo: repo.name, branch, commit, content });
+    return commit;
+  } finally {
+    remove(dir, true);
   }
-  if (contentAt(repo.worktree, 'HEAD') !== content) {
-    moveBranch(repo.worktree, was);
-    throw new Refused(`${repo.name}'s hooks changed the files of its commit, so it is not the content the gate proved, and nothing is pushed. To go on: ${remedy(record)}`);
-  }
-  const commit = head(repo.worktree);
-  record.append('committed', { repo: repo.name, branch, commit, content });
-  return commit;
 }
 
 /**
@@ -141,9 +138,7 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
   if (moved.length) throw new Refused(`the origin of ${moved.join(', ')} no longer fetches and pushes where the run recorded it when its worktree was cut: nothing is committed or pushed`);
   const unchanged = v.repos.filter((r) => holds({ [r.name]: contentAt(r.worktree, r.base) }, { [r.name]: now[r.name]! })).map((r) => r.name);
   if (unchanged.length) throw new Refused(`${unchanged.join(', ')} ${unchanged.length === 1 ? 'holds' : 'hold'} no change from the commit its worktree was cut from: there is nothing to publish`);
-  const branches = Object.fromEntries(v.repos.map((r) => [r.name, branchOf(r.worktree)]));
-  const detached = v.repos.filter((r) => !branches[r.name]).map((r) => r.name);
-  if (detached.length) throw new Refused(`on no branch: ${detached.join(', ')}; a worktree of a run is on the branch it was cut with`);
+  const branches = Object.fromEntries(v.repos.map((r) => [r.name, record.branch]));
 
   // Publish is the only writer of a run's branch: origin may hold it at a commit publish wrote, and nothing else.
   const tips = Object.fromEntries(v.repos.map((repo) => [repo.name, remoteTip(repo.worktree, branches[repo.name]!)]));
@@ -154,7 +149,7 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
   const commits: Record<string, string> = {};
   for (const repo of v.repos) commits[repo.name] = oneCommit(record, v, repo, branches[repo.name]!, now[repo.name]!, publishing.title, cuts[repo.name]!.hooks);
   for (const repo of v.repos) {
-    if (tips[repo.name] !== commits[repo.name]) pushBranch(repo.worktree, branches[repo.name]!, cuts[repo.name]!.hooks, tips[repo.name] ?? null);
+    if (tips[repo.name] !== commits[repo.name]) pushBranch(repo.worktree, commits[repo.name]!, branches[repo.name]!, cuts[repo.name]!.hooks, tips[repo.name] ?? null);
   }
 
   return v.repos.map((repo) => {

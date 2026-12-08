@@ -43,6 +43,8 @@ export const layout = (folder: string): Layout => ({
   gate: path.join(folder, 'gate'),
 });
 
+/** The detached worktree of the base publish writes a repository's one commit in, apart from the agents' worktree. */
+export const commitWorktree = (folder: string, repo: string) => path.join(folder, `commit.${repo}`);
 /** The description publish renders for a repository's pull request. */
 export const descriptionFile = (folder: string, repo: string) => path.join(folder, `pull.${repo}.md`);
 export const roundFile = (folder: string, round: number) => path.join(layout(folder).gate, `round.${round}.json`);
