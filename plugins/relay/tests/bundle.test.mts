@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import { expect, test } from 'vitest';
 import { stale, target } from '../dev/build.mts';
+import { DRIVE_WORKFLOW } from '../scripts/run/drive-contract.mts';
 import { WORKFLOW } from '../scripts/run/model.mts';
 import { argsFor, runtime } from './workflow-harness.mts';
 
@@ -22,4 +23,15 @@ test('the bundle runs a leg with only the Workflow runtime\'s globals (wiring, n
   const result = await new AsyncFunction('agent', 'parallel', 'log', 'args', body)(played.rt.agent, played.rt.parallel, played.rt.log, argsFor());
   expect(result).toEqual({ key: '12', launch: 'L1', leg: 'plan', asked: ['plan'] });
   expect(played.calls[0]!.options).toMatchObject({ label: 'plan', agentType: 'relay:planner', phase: 'Plan' });
+});
+
+test('the drive-nodes bundle runs a leg with only the Workflow runtime\'s globals (wiring, not a rule)', async () => {
+  const script = fs.readFileSync(target(DRIVE_WORKFLOW), 'utf-8');
+  expect(script).toMatch(/^export const meta = \{/);
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const played = runtime(() => ({}));
+  const args = { launch: 'L1', leg: 'clarify', roadmap: 'acme/api#1', folder: '/d', scripts: '/s', tickets: [], known: ['acme/api#4'], points: [], epic: null, audit: null, navigate: null, raw: [{ id: 'r1', ticket: 'acme/api#4', source: 'design', what: 'x', paths: [] }] };
+  const result = await new AsyncFunction('agent', 'parallel', 'log', 'args', script.replace(/^export const meta/, 'const meta'))(played.rt.agent, played.rt.parallel, played.rt.log, args);
+  expect(result).toEqual({ launch: 'L1', leg: 'clarify', asked: ['clarify'] });
+  expect(played.calls[0]!.options).toMatchObject({ label: 'clarify', agentType: 'relay:clarifier', phase: 'Clarify' });
 });

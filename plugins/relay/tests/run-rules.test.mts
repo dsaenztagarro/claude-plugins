@@ -241,6 +241,56 @@ describe('each rule has one module', () => {
     expect(outside('fault.mts', /\.(?:environment|problems)\.push\(|\.problems\.length\s*>/)).toEqual([]);
   });
 
+  test('only the checkpoint rule decides when a run stops at a checkpoint', () => {
+    expect(outside('checkpoint.mts', /\bdrive\b[^\n]*&&[^\n]*\bquestions\b|\bquestions\b[^\n]*&&[^\n]*\bdrive\b/)).toEqual([]);
+    expect(read(path.join('scripts', 'run', 'lifecycle.mts'))).toMatch(/\bheldByDrive\(/);
+  });
+
+  test('only the queue rule reads whether a blocker still holds a ticket', () => {
+    expect(outside('queue.mts', /\bblockers?\b[^\n]*\.state\s*[!=]==|\.state\s*[!=]==\s*'closed'[^\n]*\bblockers?\b/)).toEqual([]);
+  });
+
+  test('only the intake rule decides whose body a drive builds from, and every read of a body goes through it', () => {
+    expect(outside('intake.mts', /\.mayWrite\b[^\n]*(?:===|!==|\?)|\.kind\s*[!=]==\s*'(?:bot|unknown)'/)).toEqual([]);
+    expect(read(path.join('scripts', 'run', 'drive.mts'))).toMatch(/\bintakeRefusal\(/);
+    const reading = sources.filter((file) => /\.lookup\(/.test(read(file)) && file.startsWith(path.join('scripts', 'run', 'drive')));
+    // Besides `liveBody` in drive.mts, only the two read-backs of what the session itself just wrote read a ticket.
+    expect(reading.sort()).toEqual([path.join('scripts', 'run', 'drive-audit.mts'), path.join('scripts', 'run', 'drive-design.mts'), path.join('scripts', 'run', 'drive.mts')]);
+    const reads = (file: string) => read(path.join('scripts', 'run', file)).split('\n').filter((line) => /\.(?:lookup|children)\(/.test(line)).map((line) => line.trim());
+    expect(reads('drive-audit.mts')).toEqual([
+      'const child = (await tracker.children(write.parent)).find((c) => c.id === ticket);',
+      'const item = await trackerOf(write.ticket, deps.ports).lookup(write.ticket);',
+    ]);
+    expect(reads('drive-design.mts')).toEqual(['const item = await trackerOf(id, deps.ports).lookup(id);']);
+  });
+
+  test('only the merge rule decides a merge', () => {
+    expect(outside('merge.mts', /\.tip\s*[!=]==|[!=]==\s*[\w.]*\.tip\b|\.draft\s*\)?\s*(?:\|\||&&)|--match-head-commit/)).toEqual([path.join('scripts', 'run', 'forge-write.mts')]);
+    const pushing = sources.filter((file) => /\bpushTo\(/.test(read(file)) && file !== path.join('scripts', 'run', 'git.mts'));
+    expect(pushing).toEqual([path.join('scripts', 'run', 'drive-merge.mts'), path.join('scripts', 'run', 'drive.mts')]);
+    for (const file of pushing.filter((f) => f.endsWith('drive-merge.mts'))) expect(read(file)).toMatch(/\bticketMerge\(/);
+    expect(read(path.join('scripts', 'run', 'drive-merge.mts'))).toMatch(/\bepicMerge\(/);
+  });
+
+  test('only the verifiable, navigate and merge rules decide when an epic builds, when the navigator runs and whether a review covers the epic\'s heads', () => {
+    expect(outside('merge.mts', /JSON\.stringify\(Object\.entries\(/)).toEqual([]);
+    const drive = read(path.join('scripts', 'run', 'drive.mts'));
+    expect(drive).toMatch(/\breviewCovers\(/);
+    expect(read(path.join('scripts', 'run', 'drive-design.mts'))).toMatch(/\bsameHeads\(/);
+    expect(outside('verifiable.mts', /\bautonomous\s*[!=]==\s*false|\bprobe\??\.ok\s*[!=]==/)).toEqual([]);
+    expect(drive).toMatch(/\.audit\.step\b/);
+    expect(outside('verifiable.mts', /\badapted\.add\(|\benabledAt\.set\(/)).toEqual([]);
+    expect(read(path.join('scripts', 'run', 'drive-view.mts'))).toMatch(/\benabling\(/);
+    expect(read(path.join('scripts', 'run', 'drive-view.mts'))).toMatch(/\baudit\(facts\)/);
+    expect(outside('navigate.mts', /\bFILE_TICKETS\b|\bTHEME_DECISIONS\b|\.merged\s*\*\s*2|\*\s*2\s*>=/)).toEqual([]);
+    expect(drive).toMatch(/\bnavigateDue\(/);
+    expect(drive).toMatch(/\bbeforeMerge\(/);
+  });
+
+  test('only the stop rule decides when a drive stops', () => {
+    expect(outside('stop.mts', /\bmax(?:Failures|Tickets)\b\s*[<>]|[<>]=?\s*[\w.]*\bmax(?:Failures|Tickets)\b|\bconsecutiveFailures\(/)).toEqual([]);
+  });
+
   test('the record and the workflow ask the same rules whether a loop gets a round and whether the proof is taken again', () => {
     const workflow = sources.filter((file) => file.startsWith(path.join('workflows', 'src'))).map(read).join('\n');
     const sides = { record: read(path.join('scripts', 'run', 'view.mts')), workflow };

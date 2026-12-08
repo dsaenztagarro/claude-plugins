@@ -2,7 +2,7 @@
 // are a tracker, whose ticket id is `owner/repo#12`, and its pull requests are
 // the forge every tracker's tickets are built on.
 import { execFileSync } from 'node:child_process';
-import type { Blocker, Child, Forge, Place, Ticket, Tracker } from './ports.mts';
+import type { Actor, Blocker, Child, Forge, Place, Ticket, Tracker } from './ports.mts';
 
 /** git@github.com:o/r.git, ssh://git@github.com/o/r, https://github.com/o/r[.git] */
 const ORIGIN = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
@@ -38,6 +38,17 @@ const place = (id: string): Place | null => {
 interface Listed { number: number; title: string; state: Ticket['state']; body?: string | null; labels?: { name: string }[]; repository_url: string }
 
 const fullId = (item: Listed) => `${item.repository_url.replace(/^.*\/repos\//, '')}#${item.number}`;
+
+/** An issue's author and the editor of each edit of its body, a page of a hundred at a time. */
+const EDITS = 'query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){issue(number:$number){author{login __typename} userContentEdits(first:100,after:$cursor){nodes{editor{login __typename}} pageInfo{hasNextPage endCursor}}}}}';
+interface Who { login: string; __typename: string }
+interface EditsPage { author: Who | null; userContentEdits: { nodes: { editor: Who | null }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } }
+
+/** A person is a `User`, an app a `Bot`; anything else, and nobody, cannot be judged. */
+const actorOf = (who: Who | null): Actor => {
+  if (!who) return { id: '', kind: 'unknown' };
+  return { id: who.login, kind: who.__typename === 'User' ? 'user' : who.__typename === 'Bot' ? 'bot' : 'unknown' };
+};
 
 export function github(gh: Gh = realGh): Tracker & Forge {
   const json = <T,>(args: string[]) => JSON.parse(gh(args)) as T;
@@ -82,6 +93,36 @@ export function github(gh: Gh = realGh): Tracker & Forge {
     async blockedBy(id): Promise<Blocker[]> {
       const { repo, number } = place(id)!;
       return listed(`repos/${repo}/issues/${number}/dependencies/blocked_by`).map((blocker) => ({ id: fullId(blocker), title: blocker.title, state: blocker.state }));
+    },
+
+    async actors(id) {
+      const { repo, number } = place(id)!;
+      const [owner, name] = repo.split('/');
+      const found: Actor[] = [];
+      let cursor: string | null = null;
+      for (let first = true; first || cursor !== null; first = false) {
+        const page: EditsPage = json<{ data: { repository: { issue: EditsPage } } }>([
+          'api', 'graphql', '-f', `query=${EDITS}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `number=${number}`,
+          ...(cursor === null ? [] : ['-f', `cursor=${cursor}`]),
+        ]).data.repository.issue;
+        if (first) found.push(actorOf(page.author));
+        found.push(...page.userContentEdits.nodes.map((edit) => actorOf(edit.editor)));
+        cursor = page.userContentEdits.pageInfo.hasNextPage ? page.userContentEdits.pageInfo.endCursor : null;
+      }
+      return found.filter((actor, at) => found.findIndex((other) => other.id === actor.id && other.kind === actor.kind) === at);
+    },
+
+    async mayWrite(_id, actor, repos) {
+      for (const repo of repos) {
+        try {
+          const { permission } = json<{ permission: string }>(['api', `repos/${repo}/collaborators/${encodeURIComponent(actor)}/permission`]);
+          if (permission !== 'admin' && permission !== 'write') return false;
+        } catch (err) {
+          if (/HTTP 404|Not Found/.test((err as Error).message)) return false;
+          throw err;
+        }
+      }
+      return true;
     },
 
     repoOf(origin) {

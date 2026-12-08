@@ -43,6 +43,8 @@ function hub(): Ports {
     lookup: async (id) => (REMOTE[id] ? { kind: REMOTE[id].kind, state: REMOTE[id].state ?? 'open', body: REMOTE[id].body ?? '' } : null),
     children: async (id) => (REMOTE[id]?.children ?? []).map((child) => ({ id: child, title: '', body: REMOTE[child]?.body ?? '', state: REMOTE[child]?.state ?? 'open', labels: [] })),
     blockedBy: async () => [],
+    actors: async () => [],
+    mayWrite: async () => false,
     repoOf: (origin) => /[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(origin)?.[1] ?? null,
     closes: async ({ repo, number }) => REMOTE[`${repo}#${number}`]?.closes ?? [],
     pullRequests: async () => [],
@@ -77,7 +79,7 @@ test('build refuses a ticket with no signed-off design and names relay:design, w
     await expect(resolve(ticket, at('build'))).rejects.toThrow(`${ticket} has no signed-off design: /relay:design ${ticket} writes one, and a person signs it off`);
     expect(await resolve(ticket, at('design'))).toMatchObject({ design: { signedOff: null } });
   }
-  expect(design(REMOTE['acme/api#13']!.body!)).toEqual({ signedOff: null, kind: 'story', live: [], openPoints: [] });
+  expect(design(REMOTE['acme/api#13']!.body!)).toEqual({ signedOff: null, autonomous: null, kind: 'story', live: [], openPoints: [] });
 });
 
 test('a pull request, an epic or a closed ticket is refused, naming the relay command that applies', async () => {

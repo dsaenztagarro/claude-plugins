@@ -6,6 +6,7 @@
 
 export const PLUGIN = 'relay';
 export const RUNS = '.relay/runs';
+export const DRIVES = '.relay/drives';
 export const WORKFLOW = 'build-nodes';
 
 /**
@@ -18,6 +19,7 @@ export const KINDS = ['story', 'bug'] as const;
 export type Kind = typeof KINDS[number];
 
 export const DEFAULT_FIX_ROUNDS = 2;
+export const DEFAULT_MAX_FAILURES = 2;
 export const ROUNDS_CAP = 9;
 export const MAX_NOTES = 3;
 
@@ -41,6 +43,8 @@ export const LEG_NODES: Record<Leg, readonly string[]> = {
 export type Checkpoint = 'plan' | 'findings';
 /** Who answered at a checkpoint: a person through the command line, or a drive's decider through ingest alone. */
 export type By = 'developer' | 'relay:decider';
+/** Who approved a run's live lines: the developer through the command line, or the drive that posted them. */
+export type Approver = 'developer' | `relay:drive ${string}`;
 /** The checkpoint a person is stopped at once a leg is in the record. */
 export const CHECKPOINT_AFTER: Partial<Record<Leg, Checkpoint>> = { plan: 'plan', build: 'findings' };
 

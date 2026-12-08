@@ -39,14 +39,15 @@ export function write(dir: string, files: Record<string, string>): void {
 
 export interface Run { record: RunRecord; worktree: string; base: string; shipped: string; workflow: Workflow }
 
-/** A started run with one repository, `api`, cloned and recorded. */
-export function run(terms: Partial<Start> = {}, files: Record<string, string> = {}): Run {
-  const record = start(folder(), '12', { kind: 'story', ...terms });
+/** A started run with one repository, `api`, cloned and recorded; `dir` is the folder the session runs in, which a drive's runs share. */
+export function run(terms: Partial<Start> = {}, files: Record<string, string> = {}, key = '12', dir = folder()): Run {
+  const record = start(dir, key, { kind: 'story', ...terms });
   const worktree = repository(path.join(record.paths.ws, 'api'), files);
   const base = git(worktree, 'rev-parse', 'HEAD');
   record.append('cloned', { bases: { api: base } });
   const shipped = path.join(record.folder, '..', `${WORKFLOW}.js`);
   fs.writeFileSync(shipped, 'export const meta = {}\n');
+  if (record.drive !== null) fs.writeFileSync(record.paths.brief, '## Design\n\n**Signed off:** dev, today\n');
   return { record, worktree, base, shipped, workflow: { name: `${PLUGIN}:${WORKFLOW}`, file: shipped } };
 }
 

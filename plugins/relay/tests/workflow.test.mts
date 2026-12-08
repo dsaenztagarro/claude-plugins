@@ -13,7 +13,7 @@ import type { Handed } from '../workflows/src/args.mts';
 import { recheckerOf } from '../workflows/src/check.mts';
 import { run } from '../workflows/src/legs.mts';
 import { FINDING, run as started, write } from './run-fixture.mts';
-import { NO_ROUNDS, argsFor, kinds, labels, leg, runtime, world, type Answerer } from './workflow-harness.mts';
+import { NO_ROUNDS, argsFor, driveDispatched, kinds, labels, leg, runtime, world, type Answerer } from './workflow-harness.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
 const STEP = { agent: 'implementer', repo: 'api', step: 'add the total' };
@@ -462,8 +462,8 @@ describe('the agents', () => {
     return calls;
   };
 
-  test('every agent the workflow dispatches has a file in agents/', async () => {
-    const types = new Set((await dispatched()).map((c) => c.options.agentType!));
+  test('every agent either workflow dispatches has a file, and every file is dispatched', async () => {
+    const types = new Set([...(await dispatched()).map((c) => c.options.agentType!), ...await driveDispatched()]);
     const files = fs.readdirSync(path.join(plugin, 'agents')).map((f) => `relay:${f.replace(/\.md$/, '')}`);
     expect([...types].sort()).toEqual(files.sort());
   });
