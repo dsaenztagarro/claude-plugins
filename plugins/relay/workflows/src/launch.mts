@@ -11,6 +11,9 @@ import type { Triage } from '../../scripts/run/rules/triage.mts';
 import type { Args } from './args.mts';
 import type { Runtime } from './runtime.mts';
 
+/** The content a launch starts on, which a fix leg's proof and live runs were taken on before it. */
+export const LAUNCHED_ON: Record<string, string> = { launch: '0' };
+
 /** A leg that cannot go on; the record's ingest says what is unfinished, and the session launches it again. */
 export class Stopped extends Error {}
 
@@ -31,8 +34,8 @@ export class Launch {
   /** Each loop's rounds spent and how its last one ended, from the record's facts on and this leg's answers. */
   readonly spent: Record<string, number>;
   last: Record<string, LastRound>;
-  /** Where in `asked` each fix round of this launch whose gate moved the content was answered. */
-  readonly movedAt: number[] = [];
+  /** The worktrees' content as the launch names it, reading no file: by how many of its gate rounds found it moved. */
+  content: Record<string, string> = LAUNCHED_ON;
 
   readonly args: Args;
   readonly rt: Runtime;
@@ -53,7 +56,7 @@ export class Launch {
   /** The gate after `loop`'s fix round found whether it moved the content. */
   moved(loop: string, moved: boolean): void {
     this.last = afterMoved(this.last, loop, moved);
-    if (moved) this.movedAt.push(this.asked.length - 1);
+    if (moved) this.content = { launch: String(Number(this.content.launch) + 1) };
   }
 
   get repos(): string[] {

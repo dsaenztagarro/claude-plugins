@@ -7,13 +7,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import type { Origin } from './git.mts';
 import { DEFAULT_FIX_ROUNDS, DRIVES, RUNS, type Kind } from './model.mts';
 
-export const RECORD_FORMAT = 2;
+export const RECORD_FORMAT = 3;
+
+/** The relay version that finishes a pass written in each earlier format. */
+const FINISHED_BY: Record<number, string> = { 1: '0.1.0', 2: '0.2.0' };
 
 export type Event = { at: string; event: string } & Record<string, any>;
 
 export interface Repo { name: string; worktree: string; base: string }
+
+/** What publish needs to hand a repository's work on unchanged, recorded once, when its worktree was cut. */
+export interface Cut { origin: Origin; hooks: string }
 
 export interface Layout {
   record: string;
@@ -36,6 +43,8 @@ export const layout = (folder: string): Layout => ({
   gate: path.join(folder, 'gate'),
 });
 
+/** The description publish renders for a repository's pull request. */
+export const descriptionFile = (folder: string, repo: string) => path.join(folder, `pull.${repo}.md`);
 export const roundFile = (folder: string, round: number) => path.join(layout(folder).gate, `round.${round}.json`);
 export const liveFile = (folder: string, n: number) => path.join(layout(folder).gate, `live.${n}.json`);
 export const stepLog = (folder: string, round: number, name: string) => path.join(layout(folder).gate, `round.${round}.${name}.log`);
@@ -79,8 +88,9 @@ export class RunRecord {
     });
     const format = this.events.findLast((e) => e.event === 'start')?.format;
     if (format !== RECORD_FORMAT) {
+      const by = FINISHED_BY[format];
       throw new FormatRefused(`${this.key}'s record is in format ${format ?? 'unknown'}, and this plugin reads ${RECORD_FORMAT}: `
-        + 'finish the run with the plugin version that started it, or abandon it and start again');
+        + `${by ? `finish the run with relay ${by}` : 'finish the run with the plugin version that started it'}, or abandon it and start again`);
     }
   }
 
@@ -147,10 +157,15 @@ export class RunRecord {
     return this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')?.baseBranches ?? {};
   }
 
-  /** The run's repositories, each with its worktree and the commit the change is measured from. */
+  /** The run's repositories, each with its worktree and the commit the change is measured from, as recorded when it was cut. */
   repos(): Repo[] {
     const bases: Record<string, string> = this.last('cloned')?.bases ?? {};
     return Object.entries(bases).map(([name, base]) => ({ name, base, worktree: path.join(this.paths.ws, name) }));
+  }
+
+  /** Per repository, the origin and the hooks its worktree had when it was cut. */
+  cuts(): Record<string, Cut> {
+    return this.last('cloned')?.cuts ?? {};
   }
 
   /**

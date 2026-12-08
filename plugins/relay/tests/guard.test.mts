@@ -74,18 +74,17 @@ describe('the files only the scripts write', () => {
 });
 
 describe('outward steps', () => {
-  test('no plugin agent pushes, merges or writes the shared stash', () => {
+  test('an agent\'s commit, amend and reset are not refused, and its push and stash write are', () => {
     const r = run();
-    for (const command of ['git push', `git -C ${r.worktree} push origin HEAD`, 'gh pr merge 3 --squash', 'gh api -X PUT repos/o/r/pulls/3/merge', 'git stash', 'git stash pop', `git -C ${r.worktree} stash push -m wip`]) {
-      expect(bash(r, command, AGENT), command).not.toBeNull();
-    }
-    for (const command of ['git stash list', 'git stash show -p', 'git status', 'git commit -m "fix F1"']) expect(bash(r, command, AGENT), command).toBeNull();
+    const allowed = ['git commit -m "fix F1"', 'git commit --amend --no-edit', `git -C ${r.worktree} reset --hard HEAD~1`, 'git reset --soft HEAD~2', 'git merge origin/main', 'git stash list', 'git stash show -p', 'git status'];
+    for (const command of allowed) expect(bash(r, command, AGENT), command).toBeNull();
+    for (const command of ['git push', `git -C ${r.worktree} push origin HEAD`]) expect(bash(r, command, AGENT), command).toMatch(/^Only `run-record\.mts publish` pushes a run's work: leave it in the worktree, committed or not/);
+    for (const command of ['git stash', 'git stash pop', `git -C ${r.worktree} stash push -m wip`]) expect(bash(r, command, AGENT), command).toMatch(/^The stash is shared by every worktree of the checkout: leave the work in the worktree, committed or not/);
     expect(bash(r, 'git stash')).toBeNull();
   });
 
   test('a raw push or pull request is refused while a run below the session is open', () => {
     const r = run();
-    git(r.worktree, 'checkout', '-qb', 'relay/12');
     const session = { cwd: path.resolve(r.record.folder, '..', '..', '..') };
     const raw = [
       ['git push', {}],
@@ -99,7 +98,7 @@ describe('outward steps', () => {
       ['gh api -X POST repos/o/api/pulls --input body.json', session],
       ['gh api --method=POST repos/o/api/pulls', session],
     ] as const;
-    for (const [command, where] of raw) expect(bash(r, command, where), command).toMatch(/^A relay run is open here \(12\): .*`run-record\.mts publish 12 --title/);
+    for (const [command, where] of raw) expect(bash(r, command, where), command).toMatch(/^A relay run is open here \(12\): .*`run-record\.mts publish 12 --title "<title>" --summary "<summary>"`/);
     for (const command of ['gh api repos/o/api/pulls', 'gh api -X GET repos/o/api/pulls -f state=open', 'gh api repos/o/api/pulls/3/comments -f body=ok', 'gh pr list', 'gh pr view 3', 'git status', 'git commit -m total']) {
       expect(bash(r, command, session), command).toBeNull();
     }
@@ -221,7 +220,7 @@ describe('outward steps', () => {
       expect(bash(r, command, session), command).toMatch(/^A relay run is open here \(12\): /);
     }
     expect(bash(r, 'out="$(gh pr merge 3 --squash)"', AGENT)).toBe('Nothing in a relay run merges a pull request: a person does.');
-    expect(bash(r, 'x="$(git push origin HEAD)"', AGENT)).toMatch(/^Only the session/);
+    expect(bash(r, 'x="$(git push origin HEAD)"', AGENT)).toMatch(/^Only `run-record\.mts publish` pushes/);
     expect(bash(r, `x="$(node ${record} note 12 F1 later)"`, AGENT)).toMatch(/^`run-record\.mts note` records the developer's word/);
     expect(bash(r, `x="$(node ${record} note 12 F1 later)"`)).toBeNull();
     const noted = [`x="$(node "${record}" note 12 F1 later)"`, `R=${record}; x="$(node "$R" note 12 F1 later)"`, 'x=`node "' + record + '" dismiss 12 F1 later`', `x="$(echo "$(node "${record}" decide 12 F1)")"`];

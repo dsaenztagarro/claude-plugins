@@ -8,13 +8,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PlanStep } from './run/answer-contract.mts';
 import { notes, stillOpen } from './run/findings.mts';
-import { GitFailure, defaultBranch, fetch, head } from './run/git.mts';
+import { contents, diffOf } from './run/content.mts';
+import { GitFailure, defaultBranch, fetch, hooksOf, originOf } from './run/git.mts';
 import { ingest, type Workflow } from './run/ingest.mts';
 import { Refused, approveLive, args, checkpoint, closeProblems, decide, dismiss, next, note, state } from './run/lifecycle.mts';
 import { KINDS, PLUGIN, ROUNDS_CAP, WORKFLOW, shellWord, type Kind } from './run/model.mts';
 import { publish } from './run/publish.mts';
-import { FormatRefused, checkRepoName, find, start, type RunRecord } from './run/record.mts';
-import { seal } from './run/seal.mts';
+import { FormatRefused, find, start, type Cut } from './run/record.mts';
 import { status } from './run/status.mts';
 import { view } from './run/view.mts';
 import { cut } from './run/workspace.mts';
@@ -23,12 +23,12 @@ const USAGE = `usage: run-record.mts <command> <key> ...
   start <key> --kind story|bug [--rounds N] [--straight] [--drive <name>]
         [--source <repo>=<checkout>]... [--base <repo>=<branch>]...
   worktrees <key> [--force]
-  cloned <key> <repo>=<base commit>...
-  args <key> | ingest <key> | seal <key>
+  args <key> | ingest <key>
   checkpoint <key> plan|findings | note <key> <text> | dismiss <key> <id> <why>
   decide <key> <id> <decision> | approve-live <key> <digest>
   next <key> | state <key> | plan <key> | still-open <key> | notes <key> | status <key>
-  publish <key> --title <title> <repo>=<body file>...
+  diff <key> [<repo>] [--name-only]
+  publish <key> --title <title> --summary <summary>
   close <key> [<still-open-file>] | abandon <key> <why>
 `;
 
@@ -51,8 +51,6 @@ function pairs(rest: string[], flag: string, cwd?: string): Record<string, strin
   }
   return found;
 }
-
-const heads = (record: RunRecord) => Object.fromEntries(record.repos().map((repo) => [repo.name, head(repo.worktree)]));
 
 export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): number {
   const [command, key, ...rest] = argv;
@@ -91,26 +89,21 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
     const record = find(cwd, key);
     if (!record) return fail(`no run ${key} here: start it first, from the folder the session runs in`, 2);
     switch (command) {
-      case 'cloned': {
-        const bases = Object.fromEntries(rest.map((pair) => pair.split('=')));
-        if (!rest.length || Object.entries(bases).some(([name, base]) => !name || !base)) break;
-        Object.keys(bases).forEach(checkRepoName);
-        record.append('cloned', { bases });
-        out(`${Object.keys(bases).join(', ')} recorded.`);
-        return 0;
-      }
       case 'worktrees': {
         const sources = Object.entries(record.sources);
         if (!sources.length) return fail(`${record.key} recorded no source: start it with --source <repo>=<checkout> for each repository`, 2);
         if (view(record).repos.length) return fail(`${record.key} has its worktrees already: \`run-record.mts next ${shellWord(record.key)}\` names what is due`);
         const bases: Record<string, string> = {};
+        const cuts: Record<string, Cut> = {};
         for (const [name, source] of sources) {
           fetch(source);
-          const cutAt = cut(source, record.branch, `origin/${record.baseBranches[name] ?? defaultBranch(source)}`, path.join(record.paths.ws, name), rest.includes('--force'));
+          const worktree = path.join(record.paths.ws, name);
+          const cutAt = cut(source, record.branch, `origin/${record.baseBranches[name] ?? defaultBranch(source)}`, worktree, rest.includes('--force'));
           bases[name] = cutAt.head;
-          out(`${name}: ${cutAt.adopted ? 'adopted' : 'cut'} ${path.join(record.paths.ws, name)} at ${cutAt.head}`);
+          cuts[name] = { origin: originOf(worktree), hooks: hooksOf(worktree) };
+          out(`${name}: ${cutAt.adopted ? 'adopted' : 'cut'} ${worktree} at ${cutAt.head}`);
         }
-        record.append('cloned', { bases });
+        record.append('cloned', { bases, cuts });
         return 0;
       }
       case 'args':
@@ -124,9 +117,6 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
         out(next(record));
         return 0;
       }
-      case 'seal':
-        out(JSON.stringify(seal(record)));
-        return 0;
       case 'checkpoint':
         if (rest[0] !== 'plan' && rest[0] !== 'findings') break;
         checkpoint(record, rest[0]);
@@ -177,11 +167,17 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
         return 0;
       case 'publish': {
         const title = option(rest, '--title');
-        const at = rest.indexOf('--title');
-        const pairs = rest.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
-        if (title === undefined || !pairs.length || pairs.some((pair) => !/^[^=]+=.+$/.test(pair))) break;
-        const bodies = Object.fromEntries(pairs.map((pair) => [pair.slice(0, pair.indexOf('=')), path.resolve(cwd, pair.slice(pair.indexOf('=') + 1))]));
-        for (const p of publish(record, { title, bodies })) out(`${p.repo}: ${p.branch} pushed; ${p.opened ? 'opened' : 'already open'} ${p.url}`);
+        const summary = option(rest, '--summary');
+        if (title === undefined || summary === undefined || rest.length !== 4) break;
+        for (const p of publish(record, { title, summary })) out(`${p.repo}: ${p.commit} pushed to ${p.branch}; ${p.opened ? 'opened' : 'already open'} ${p.url}`);
+        return 0;
+      }
+      case 'diff': {
+        const nameOnly = rest.includes('--name-only');
+        const named = rest.filter((word) => word !== '--name-only');
+        const repos = record.repos().filter((repo) => !named.length || named.includes(repo.name));
+        if (named.length > 1 || (named.length && !repos.length)) break;
+        for (const repo of repos) out(`${repos.length > 1 ? `# ${repo.name}\n` : ''}${diffOf(repo.worktree, repo.base, contents([repo])[repo.name]!, nameOnly)}`);
         return 0;
       }
       case 'notes':
@@ -189,7 +185,7 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
         return 0;
       case 'close': {
         if (rest[0] && !fs.existsSync(rest[0])) return fail(`${rest[0]} is not a file: pass the pull request's Still open text`);
-        const problems = closeProblems(record, rest[0] ? fs.readFileSync(rest[0], 'utf-8') : '', heads(record));
+        const problems = closeProblems(record, rest[0] ? fs.readFileSync(rest[0], 'utf-8') : '', contents(record.repos()));
         if (problems.length) return fail(`${record.key} cannot close:\n${problems.map((p) => `- ${p}`).join('\n')}`);
         record.append('closed');
         out(`Run ${record.key} closed.`);

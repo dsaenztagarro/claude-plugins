@@ -1,6 +1,6 @@
 {
   "name": "relay",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A signed-off ticket to a pull request, or a roadmap to merged epics, conducted by workflows in legs: a person's checkpoint between them, or a drive's record in their place",
   "author": { "name": "David Sáenz" },
   "homepage": "https://github.com/dsaenztagarro/claude-plugins",

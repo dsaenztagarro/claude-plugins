@@ -109,18 +109,17 @@ describe('what is next', () => {
 });
 
 const pull = (name = 'api'): EpicFacts['pulls'][number] => ({ repo: name, head: 'h1', clean: true, checksGreen: true, crossRepository: false, base: 'main', defaultBranch: 'main' });
-const green = (name = 'api'): RepoFacts => ({ name, published: 'p1', draft: false, current: 'p1', gate: 'p1', gateGreen: true, base: 'b0', tip: 'b0', placed: true });
+const green = (name = 'api'): RepoFacts => ({ name, published: 'p1', content: 'c1', draft: false, gate: 'c1', gateGreen: true, base: 'b0', tip: 'b0', placed: true });
 const ready = (over: Partial<TicketFacts> = {}): TicketFacts => ({ closed: true, driven: true, started: ['api'], roadmap: ROADMAP, posted: null, approval: null, repos: [green()], liveGreen: true, blocking: [], ...over });
 
 describe('the merge rule', () => {
-  test('a ticket merges only green on HEAD with its live checks, no blocking finding, not a draft, and the epic tip at its base', () => {
+  test('a ticket merges only with its gate and live checks green, no blocking finding, not a draft, and the epic tip at its base', () => {
     expect(ticketMerge(ready())).toEqual({ verdict: 'merge', push: ['api'], merged: [] });
     const refused = (over: Partial<TicketFacts>) => ticketMerge(ready(over));
     expect(refused({ closed: false })).toMatchObject({ verdict: 'refuse' });
     expect(refused({ repos: [{ ...green(), published: null }] })).toMatchObject({ verdict: 'refuse' });
     expect(refused({ repos: [{ ...green(), draft: true }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/draft/)] });
-    expect(refused({ repos: [{ ...green(), current: 'p2' }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/moved/)] });
-    expect(refused({ repos: [{ ...green(), gate: 'p0' }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/gate/)] });
+    expect(refused({ repos: [{ ...green(), gate: 'c0' }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/gate/)] });
     expect(refused({ repos: [{ ...green(), gateGreen: false }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/gate/)] });
     expect(refused({ driven: false })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/not a run of this drive/)] });
     expect(refused({ started: ['api', 'web'] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/repositories/)] });
@@ -134,6 +133,15 @@ describe('the merge rule', () => {
     expect(refused({ blocking: ['F2'] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/F2/)] });
     expect(refused({ repos: [{ ...green(), tip: 'elsewhere' }] })).toMatchObject({ verdict: 'conflict', reasons: [expect.stringMatching(/api: the epic branch is at elsewhere/)] });
     expect(refused({ repos: [{ ...green(), tip: null }] })).toMatchObject({ verdict: 'conflict' });
+  });
+
+  test('a drive merges a pull request only at the commit publish wrote from the proven content', () => {
+    const at = (over: Partial<RepoFacts>) => ticketMerge(ready({ repos: [{ ...green(), ...over }] }));
+    expect(at({})).toEqual({ verdict: 'merge', push: ['api'], merged: [] });
+    expect(at({ tip: 'p1' })).toEqual({ verdict: 'merge', push: [], merged: ['api'] });
+    expect(at({ gate: 'c2' })).toEqual({ verdict: 'refuse', reasons: ['the gate did not prove green the content of the commit api published'] });
+    expect(at({ content: null })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/did not prove/)] });
+    expect(at({ published: null, content: null })).toEqual({ verdict: 'refuse', reasons: ['api was never published'] });
   });
 
   test('an epic merges only on an approval of its current head, clean, with checks and live checks green', async () => {

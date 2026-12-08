@@ -41,9 +41,9 @@ test('the tracker and forge adapters are byte-identical to sdlc\'s', () => {
   }
 });
 
-// The writers read facts in order to write facts: the gate the trees of the round before, the seal the seal
-// before, ingest the answers it has not taken. Every other module reads the pass through its view.
-const FOLDS = ['run/record.mts', 'run/view.mts', 'run/drive-view.mts', 'run/drive-design.mts', 'gate.mts', 'run/seal.mts', 'run/ingest.mts'];
+// The writers read facts in order to write facts: the gate the round before, ingest the answers it has not taken.
+// Every other module reads the pass through its view.
+const FOLDS = ['run/record.mts', 'run/view.mts', 'run/drive-view.mts', 'run/drive-design.mts', 'gate.mts', 'run/ingest.mts'];
 
 test('a reader of a run reads its view, never the record\'s events', () => {
   const scripts = path.join(plugin, 'scripts');
@@ -91,4 +91,10 @@ test('only the forge seam spells a pull request command', () => {
 test('only the git seam spells a push to a branch', () => {
   const owner = path.join(plugin, 'scripts', 'run', 'git.mts');
   expect(spelledOutside(owner, [/\bgit\s+(?:-\S+\s+\S+\s+)*push\b/, new RegExp(quoted('push')), /refs\/heads\//])).toEqual([]);
+});
+
+test('no file but the content module spells the git commands that take a content id', () => {
+  const owner = path.join(plugin, 'scripts', 'run', 'content.mts');
+  expect(fs.existsSync(owner)).toBe(true);
+  expect(spelledOutside(owner, [/\bwrite-tree\b/, /\bGIT_INDEX_FILE\b/, new RegExp(`${quoted('add')},\\s*${quoted('-A')}`), /\bgit\s+(?:-\S+\s+\S+\s+)*add\s+-A\b/])).toEqual([]);
 });

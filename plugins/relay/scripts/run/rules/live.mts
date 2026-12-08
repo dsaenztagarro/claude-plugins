@@ -2,13 +2,16 @@
 // against a declared target, with an oracle over what it printed; the
 // record holds only the run that was made, and everything else is read here:
 //
-//   none          no run on the commit the gate last ran on: the line has not
-//                 been checked on this code, whatever anyone says of it
-//   green         a run on that commit whose output matches the oracle
-//   red           a run on that commit whose output does not
+//   none          no run on what the gate last ran on: the line has not been
+//                 checked on this code, whatever anyone says of it
+//   green         a run on it whose output matches the oracle
+//   red           a run on it whose output does not
 //   environment   a run that could not be made: a role with no target, a tool
 //                 missing, a setup or teardown failing, a write on a read-only
 //                 role. No change can fix it, so no fixer is sent
+//
+// What a line ran on is, per repository, the content id of a run's worktree,
+// or the commit of an epic's head when a drive runs it again there.
 //
 // A line runs only as a person approved it: the approval is the digest of the
 // parsed lines, so a change to any command, its order, its role or its access
@@ -17,7 +20,7 @@
 // The workflow reads no file and takes none of this: the record and the
 // workflow's hooks ask it. It imports only the hash.
 import crypto from 'node:crypto';
-import { sameHeads } from './merge.mts';
+import { sameContent } from './proof.mts';
 
 export type Access = 'read' | 'write';
 
@@ -46,7 +49,7 @@ export const lineDigests = (lines: LiveLine[]): Record<string, string> => Object
 export interface Fault { kind: 'no-role' | 'refused' | 'no-target' | 'tool-missing' | 'environment-missing' | 'setup-failed' | 'teardown-failed'; detail: string }
 
 /** A run as `live.mts` recorded it. `exits` holds one code per command that ran, `stdout` the last command's. */
-export interface LiveRun { heads: Record<string, string>; exits: number[]; stdout: string; fault?: Fault }
+export interface LiveRun { exits: number[]; stdout: string; fault?: Fault }
 
 export type LineState = 'none' | 'green' | 'red' | 'environment';
 
@@ -59,9 +62,9 @@ export function matchesOracle(line: Pick<LiveLine, 'run' | 'expect'>, run: Pick<
     && new RegExp(line.expect.stdout).test(run.stdout);
 }
 
-/** Where a line stands: only a run recorded on the commits `heads` names counts, and only its output decides. */
-export function lineState(line: Pick<LiveLine, 'run' | 'expect'>, run: LiveRun | null, heads: Record<string, string> | null): LineState {
-  if (!run || !heads || !sameHeads(run.heads, heads)) return 'none';
+/** Where a line stands: only a run made on `now`, what the gate last ran on, counts, and only its output decides. */
+export function lineState(line: Pick<LiveLine, 'run' | 'expect'>, run: LiveRun | null, ranOn: Record<string, string> | null, now: Record<string, string> | null): LineState {
+  if (!run || !ranOn || !now || !sameContent(ranOn, now)) return 'none';
   if (run.fault) return 'environment';
   return matchesOracle(line, run) ? 'green' : 'red';
 }

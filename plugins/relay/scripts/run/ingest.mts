@@ -49,7 +49,8 @@ export function vouchLaunch(last: { event: Event; started: Event | null } | null
   return null;
 }
 
-interface Answer { label: Label; text: string; output: any; index: number }
+/** An answer as the hook recorded it, with the content its agent saw when it answered, for a check. */
+interface Answer { label: Label; text: string; output: any; index: number; content?: Record<string, string> }
 
 /** The launch's answers not yet taken: per label, the latest from the agent type the label names. */
 function answers(record: RunRecord, launch: Event): { taken: Answer[]; refused: string[] } {
@@ -67,7 +68,7 @@ function answers(record: RunRecord, launch: Event): { taken: Answer[]; refused: 
       const due = isCheckNode(node) ? `${PLUGIN}:${NODE_RECHECKER[node]}` : null;
       if (e.agentType !== due) return void refused.push(`${e.output.label}: ${node} is rechecked by ${due ?? 'no agent'}, not ${e.agentType}`);
     }
-    byLabel.set(e.output.label, { label, text: e.output.label, output: e.output, index });
+    byLabel.set(e.output.label, { label, text: e.output.label, output: e.output, index, ...(e.content ? { content: e.content } : {}) });
   });
   return { taken: [...byLabel.values()].sort((a, b) => a.index - b.index), refused };
 }
@@ -126,7 +127,7 @@ export function ingest(record: RunRecord, workflow: Workflow): Ingested {
             record.append('finding', { id, place, launch: launch.id, node, agent: parts.agent, repo: parts.repo, severity: 'high', where: `live line ${line.id}`, what: describeRed(line, v.live.runs[line.id]!, record.pass().findLast((e) => e.event === 'live-ran' && e.line === line.id)!.n), line: line.id });
             record.append('verdict', { id, verdict: 'holds' });
           });
-          record.append('checked', { node, agent: parts.agent, repo: parts.repo });
+          record.append('checked', { node, agent: parts.agent, repo: parts.repo, ...(answer.content ? { content: answer.content } : {}) });
           break;
         }
         const fresh: any[] = [...(out.findings ?? [])];
@@ -137,7 +138,7 @@ export function ingest(record: RunRecord, workflow: Workflow): Ingested {
           record.append('finding', { id: `F${++count}`, place, launch: launch.id, node, agent: parts.agent, repo: parts.repo, severity: f.severity, where: f.where, what: f.what });
         });
         for (const n of low.slice(0, MAX_NOTES)) record.append('note-finding', { node, agent: parts.agent, where: n.where, what: n.what });
-        record.append('checked', { node, agent: parts.agent, repo: parts.repo, ...(out.notRun ? { notRun: out.notRun } : {}) });
+        record.append('checked', { node, agent: parts.agent, repo: parts.repo, ...(out.notRun ? { notRun: out.notRun } : {}), ...(answer.content ? { content: answer.content } : {}) });
         break;
       }
       case 'verdict':
@@ -158,7 +159,7 @@ export function ingest(record: RunRecord, workflow: Workflow): Ingested {
       case 'recheck': {
         for (const a of out.answers) {
           if (handed.get(a.id) !== parts.node) continue;
-          // A live line is fixed when its recorded run on the current commit passes, whatever the agent says.
+          // A live line is fixed when its recorded run on the content the gate last ran on passes, whatever the agent says.
           const v = view(record);
           const line = v.findings.find((f) => f.id === a.id)?.line;
           const status = parts.node === 'live' ? (line !== undefined && v.live.state[line] === 'green' ? 'fixed' : 'open') : a.status;

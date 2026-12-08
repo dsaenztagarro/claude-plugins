@@ -1,73 +1,64 @@
 // How a run's work leaves the machine, and what it says about itself when it
-// closes. Contract: a run's branches are pushed and its pull requests opened
-// by the record's publish alone, which refuses until the gate ran on HEAD and
-// every check finished; the guard refuses the raw commands, so the order holds
-// however a push is spelled. The status a run posts on its ticket is what the
-// two pipelines are compared on. Without publish, the guard had to guess a
-// command's run from its text, and every spelling it missed got through.
+// closes. Contract: publish is the only writer of a run's commits and the only
+// way its work leaves the machine. It writes one commit per repository of the
+// content the gate proved, over the commit the worktree was cut from, whatever
+// the agents committed; it pushes it under the hooks and to the origin the cut
+// recorded; and it opens each pull request with the description the record
+// renders, the session supplying only a summary. The guard refuses the raw
+// commands, so the order holds however a push is spelled. Without it, a run
+// depended on every agent committing in one exact way, and a pull request's
+// body could state what the record does not hold.
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { round } from '../scripts/gate.mts';
 import { decide } from '../scripts/guard.mts';
-import { Refused } from '../scripts/run/lifecycle.mts';
-import { publish, type Gh } from '../scripts/run/publish.mts';
+import { main } from '../scripts/run-record.mts';
+import { contentOf } from '../scripts/run/content.mts';
+import { Refused, state } from '../scripts/run/lifecycle.mts';
+import { PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
+import { description, publish, type Gh } from '../scripts/run/publish.mts';
+import { find } from '../scripts/run/record.mts';
 import { status } from '../scripts/run/status.mts';
-import { FINDING, buildLeg, folder, git, planLeg, run, write, type Run } from './run-fixture.mts';
-import { SESSION, leg, world } from './workflow-harness.mts';
+import { FINDING, buildLeg, folder, git, planLeg, repository, run, write, type Run } from './run-fixture.mts';
+import { SESSION, leg, world, type Answerer } from './workflow-harness.mts';
 
-/** A fake `gh` that answers `pr list` from the pull requests it opened, and records every call. */
+/** A fake `gh` that answers `pr list` from the pull requests it opened, keeps each body it was handed, and records every call. */
 function fakeGh() {
   const calls: string[][] = [];
+  const bodies: string[] = [];
   const opened = new Map<string, string>();
   const gh: Gh = (args, cwd) => {
     calls.push(args);
     const branch = args[args.indexOf('--head') + 1]!;
     if (args[1] === 'list') return opened.get(`${cwd} ${branch}`) ?? '';
-    const url = `https://example.test/o/api/pull/${opened.size + 1}`;
+    bodies.push(fs.readFileSync(args[args.indexOf('--body-file') + 1]!, 'utf-8'));
+    const url = `https://example.test/${path.basename(cwd)}/pull/${opened.size + 1}`;
     opened.set(`${cwd} ${branch}`, url);
     return url;
   };
-  return { gh, calls };
+  return { gh, calls, bodies };
 }
 
-/** A run whose one worktree is on its branch, with a bare repository as its origin. */
-function withOrigin(r: Run): string {
-  const origin = path.join(folder(), 'origin.git');
-  git(path.dirname(origin), 'init', '-q', '--bare', origin);
-  git(r.worktree, 'remote', 'add', 'origin', origin);
-  git(r.worktree, 'checkout', '-qb', 'relay/12');
-  return origin;
-}
-
-const body = (r: Run) => {
-  const file = path.join(r.record.folder, 'pr.api.md');
-  fs.writeFileSync(file, '## Sequence\n\n- Ticket: #12\n');
-  return { title: 'feat: total', bodies: { api: file } };
-};
+const origin = (r: Run) => git(r.worktree, 'remote', 'get-url', 'origin');
+const pushed = (r: Run) => git(origin(r), 'for-each-ref', '--format=%(objectname)', `refs/heads/${r.record.branch}`);
+const SAID = { title: 'feat: total', summary: 'Totals the cart.' };
+const created = (calls: string[][]) => calls.filter((c) => c[1] === 'create').map((c) => c.filter((_, i) => c[i - 1] !== '--body-file'));
 
 test('a run\'s branches are pushed and its pull requests opened only through the record\'s publish', () => {
   const r = run({ straight: true });
-  const origin = withOrigin(r);
   const { gh, calls } = fakeGh();
-  const pushed = () => git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/relay/12');
 
   planLeg(r);
-  expect(() => publish(r.record, body(r), gh)).toThrow(/^12 may not be pushed yet: the gate has not run on HEAD/);
-  expect([pushed(), calls]).toEqual(['', []]);
+  expect(() => publish(r.record, SAID, gh)).toThrow(/^12 may not be published yet: the gate has not run on the worktrees' content as it stands/);
+  expect([pushed(r), calls]).toEqual(['', []]);
 
   buildLeg(r, [FINDING]);
-  expect(publish(r.record, body(r), gh)).toEqual([{ repo: 'api', branch: 'relay/12', url: 'https://example.test/o/api/pull/1', opened: true }]);
-  expect(pushed()).toBe(git(r.worktree, 'rev-parse', 'HEAD'));
-  expect(calls.filter((c) => c[1] === 'create')).toEqual([['pr', 'create', '--head', 'relay/12', '--title', 'feat: total', '--body-file', body(r).bodies.api]]);
-  expect(publish(r.record, body(r), gh)).toEqual([expect.objectContaining({ url: 'https://example.test/o/api/pull/1', opened: false })]);
-  expect(calls.filter((c) => c[1] === 'create')).toHaveLength(1);
-
-  const gated = pushed();
-  write(r.worktree, { 'a.rb': 'total = 9\n' });
-  git(r.worktree, 'commit', '-qam', 'after the gate');
-  expect(() => publish(r.record, body(r), gh)).toThrow(/the gate has not run on HEAD/);
-  expect(pushed()).toBe(gated);
+  expect(publish(r.record, SAID, gh)).toEqual([expect.objectContaining({ repo: 'api', branch: 'relay/12', url: 'https://example.test/api/pull/1', opened: true })]);
+  expect(pushed(r)).toBe(git(r.worktree, 'rev-parse', 'HEAD'));
+  expect(created(calls)).toEqual([['pr', 'create', '--head', 'relay/12', '--title', 'feat: total', '--body-file']]);
+  expect(publish(r.record, SAID, gh)).toEqual([expect.objectContaining({ url: 'https://example.test/api/pull/1', opened: false })]);
+  expect(created(calls)).toHaveLength(1);
 
   const raw = (command: string) => (decide({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: SESSION, cwd: r.worktree, tool_input: { command } }) as any)
     ?.hookSpecificOutput?.permissionDecisionReason;
@@ -75,45 +66,133 @@ test('a run\'s branches are pushed and its pull requests opened only through the
   expect(raw('gh pr create --fill')).toMatch(/run-record\.mts publish 12/);
 }, 20_000);
 
-test('a pull request opens against the base its run recorded', () => {
-  const r = run({ straight: true, baseBranches: { api: 'epic/x' } });
-  withOrigin(r);
+test('whatever an agent commits, publish hands on one commit over the commit the worktree was cut from', () => {
+  const r = run({ straight: true });
+  planLeg(r);
+  buildLeg(r);
+  write(r.worktree, { 'b.rb': 'b = 1\n' });
+  git(r.worktree, 'add', '-A');
+  git(r.worktree, 'commit', '-qm', 'wip');
+  write(r.worktree, { 'b.rb': 'b = 2\n' });
+  git(r.worktree, 'commit', '-qam', 'more', '--amend');
+  write(r.worktree, { 'c.rb': 'c = 1\n' });
+  git(r.worktree, 'add', 'c.rb');
+  write(r.worktree, { 'd.rb': 'd = 1\n' });
+  round(r.record);
+  const proven = contentOf(r.worktree);
+
+  const [published] = publish(r.record, SAID, fakeGh().gh);
+  expect(git(r.worktree, 'rev-list', '--parents', '-n', '1', published!.commit).split(' ').slice(1)).toEqual([r.base]);
+  expect(git(r.worktree, 'rev-parse', `${published!.commit}^{tree}`)).toBe(proven);
+  expect(git(r.worktree, 'log', '--format=%s', `${r.base}..${published!.commit}`)).toBe('feat: total');
+  expect(pushed(r)).toBe(published!.commit);
+  expect(git(r.worktree, 'show', '--name-only', '--format=', published!.commit).split('\n').sort()).toEqual(['a.rb', 'b.rb', 'c.rb', 'd.rb']);
+}, 20_000);
+
+test('publish refuses a worktree whose content the gate did not prove', () => {
+  const r = run({ straight: true });
   const { gh, calls } = fakeGh();
   planLeg(r);
   buildLeg(r);
-  publish(r.record, body(r), gh);
-  expect(calls.filter((c) => c[1] === 'create')).toEqual([['pr', 'create', '--head', 'relay/12', '--title', 'feat: total', '--body-file', body(r).bodies.api, '--base', 'epic/x']]);
+  write(r.worktree, { 'a.rb': 'total = 9\n' });
+  const before = git(r.worktree, 'rev-parse', 'HEAD');
+  expect(() => publish(r.record, SAID, gh)).toThrow(/may not be published yet: the gate has not run on the worktrees' content as it stands/);
+  expect([pushed(r), calls, git(r.worktree, 'rev-parse', 'HEAD')]).toEqual(['', [], before]);
+  round(r.record);
+  expect(publish(r.record, SAID, gh)).toEqual([expect.objectContaining({ opened: true })]);
+}, 20_000);
+
+test('publish refuses an origin that no longer pushes where the run recorded', () => {
+  const r = run({ straight: true });
+  const { gh, calls } = fakeGh();
+  planLeg(r);
+  buildLeg(r);
+  const elsewhere = path.join(folder(), 'elsewhere.git');
+  git(path.dirname(elsewhere), 'init', '-q', '--bare', elsewhere);
+  git(r.worktree, 'remote', 'set-url', '--push', 'origin', elsewhere);
+  const before = git(r.worktree, 'rev-parse', 'HEAD');
+  expect(() => publish(r.record, SAID, gh)).toThrow(/^the origin of api no longer fetches and pushes where the run recorded it/);
+  expect([pushed(r), git(elsewhere, 'for-each-ref'), calls, git(r.worktree, 'rev-parse', 'HEAD')]).toEqual(['', '', [], before]);
+}, 20_000);
+
+test('a commit the repository\'s hooks refuse pushes nothing and leaves the work in the worktree', () => {
+  const r = run({ straight: true });
+  const hooks = path.join(r.record.folder, 'hooks');
+  write(hooks, { 'pre-commit': '#!/bin/sh\necho "the total needs a test" >&2\nexit 1\n' });
+  fs.chmodSync(path.join(hooks, 'pre-commit'), 0o755);
+  r.record.append('cloned', { ...r.record.last('cloned'), cuts: { api: { ...r.record.cuts().api!, hooks } } });
+  const { gh, calls } = fakeGh();
+  planLeg(r);
+  buildLeg(r);
+  const proven = contentOf(r.worktree);
+
+  expect(() => publish(r.record, SAID, gh)).toThrow(/^api's hooks refused the commit, so nothing is pushed and the work stays in its worktree:[\s\S]*the total needs a test/);
+  expect([pushed(r), calls]).toEqual(['', []]);
+  expect(git(r.worktree, 'rev-parse', 'HEAD')).toBe(r.base);
+  expect(fs.readFileSync(path.join(r.worktree, 'a.rb'), 'utf-8')).toBe('total = 2\n');
+  expect(contentOf(r.worktree)).toBe(proven);
+}, 20_000);
+
+test('a pull request opens with the description the record renders as publish runs', () => {
+  const r = run({ straight: true, rounds: 0 });
+  const { gh, bodies } = fakeGh();
+  planLeg(r);
+  buildLeg(r, [FINDING]);
+  const rendered = description(r.record, 'api', SAID.summary);
+  publish(r.record, SAID, gh);
+
+  expect(bodies).toEqual([rendered]);
+  expect(rendered).toMatch(/^## Sequence\n\n- Ticket: 12\n/);
+  expect(rendered).toContain('## Summary\n\nTotals the cart.\n');
+  expect(rendered).toContain('## Still open\n\n- F1 [high] review: a.rb:1: the total is wrong');
+  expect(rendered).toContain(status(r.record).split('\n')[0]);
+  expect(rendered).toMatch(/\nCloses 12\n$/);
+  const said: string[] = [];
+  const err = process.stderr.write;
+  process.stderr.write = ((text: string) => (said.push(text), true)) as typeof process.stderr.write;
+  try {
+    expect(main(['publish', '12', '--title', 'feat: total', 'api=body.md'], r.record.folder)).toBe(2);
+  } finally {
+    process.stderr.write = err;
+  }
+  expect(said.join('')).toMatch(/publish <key> --title <title> --summary <summary>/);
+}, 20_000);
+
+test('a pull request opens against the base its run recorded', () => {
+  const r = run({ straight: true, baseBranches: { api: 'epic/x' } });
+  const { gh, calls } = fakeGh();
+  planLeg(r);
+  buildLeg(r);
+  publish(r.record, SAID, gh);
+  expect(created(calls)).toEqual([['pr', 'create', '--head', 'relay/12', '--title', 'feat: total', '--body-file', '--base', 'epic/x']]);
 }, 20_000);
 
 test('a gate red with a fix round left holds the push, and once its rounds are spent the pull request opens as a draft', () => {
   const redRun = (rounds: number) => {
     const r = run({ straight: true, rounds });
-    withOrigin(r);
     planLeg(r);
     buildLeg(r);
     write(r.worktree, { broken: '' });
-    git(r.worktree, 'add', 'broken');
     round(r.record);
     return r;
   };
   const waiting = redRun(1);
   const held = fakeGh();
-  expect(() => publish(waiting.record, body(waiting), held.gh)).toThrow(/may not be pushed yet: the gate is red and 1 of its fix rounds are left/);
+  expect(() => publish(waiting.record, SAID, held.gh)).toThrow(/may not be published yet: the gate is red and 1 of its fix rounds are left/);
   expect(held.calls).toEqual([]);
 
   const spent = redRun(0);
   const { gh, calls } = fakeGh();
-  expect(publish(spent.record, body(spent), gh)).toEqual([expect.objectContaining({ opened: true, draft: true })]);
-  expect(calls.filter((c) => c[1] === 'create')).toEqual([['pr', 'create', '--head', 'relay/12', '--title', 'feat: total', '--body-file', body(spent).bodies.api, '--draft']]);
+  expect(publish(spent.record, SAID, gh)).toEqual([expect.objectContaining({ opened: true, draft: true })]);
+  expect(created(calls)).toEqual([['pr', 'create', '--head', 'relay/12', '--title', 'feat: total', '--body-file', '--draft']]);
 }, 20_000);
 
-test('publish is refused while a check before it has not finished, or a body is missing', () => {
+test('publish is refused while a check before it has not finished, or its title or summary is missing', () => {
   const r = run({ straight: true });
-  withOrigin(r);
   const { gh, calls } = fakeGh();
   planLeg(r);
-  expect(() => publish(r.record, { title: 'feat: total', bodies: {} }, gh)).toThrow(/^no pull request body for api/);
-  expect(() => publish(r.record, { ...body(r), title: ' ' }, gh)).toThrow(Refused);
+  expect(() => publish(r.record, { ...SAID, summary: ' ' }, gh)).toThrow(/^a pull request needs the change's summary/);
+  expect(() => publish(r.record, { ...SAID, title: ' ' }, gh)).toThrow(Refused);
   expect(calls).toEqual([]);
 });
 
@@ -130,3 +209,55 @@ test('the status a run posts carries its legs, its rounds per node and its findi
   expect(posted).toContain('Fix rounds: verify 0, review 1, judge 0, prove 0.');
   expect(posted).toContain('Findings: 2 raised: 1 fixed, 1 refuted, 0 dismissed, 0 open.');
 }, 20_000);
+
+/** Two origins with a checkout each, as a session's folder holds them, and a run started on both and cut by `worktrees`. */
+function twoRepositories(): Run {
+  const dir = folder();
+  for (const name of ['api', 'web']) {
+    repository(path.join(dir, 'origins', name));
+    git(dir, 'clone', '-q', path.join(dir, 'origins', name), path.join(dir, name));
+    for (const [key, value] of Object.entries({ 'user.name': 'dev', 'user.email': 'dev@example.com', 'commit.gpgsign': 'false', 'core.hooksPath': '/dev/null' })) git(path.join(dir, name), 'config', key, value);
+  }
+  const quiet = process.stdout.write;
+  process.stdout.write = (() => true) as typeof process.stdout.write;
+  try {
+    expect(main(['start', 'acme/api#12', '--kind', 'story', '--straight', '--source', 'api=api', '--source', 'web=web'], dir)).toBe(0);
+    expect(main(['worktrees', 'acme/api#12'], dir)).toBe(0);
+  } finally {
+    process.stdout.write = quiet;
+  }
+  const record = find(dir, 'acme/api#12')!;
+  const shipped = path.join(record.folder, '..', `${WORKFLOW}.js`);
+  fs.writeFileSync(shipped, 'export const meta = {}\n');
+  return { record, worktree: path.join(record.paths.ws, 'api'), base: record.repos()[0]!.base, shipped, workflow: { name: `${PLUGIN}:${WORKFLOW}`, file: shipped } };
+}
+
+test('a run whose agents never commit publishes one commit per repository', async () => {
+  const r = twoRepositories();
+  const steps = ['api', 'web'].map((repo) => ({ repo, agent: 'implementer', step: `add the total in ${repo}` }));
+  const edit = (repo: string, text: string) => write(path.join(r.record.paths.ws, repo), { [`${repo}.rb`]: text });
+  const answerer: Answerer = world(r, {
+    plan: () => ({ summary: 'two steps', steps }),
+    implement: (label) => (edit(label.parts.repo!, 'total = 1\n'), { summary: 'done' }),
+  });
+  for (const expected of ['plan', 'build']) {
+    const played = await leg(r, answerer);
+    expect([played.printed.leg, played.ingested.refused]).toEqual([expected, []]);
+  }
+  expect(state(r.record)).toBe('finished');
+  for (const repo of r.record.repos()) expect(git(repo.worktree, 'rev-parse', 'HEAD')).toBe(repo.base);
+
+  const { gh, bodies } = fakeGh();
+  const published = publish(r.record, SAID, gh);
+  expect(published.map((p) => p.repo)).toEqual(['api', 'web']);
+  for (const p of published) {
+    const worktree = path.join(r.record.paths.ws, p.repo);
+    const base = r.record.repos().find((repo) => repo.name === p.repo)!.base;
+    const origin = git(worktree, 'remote', 'get-url', 'origin');
+    expect(git(origin, 'log', '--oneline', `${base}..${r.record.branch}`).split('\n')).toHaveLength(1);
+    expect(git(origin, 'rev-parse', `${r.record.branch}^{tree}`)).toBe(contentOf(worktree));
+    expect(git(origin, 'show', '--name-only', '--format=', r.record.branch)).toBe(`${p.repo}.rb`);
+  }
+  expect(bodies[1]).toContain(`- api: ${published[0]!.url}`);
+  expect(bodies[1]).toMatch(/\nCloses acme\/api#12\n$/);
+}, 30_000);

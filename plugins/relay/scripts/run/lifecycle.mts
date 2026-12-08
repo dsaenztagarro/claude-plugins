@@ -14,7 +14,7 @@ import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWo
 import type { RunRecord } from './record.mts';
 import { heldByDrive } from './rules/checkpoint.mts';
 import { lineDigests, liveDigest, type LiveLine } from './rules/live.mts';
-import { sameHeads } from './rules/merge.mts';
+import { sameContent } from './rules/proof.mts';
 import { publication, type Publication } from './rules/publication.mts';
 import { GATE_LOOP, NO_ROUND, roundsLeftOf } from './rules/rounds.mts';
 import { remainingNodes, view, type Finding, type GateRound, type State } from './view.mts';
@@ -159,25 +159,25 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
   return built;
 }
 
-/** Whether the pass's latest gate round ran on the commit each worktree is at now. */
-export function gateOnHead(record: RunRecord, heads: Record<string, string>): boolean {
+/** Whether the pass's latest gate round ran on the content each worktree holds now. */
+export function gateOnContent(record: RunRecord, contents: Record<string, string>): boolean {
   const last = view(record).latest;
-  return last !== null && sameHeads(last.heads ?? {}, heads);
+  return last !== null && sameContent(last.contents ?? {}, contents);
 }
 
-/** How the run publishes with its worktrees at `heads`: ready, as a draft, or not yet. */
-export function publicationOf(record: RunRecord, heads: Record<string, string>): Publication {
+/** How the run publishes with its worktrees holding `contents`: ready, as a draft, or not yet. */
+export function publicationOf(record: RunRecord, contents: Record<string, string>): Publication {
   const v = view(record);
-  const gate = v.latest && { onHead: gateOnHead(record, heads), green: v.latest.green, redOnChange: v.redOnChange };
+  const gate = v.latest && { onContent: gateOnContent(record, contents), green: v.latest.green, redOnChange: v.redOnChange };
   const live = { red: v.live.red.length + v.live.environment.length > 0, mayFix: v.nodesToFix.includes('live') };
   return publication(gate, v.roundFacts(GATE_LOOP), v.terms.rounds, live);
 }
 
-/** Why a worktree of the run may not be pushed yet, or null. */
-export function pushRefusal(record: RunRecord, heads: Record<string, string>): string | null {
-  const { publish, why } = publicationOf(record, heads);
+/** Why a worktree of the run may not be published yet, or null. */
+export function pushRefusal(record: RunRecord, contents: Record<string, string>): string | null {
+  const { publish, why } = publicationOf(record, contents);
   if (publish !== 'wait') return null;
-  if (why === 'not-on-head') return `the gate has not run on HEAD: \`gate.mts round ${shellWord(record.key)}\` first`;
+  if (why === 'not-on-content') return `the gate has not run on the worktrees' content as it stands: \`gate.mts round ${shellWord(record.key)}\` first`;
   if (why === 'live-red') return `a live line is red and ${roundsLeftOf(view(record).rounds('live'), view(record).terms.rounds)} of its fix rounds are left: ${lowerFirst(next(record))}`;
   const v = view(record);
   return `the gate is red and ${roundsLeftOf(v.rounds(GATE_LOOP), v.terms.rounds)} of its fix rounds are left: ${lowerFirst(next(record))}`;
@@ -191,16 +191,13 @@ export function publishRefusal(record: RunRecord): string | null {
 }
 
 /** Why the pass cannot close; empty when it can. `text` is the pull request's Still open. */
-export function closeProblems(record: RunRecord, text: string, heads: Record<string, string>): string[] {
+export function closeProblems(record: RunRecord, text: string, contents: Record<string, string>): string[] {
   const v = view(record);
   const problems: string[] = [];
   if (v.state !== 'finished') problems.push(`the run is not ${v.state === 'waiting' ? 'past its checkpoint' : 'finished'}: ${lowerFirst(next(record))}`);
   const unnamed = v.findings.filter((f) => f.open || f.dismissed !== undefined).filter((f) => !new RegExp(`\\b${f.id}\\b`).test(text)).map((f) => f.id);
   if (unnamed.length) problems.push(`still open and not named under Still open: ${unnamed.join(' ')}`);
-  // The steps run in the worktree, so a file the seal left out was there for them and is not in the HEAD the result names.
-  const left = v.latest?.left ?? [];
-  if (left.length) problems.push(`the gate ran with new files that are in no commit: ${left.join(', ')}. Commit or delete each, then \`gate.mts round ${shellWord(record.key)}\``);
-  if (!gateOnHead(record, heads)) problems.push(`the gate has not run to its end on HEAD: \`gate.mts round ${shellWord(record.key)}\``);
+  if (!gateOnContent(record, contents)) problems.push(`the gate has not run to its end on the worktrees' content: \`gate.mts round ${shellWord(record.key)}\``);
   // A gate still red once its rounds are spent publishes, but never unsaid: each red step is named for the reader.
   const red = [...(v.latest?.problems ?? []), ...(v.latest?.environment ?? [])];
   const unsaid = red.filter((s) => !namesStep(text, s)).map((s) => `${s.repo} ${s.step}`);

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { driveView, type EpicView } from './drive-view.mts';
 import type { Deps } from './drive.mts';
 import { findEpicPull, mergeApproved, open as openPullRequest, pullState } from './forge-write.mts';
-import { GitFailure, defaultBranch, head, pushTo, remoteTip } from './git.mts';
+import { GitFailure, defaultBranch, pushTo, remoteTip } from './git.mts';
 import { Refused } from './lifecycle.mts';
 import { blocking } from './rules/blocking.mts';
 import { epicMerge, sameHeads, ticketMerge } from './rules/merge.mts';
@@ -37,9 +37,8 @@ export function mergeTicket(drive: DriveRecord, id: string): string[] {
       branch,
       facts: {
         placed: branch !== '' && record.sources[repo.name] === clone && record.baseBranches[repo.name] === branch,
-        name: repo.name, published: published?.head ?? null, draft: published?.draft ?? false,
-        current: fs.existsSync(repo.worktree) ? head(repo.worktree) : published?.head ?? '',
-        gate: rv.latest?.heads?.[repo.name] ?? null, gateGreen: rv.latest?.green === true, base: repo.base,
+        name: repo.name, published: published?.commit ?? null, content: published?.content ?? null, draft: published?.draft ?? false,
+        gate: rv.latest?.contents?.[repo.name] ?? null, gateGreen: rv.latest?.green === true, base: repo.base,
         tip: branch === '' ? null : remoteTip(clone, branch),
       },
     };
@@ -126,11 +125,11 @@ export function epicPr(drive: DriveRecord, epicId: string, deps: Deps): string[]
       }
       return { name: r.name, dir, base: r.base, contractFrom: cloneDir(drive.folder, r.name) };
     });
-    const { run, steps } = execution(line, sites, heads, () => undefined, deps.env);
+    const { run, steps } = execution(line, sites, () => undefined, deps.env);
     n += 1;
-    fs.writeFileSync(epicLiveFile(drive.folder, n), `${JSON.stringify({ n, ticket, line: line.id, ...run, steps }, null, 2)}\n`);
+    fs.writeFileSync(epicLiveFile(drive.folder, n), `${JSON.stringify({ n, ticket, line: line.id, heads, ...run, steps }, null, 2)}\n`);
     drive.append('epic-live', { epic: epic.id, ticket, line: line.id, n, heads });
-    out.push(`${ticket} ${line.id}: ${lineState(line, run, heads)}`);
+    out.push(`${ticket} ${line.id}: ${lineState(line, run, heads, heads)}`);
   }
   const red = driveView(drive).epics[epic.index]!.redLive;
   if (red.length) {

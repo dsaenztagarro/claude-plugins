@@ -12,7 +12,10 @@ const list = (items: string[]) => items.map((item) => `- ${item}`).join('\n');
 const header = (args: Args, label: string) =>
   `Run ${args.key}, launch ${args.launch}. Your answer carries label "${label}" and launch "${args.launch}", verbatim.`;
 
-const worktrees = (args: Args) => `Worktrees, each measured from its base commit:\n${list(args.repos.map((r) => `${r.name}: ${r.worktree} (base ${r.base})`))}`;
+const worktrees = (args: Args) => lines(
+  `Worktrees, each measured from its base commit:\n${list(args.repos.map((r) => `${r.name}: ${r.worktree} (base ${r.base})`))}`,
+  `The change, from each base to the worktree's files as they stand, committed or not: cd "${args.folder}" && node "${args.scripts}/run-record.mts" diff ${shellWord(args.key)} [<repository>] [--name-only]`,
+);
 
 const steps = (all: readonly PlanStep[]) => list(all.map((s, i) => `${i}. ${s.agent} in ${s.repo}${s.module ? `/${s.module}` : ''}: ${s.step}`));
 
@@ -80,6 +83,6 @@ export const fix = (args: Args, label: string, node: string, handed: readonly Ha
 export const recheck = (args: Args, label: string, node: string, handed: readonly Handed[]) => lines(
   header(args, label),
   worktrees(args),
-  node === 'live' && `Run again each live line the findings name, as above, so that the record has its run on this commit:\n${list(args.live.map((line) => liveRun(args, line)))}`,
+  node === 'live' && `Run again each live line the findings name, as above, so that the record has its run on this content:\n${list(args.live.map((line) => liveRun(args, line)))}`,
   `A fixer has just worked on these findings of the ${node} node. Say of each, by id, whether the code now fixes it or it is still open:\n${findings(handed)}`,
 );

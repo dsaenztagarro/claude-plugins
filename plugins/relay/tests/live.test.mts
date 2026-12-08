@@ -1,8 +1,8 @@
 // Live checks: a ticket's design lists commands to run against a declared
 // target, each with an oracle, and the run holds every one of them green on
-// the head it publishes before anything merges.
+// the content it publishes before anything merges.
 // Contract: a line counts only through `live.mts`, which records its exit codes
-// and output against HEAD; the record reads the oracle over that recorded run
+// and output against the content it ran on; the record reads the oracle over that recorded run
 // and nothing else, a role's access comes from relay.json at the base, and a
 // line that could not run for the environment's sake goes to no fixer.
 // Without these, a live check is a sentence an agent can say it passed.
@@ -21,6 +21,7 @@ import { lineState, liveDigest } from '../scripts/run/rules/live.mts';
 import { status } from '../scripts/run/status.mts';
 import { view } from '../scripts/run/view.mts';
 import { RunRecord } from '../scripts/run/record.mts';
+import { contentOf } from '../scripts/run/content.mts';
 import { CONTRACT, folder, git, planLeg, repository, run, take, answer, launched, write, type Run } from './run-fixture.mts';
 import { kinds, leg, world, type Answerer } from './workflow-harness.mts';
 
@@ -103,14 +104,15 @@ describe('the grammar of a live line', () => {
 });
 
 describe('a run of a line', () => {
-  test('a live line passes only on a run recorded on the current HEAD whose output matches its oracle', async () => {
+  test('a live line passes only on a run recorded on the content the gate last ran on whose output matches its oracle', async () => {
     const line = { run: ['x'], expect: { exit: 0, stdout: 'ok' } };
-    const ran = { heads: { api: 'a1' }, exits: [0], stdout: 'all ok\n' };
-    expect(lineState(line, ran, { api: 'a1' })).toBe('green');
-    expect(lineState(line, ran, { api: 'b2' })).toBe('none');
-    expect(lineState(line, { ...ran, stdout: 'bad\n' }, { api: 'a1' })).toBe('red');
-    expect(lineState(line, { ...ran, exits: [1] }, { api: 'a1' })).toBe('red');
-    expect(lineState(line, null, { api: 'a1' })).toBe('none');
+    const ran = { exits: [0], stdout: 'all ok\n' };
+    const on = { api: 'a1' };
+    expect(lineState(line, ran, on, { api: 'a1' })).toBe('green');
+    expect(lineState(line, ran, on, { api: 'b2' })).toBe('none');
+    expect(lineState(line, { ...ran, stdout: 'bad\n' }, on, { api: 'a1' })).toBe('red');
+    expect(lineState(line, { ...ran, exits: [1] }, on, { api: 'a1' })).toBe('red');
+    expect(lineState(line, null, on, { api: 'a1' })).toBe('none');
 
     const r = liveRun([{}]);
     planLeg(r);
@@ -236,28 +238,28 @@ describe('a red line', () => {
     expect(tail(r).nodesToFix).not.toContain('live');
     expect(built.calls.map((c) => c.label).filter((l) => l.startsWith('fix'))).toEqual([]);
     expect(tail(r).nextLeg).toBeNull();
-    expect(publicationOf(r.record, { api: git(r.worktree, 'rev-parse', 'HEAD') }).publish).toBe('draft');
+    expect(publicationOf(r.record, { api: contentOf(r.worktree) }).publish).toBe('draft');
     expect(stillOpen(r.record)).toMatch(/^- L1 \[live\] the total: red by its environment, no fixer is sent: staging has no target on this machine: set STAGING/);
-    expect(closeProblems(r.record, '', { api: git(r.worktree, 'rev-parse', 'HEAD') })).toEqual([expect.stringMatching(/a live line is red by its environment and not named under Still open: L1/)]);
-    expect(closeProblems(r.record, '- L1 is red by its environment', { api: git(r.worktree, 'rev-parse', 'HEAD') })).toEqual([]);
+    expect(closeProblems(r.record, '', { api: contentOf(r.worktree) })).toEqual([expect.stringMatching(/a live line is red by its environment and not named under Still open: L1/)]);
+    expect(closeProblems(r.record, '- L1 is red by its environment', { api: contentOf(r.worktree) })).toEqual([]);
   }, 20_000);
 
   test('a live line red with its rounds spent publishes as a draft under Still open', async () => {
-    const heads = (r: Run) => ({ api: git(r.worktree, 'rev-parse', 'HEAD') });
+    const held = (r: Run) => ({ api: contentOf(r.worktree) });
     const spent = liveRun([{}], { rounds: 0 });
     planLeg(spent);
     await leg(spent, world(spent, checking(spent)));
     expect(tail(spent).findings).toEqual([expect.objectContaining({ id: 'F1', node: 'live', open: true })]);
     expect(tail(spent).nextLeg).toBeNull();
-    expect(publicationOf(spent.record, heads(spent)).publish).toBe('draft');
+    expect(publicationOf(spent.record, held(spent)).publish).toBe('draft');
     expect(stillOpen(spent.record)).toMatch(/^- F1 \[high\] live: live line L1: the total/);
-    expect(closeProblems(spent.record, '', heads(spent))).toEqual(['still open and not named under Still open: F1']);
-    expect(closeProblems(spent.record, '- F1 live line L1 is red', heads(spent))).toEqual([]);
+    expect(closeProblems(spent.record, '', held(spent))).toEqual(['still open and not named under Still open: F1']);
+    expect(closeProblems(spent.record, '- F1 live line L1 is red', held(spent))).toEqual([]);
 
     const left = liveRun([{}], { rounds: 1 });
     planLeg(left);
     await leg(left, world(left, checking(left)));
-    expect(publicationOf(left.record, heads(left))).toEqual({ publish: 'wait', why: 'live-red' });
+    expect(publicationOf(left.record, held(left))).toEqual({ publish: 'wait', why: 'live-red' });
   }, 30_000);
 });
 

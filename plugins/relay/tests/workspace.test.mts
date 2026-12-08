@@ -2,7 +2,8 @@
 // beside a checkout or the checkout itself, and the life of the worktree cut
 // from it. Contract: `run-record.mts worktrees` fetches the source, reads its
 // default branch from git, cuts each repository's worktree on the pass's branch
-// and records `cloned`, so the build skill spells no git command for it; a
+// and records `cloned` with the base, origin and hooks publish hands the work on
+// with, so the build skill spells no git command for it; a
 // worktree an earlier pass left is never removed over uncommitted changes
 // unless the developer's word was passed as --force. Without the seam, the
 // drive's bare clones and the build's checkouts would each cut worktrees their
@@ -56,6 +57,7 @@ test('a run\'s worktree is cut from its recorded source on its branch', () => {
   expect(git(worktree, 'symbolic-ref', '--short', 'HEAD')).toBe(record.branch);
   expect(git(worktree, 'rev-parse', 'HEAD')).toBe(newest);
   expect(record.repos()).toEqual([{ name: 'api', base: newest, worktree }]);
+  expect(record.cuts()).toEqual({ api: { origin: { fetch: origin, push: origin }, hooks: path.join(fs.realpathSync(checkout), '.git', 'hooks') } });
   expect(git(checkout, 'rev-parse', `origin/${branch}`)).toBe(newest);
   expect(git(checkout, 'status', '--porcelain')).toBe('');
 
@@ -117,7 +119,7 @@ test('an earlier pass\'s worktree holding uncommitted changes is removed only wi
   expect(fs.readFileSync(path.join(worktree, 'a.rb'), 'utf-8')).toBe('total = 1\n');
 });
 
-test('a repository name that is not one plain folder name is refused at start and at cloned', () => {
+test('a repository name that is not one plain folder name is refused at start', () => {
   const err = captured();
   const { checkout } = remote();
   const cwd = folder();
@@ -125,8 +127,6 @@ test('a repository name that is not one plain folder name is refused at start an
     expect(main(['start', 'acme/api#12', '--kind', 'story', '--source', `${name}=${checkout}`], cwd), name).not.toBe(0);
   }
   expect(find(cwd, 'acme/api#12')).toBeNull();
-  expect(begin(cwd, checkout)).toBe(0);
-  expect(main(['cloned', 'acme/api#12', '../x=abc'], cwd)).not.toBe(0);
   expect(err.join('')).toContain('a repository name');
 });
 

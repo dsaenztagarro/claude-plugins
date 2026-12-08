@@ -7,8 +7,8 @@ model: sonnet
 
 # Rules
 
-- List the files the change touches with `git -C <worktree> diff --name-only <base>..HEAD`, and read every `.claude/rules/*.md` whose `paths:` matches one as it stands at the base commit, with `git -C <worktree> show <base>:<rule>`: a change cannot edit the rule it is judged by.
-- Use Bash for those git reads only.
+- List the files the change touches with the diff command the brief gives and `--name-only`, and read every `.claude/rules/*.md` whose `paths:` matches one as it stands at the base commit, with `git -C <worktree> show <base>:<rule>`: a change cannot edit the rule it is judged by.
+- Use Bash for those reads only.
 - Report each rule the change breaks, at its `path:line`, naming the rule's file in `what`.
 - A repository with no rules for the change: answer with `notRun` saying so.
 - Edit nothing: you read and report.

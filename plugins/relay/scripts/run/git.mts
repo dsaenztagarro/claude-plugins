@@ -4,18 +4,58 @@ import { execFileSync } from 'node:child_process';
 
 export class GitFailure extends Error {}
 
-export function git(worktree: string, args: string[]): string {
+/** The command's verb, past the `-c` settings given before it. */
+const verbOf = (args: string[]) => args.find((arg, i) => !arg.startsWith('-') && args[i - 1] !== '-c') ?? args[0];
+
+export function git(worktree: string, args: string[], env: NodeJS.ProcessEnv = process.env): string {
   try {
-    return execFileSync('git', ['-C', worktree, ...args], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }).replace(/\n$/, '');
+    return execFileSync('git', ['-C', worktree, ...args], { encoding: 'utf-8', env, stdio: ['ignore', 'pipe', 'pipe'] }).replace(/\n$/, '');
   } catch (error: any) {
-    throw new GitFailure(`git ${args[0]} in ${worktree}: ${String(error.stderr ?? '').trim() || error.message}`);
+    const said = [String(error.stderr ?? '').trim(), String(error.stdout ?? '').trim()].filter(Boolean).join('\n');
+    throw new GitFailure(`git ${verbOf(args)} in ${worktree}: ${said || error.message}`);
   }
 }
 
 export const head = (worktree: string) => git(worktree, ['rev-parse', 'HEAD']);
 
-/** The one push of a run's work: HEAD to the branch of the same name at origin, which becomes its upstream. */
-export const push = (worktree: string, branch: string) => git(worktree, ['push', '--set-upstream', 'origin', `HEAD:refs/heads/${branch}`]);
+/** The parents of a commit. */
+export const parentsOf = (worktree: string, commit: string): string[] => git(worktree, ['rev-list', '--parents', '-n', '1', commit]).split(' ').slice(1);
+
+/** Where a worktree's origin fetches from and pushes to, as git expands them. */
+export interface Origin { fetch: string; push: string }
+
+export const originOf = (worktree: string): Origin => ({
+  fetch: git(worktree, ['remote', 'get-url', 'origin']),
+  push: git(worktree, ['remote', 'get-url', '--push', 'origin']),
+});
+
+/** The folder whose hooks git runs in a worktree, absolute. */
+export const hooksOf = (worktree: string): string => git(worktree, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
+
+/**
+ * The one commit of a run's work: the branch moved to `base`, its index set to `content`, and one commit of it made
+ * with `message`, under the hooks in `hooks`. The commit the branch was at is returned, for a caller that takes the
+ * commit back when a hook refuses it.
+ */
+export function commitOver(worktree: string, base: string, content: string, message: string, hooks: string): string {
+  const was = git(worktree, ['rev-parse', 'HEAD']);
+  git(worktree, ['reset', '-q', '--soft', base]);
+  git(worktree, ['read-tree', content]);
+  try {
+    git(worktree, ['-c', `core.hooksPath=${hooks}`, 'commit', '-q', '-m', message]);
+  } catch (error) {
+    git(worktree, ['reset', '-q', '--soft', was]);
+    throw error;
+  }
+  return was;
+}
+
+/** The branch a worktree is on taken back to a commit, with its files and its index left as they are. */
+export const moveBranch = (worktree: string, commit: string) => git(worktree, ['reset', '-q', '--soft', commit]);
+
+/** The one push of a run's work: HEAD to the branch of the same name at origin, which becomes its upstream, under the hooks in `hooks`. */
+export const push = (worktree: string, branch: string, hooks: string) =>
+  git(worktree, ['-c', `core.hooksPath=${hooks}`, 'push', '--set-upstream', 'origin', `HEAD:refs/heads/${branch}`]);
 
 /**
  * A given commit pushed to a branch of origin: a plain fast-forward, which the remote refuses for a branch that has

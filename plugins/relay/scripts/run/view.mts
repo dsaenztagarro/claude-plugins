@@ -1,5 +1,5 @@
 // The one reading of a pass. The record holds facts: what was printed and
-// started, what each agent answered, each seal and each gate round. Every
+// started, what each agent answered, each gate round and each live run. Every
 // judgement about the run is derived here, when it is read, and every reader
 // asks this view rather than folding the events itself.
 //
@@ -50,13 +50,13 @@ export interface Live {
   /** Checks of the design that lack an oracle or a command: open points, never live checks. */
   openPoints: string[];
   state: Record<string, LineState>;
-  /** The latest recorded run of each line, whichever commit it ran on. */
+  /** The latest recorded run of each line, whatever content it ran on. */
   runs: Record<string, LiveRun | null>;
   /** Lines red by their change: a fixer's to mend. */
   red: LiveLine[];
   /** Lines red by their environment: no fixer is sent. */
   environment: { line: LiveLine; fault: Fault }[];
-  /** Every line has a run on the commit the gate last ran on. */
+  /** Every line has a run on the content the gate last ran on. */
   settled: boolean;
 }
 
@@ -64,14 +64,15 @@ export interface Live {
 export interface GateRound {
   round: number; at: number; green: boolean;
   problems: { repo: string; step: string }[]; environment: { repo: string; step: string }[];
-  heads: Record<string, string>; moved: boolean; left: string[];
+  /** Per repository, the content id the round ran on. */
+  contents: Record<string, string>; moved: boolean;
   /** Absent from a round written before the gate recorded them: such a round has no triage. */
   changed?: Record<string, string[]>; tests?: Record<string, string[]>;
 }
 
 /**
  * A fix round, and whether the content moved in it: read from the first gate round after the fixer answered, the
- * round that sealed its work. Null while no round has followed: not known yet, which is not the same as nothing.
+ * round that ran on its work. Null while no round has followed: not known yet, which is not the same as nothing.
  */
 export interface FixRound { node: string; round: number; moved: boolean | null }
 
@@ -109,8 +110,8 @@ export interface View {
   findings: Finding[];
   /** The low findings, kept for the pull request's Notes. */
   noteFindings: { node: string; where: string; what: string }[];
-  /** Each repository's latest published pull request, and the commit it was published at. */
-  published: { repo: string; url: string; head: string; draft: boolean }[];
+  /** Each repository's latest published pull request, the one commit publish wrote, and the content it holds. */
+  published: { repo: string; url: string; commit: string; content: string; draft: boolean }[];
   /** The refused plan was answered: a note at the plan checkpoint came after the refusal. */
   planAnswered: boolean;
   /** What the developer said at each checkpoint. */
@@ -179,11 +180,9 @@ export function view(record: RunRecord): View {
 
   const liveFact = last('live-lines');
   const liveLines: LiveLine[] = liveFact?.lines ?? [];
-  const liveRuns = Object.fromEntries(liveLines.map((l) => {
-    const ran = of('live-ran').findLast((e) => e.line === l.id);
-    return [l.id, ran ? liveResult(record, ran.n) : null];
-  }));
-  const liveState = Object.fromEntries(liveLines.map((l) => [l.id, lineState(l, liveRuns[l.id]!, latest?.heads ?? null)]));
+  const liveRan = Object.fromEntries(liveLines.map((l) => [l.id, of('live-ran').findLast((e) => e.line === l.id)]));
+  const liveRuns = Object.fromEntries(liveLines.map((l) => [l.id, liveRan[l.id] ? liveResult(record, liveRan[l.id]!.n) : null]));
+  const liveState = Object.fromEntries(liveLines.map((l) => [l.id, lineState(l, liveRuns[l.id]!, liveRan[l.id]?.contents ?? null, latest?.contents ?? null)]));
   const approved = last('live-approved');
   const live: Live = {
     recorded: liveFact !== undefined, lines: liveLines,
@@ -199,7 +198,6 @@ export function view(record: RunRecord): View {
     return { node: e.node, round: e.round, moved: after ? after.moved : null };
   });
   const fixMoved = (node: string, round: number) => fixRounds.find((f) => f.node === node && f.round === round)?.moved === true;
-  const fixAnswerAt = (f: FixRound) => pass.findLastIndex((e) => e.event === 'answer' && e.output?.label === labelOf('fix', { node: f.node, round: f.round }));
 
   const verdicts = new Map(of('verdict').map((e) => [e.id as string, e]));
   const rechecks = of('recheck');
@@ -245,10 +243,9 @@ export function view(record: RunRecord): View {
     pass.findLastIndex((a, index) => index < at(ingested) && a.event === 'answer' && a.output?.label === label);
   // A gate round or a check counts for the change only after the last step of it arrived.
   const changed = Math.max(-1, ...of('step-done').map((e) => answeredAt(labelOf('implement', { step: e.step, agent: e.agent, repo: e.repo }), e)));
-  const movedAt = fixRounds.filter((f) => f.moved === true).map(fixAnswerAt);
   const checked = of('checked').filter((e) => {
     const answered = answeredAt(labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }), e);
-    return answered > changed && !(e.node === 'prove' && proofStale(answered, movedAt)) && !(e.node === 'live' && !live.settled);
+    return answered > changed && !(e.node === 'prove' && proofStale(e.content ?? null, latest?.contents ?? null)) && !(e.node === 'live' && !live.settled);
   });
   const steps: number[] = plan ? plan.steps.map((_: unknown, i: number) => i).filter((i: number) => !done.has(i)) : [];
   const implemented = plan !== null && plan.steps.length > 0 && steps.length === 0;
@@ -332,7 +329,7 @@ export function view(record: RunRecord): View {
   return {
     key: record.key, terms, repos, ended, plan, remaining, live, launch, launches, planRefusal, planAnswered, latest, fixRounds, findings,
     noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
-    published: [...new Map(of('published').map((e) => [e.repo as string, { repo: e.repo as string, url: e.url as string, head: e.head as string, draft: e.draft === true }])).values()],
+    published: [...new Map(of('published').map((e) => [e.repo as string, { repo: e.repo as string, url: e.url as string, commit: e.commit as string, content: e.content as string, draft: e.draft === true }])).values()],
     developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, questions, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
     nextLeg, waitingAt, checkpointDue, state,
   };

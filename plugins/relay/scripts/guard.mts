@@ -14,12 +14,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { contents } from './run/content.mts';
+import { GitFailure } from './run/git.mts';
 import { scriptHash } from './run/ingest.mts';
+import { parseLabel } from './run/labels.mts';
 import { driveView } from './run/drive-view.mts';
 import { next as driveNext } from './run/drive.mts';
 import { next } from './run/lifecycle.mts';
 import { PLUGIN, shellWord } from './run/model.mts';
-import { openDrives, openRuns, scriptOwned } from './run/record.mts';
+import { openDrives, openRuns, scriptOwned, type RunRecord } from './run/record.mts';
 import { view } from './run/view.mts';
 
 export type Decision = Record<string, unknown> | null;
@@ -86,6 +89,16 @@ const reading = (cwd: string) => openRuns(cwd).filter((r) => {
   return launch !== null && launch.started !== null && !launch.ingested;
 });
 
+/** The content a run's worktrees hold now, or null when one cannot be read: a proof with no content is never taken for current. */
+function answeredOn(run: RunRecord): Record<string, string> | null {
+  try {
+    return contents(run.repos());
+  } catch (error) {
+    if (error instanceof GitFailure) return null;
+    throw error;
+  }
+}
+
 function recorded(event: any, cwd: string): Decision {
   const input = event.tool_input ?? {};
   if (event.tool_name === 'Workflow' && !event.agent_id) {
@@ -101,8 +114,14 @@ function recorded(event: any, cwd: string): Decision {
     return null;
   }
   if (event.tool_name === 'StructuredOutput' && event.agent_id) {
-    const record = launchedAs(cwd, input.launch) ?? driveLaunchedAs(cwd, input.launch);
-    record?.append('answer', { agentType: event.agent_type ?? null, agentId: event.agent_id, output: input });
+    const run = launchedAs(cwd, input.launch);
+    if (run) {
+      // A check is about the code as its agent read it: the content it answered on is taken as the answer arrives.
+      const content = parseLabel(String(input.label ?? ''))?.kind === 'check' ? answeredOn(run) : null;
+      run.append('answer', { agentType: event.agent_type ?? null, agentId: event.agent_id, output: input, ...(content ? { content } : {}) });
+    } else {
+      driveLaunchedAs(cwd, input.launch)?.append('answer', { agentType: event.agent_type ?? null, agentId: event.agent_id, output: input });
+    }
   }
   return null;
 }
@@ -239,14 +258,14 @@ function bash(raw: string, event: any, cwd: string): Decision {
   const said = read(raw);
   const command = said.words;
   if (ours(event.agent_type)) {
-    if (PUSH.test(command)) return deny('Only the session that conducts the run pushes: leave the commit in the worktree.');
+    if (PUSH.test(command)) return deny('Only `run-record.mts publish` pushes a run\'s work: leave it in the worktree, committed or not, and publish commits and pushes the content the gate proved.');
     if (merges(said, GRAPHQL_MERGE)) return deny('Nothing in a relay run merges a pull request: a person does.');
     if (writesRunFiles(said.text)) return deny('A run\'s record and the gate\'s results are written only by `run-record.mts` and `gate.mts`: a plugin agent never writes them through the shell nor imports the modules that do, since that would record the developer\'s word.');
     const driving = /\bdrive\.mts\b/.test(said.script) ? [...said.script.matchAll(DRIVE_WORD)].find((m) => !DRIVE_READ_ONLY.has(m[1]!.replace(/^(["'])(.*)\1$/, '$2'))) : undefined;
     if (driving) return deny(`\`drive.mts ${driving[1]!.replace(/["']/g, '')}\` changes the drive: a plugin agent runs only \`next\`, \`status\`, \`signals\` and \`estimate\`, each spelled out as the first word after the script.`);
     const word = DEVELOPER_WORD.exec(said.script);
     if (word) return deny(`\`run-record.mts ${word[1]}\` records the developer's word: a plugin agent never runs it, and the question stays with the person.`);
-    if (STASH.test(command)) return deny('The stash is shared by every worktree of the checkout: commit the work instead, or leave it in the worktree.');
+    if (STASH.test(command)) return deny('The stash is shared by every worktree of the checkout: leave the work in the worktree, committed or not.');
     return null;
   }
   // The session is held to the record's files like an agent while anything below it is open: one shell line could append a fact only a script may.
@@ -264,7 +283,7 @@ function bash(raw: string, event: any, cwd: string): Decision {
     const runs = keys.length ? ` A run's own branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} ...\`.` : '';
     return deny(`A relay drive is open here (${driving.map((d) => d.roadmap).join(', ')}), stopped or not: a ticket joins its epic's branch only through \`drive.mts merge <roadmap> <ticket>\`, an epic joins the default branch only through \`drive.mts merge-epic <roadmap> <epic>\`, and nothing else pushes, opens a pull request, merges or marks one ready. \`drive.mts end <roadmap> "<why>"\` ends the drive.${runs}`);
   }
-  return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} --title "<title>" <repo>=<body file>...\`, which refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.${merging ? ' A session merges nothing and marks nothing ready while a run is open: a person merges the published pull request.' : ''}`);
+  return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} --title "<title>" --summary "<summary>"\`, which commits the content the gate proved and refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.${merging ? ' A session merges nothing and marks nothing ready while a run is open: a person merges the published pull request.' : ''}`);
 }
 
 function held(event: any, cwd: string): Decision {

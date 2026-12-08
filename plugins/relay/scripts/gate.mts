@@ -2,8 +2,10 @@
 
 // The gate: it runs what each repository's contract declares, at the blast
 // radius of the change, and writes the result of every round against the
-// commit it ran on. A step that is red is run again on the base: red there
-// too, it is the environment's problem, and no fixer is sent after it.
+// content it ran on. A step that is red is run again on the base: red there
+// too, it is the environment's problem, and no fixer is sent after it. A
+// round on the content the round before ran on runs nothing again: it is
+// that round's result, which moved nothing.
 //
 // The contract is read at the base, so a change cannot edit its own gate.
 import fs from 'node:fs';
@@ -14,16 +16,19 @@ import { CONTRACT_FILE, STARTER, matches, plan, read, type Contract, type Planne
 import { probe } from './live.mts';
 import { design } from './resolver.mts';
 import { GitFailure, git } from './run/git.mts';
+import { changedFiles, contentAt, contents as contentsOf } from './run/content.mts';
 import { FormatRefused, baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
+import { sameContent } from './run/rules/proof.mts';
 import { byConvention, notNeeded, triageOf } from './run/rules/triage.mts';
 import { sideOf } from './run/rules/fault.mts';
-import { seal, tree } from './run/seal.mts';
+import { gateResult } from './run/view.mts';
 import { cutDetached, remove } from './run/workspace.mts';
 
 export interface StepResult { repo: string; step: string; subsystem?: string; command: string; exit: number; seconds: number; log: string }
 export interface Round {
   round: number;
-  heads: Record<string, string>;
+  /** Per repository, the content id the round ran on. */
+  contents: Record<string, string>;
   /** No step is red, on the change or on its base. */
   green: boolean;
   /** Red on the change and green on the base: the change's to fix. */
@@ -31,9 +36,10 @@ export interface Round {
   /** Red on the base too: nothing a fixer of this change can mend. */
   environment: StepResult[];
   steps: StepResult[];
-  /** Whether any worktree's content differs from the round before. */
+  /** Whether any worktree's content differs from the round before's, or from its base before the first round. */
   moved: boolean;
-  left: string[];
+  /** The earlier round whose run this one is, when it found the content that round ran on. */
+  same?: number;
   /** Per repository, the files the change touches, which decide the checks needed. */
   changed: Record<string, string[]>;
   /** Per repository, the changed files that are tests: those its contract's subsystems name, else by their name. */
@@ -90,17 +96,28 @@ function testsOf(contract: Contract | null, changed: string[]): string[] {
   return changed.filter((file) => (globs.length ? globs.some((glob) => matches(glob, file)) : byConvention(file)));
 }
 
-/** One gate round over every repository of the run: seal, run, classify, and write the result. */
+/** The result of a round, written where the record reads it, and the fact that it ran. */
+function written(record: RunRecord, result: Round): Round {
+  fs.mkdirSync(record.paths.gate, { recursive: true });
+  fs.writeFileSync(roundFile(record.folder, result.round), `${JSON.stringify(result, null, 2)}\n`);
+  record.append('gate-ran', { round: result.round, green: result.green, contents: result.contents });
+  return result;
+}
+
+/** One gate round over every repository of the run, on each worktree's content as it stands: run, classify, and write the result. */
 export function round(record: RunRecord): Round {
-  const sealed = seal(record);
   const number = record.roundsEver() + 1;
-  // Measured from the round before, or the base: a seal run between two rounds must not make the second look still.
-  const before: Record<string, string> | undefined = record.last('gate-ran')?.trees;
-  const moved = record.repos().some((repo) => (before?.[repo.name] ?? tree(repo.worktree, repo.base)) !== sealed.trees[repo.name]);
-  const result: Round = { round: number, heads: sealed.heads, green: true, problems: [], environment: [], steps: [], moved, left: sealed.left, changed: {}, tests: {} };
+  const contents = contentsOf(record.repos());
+  const before = record.last('gate-ran');
+  const ran = before && gateResult(record, before.round);
+  if (ran && sameContent(ran.contents ?? {}, contents)) {
+    return written(record, { ...(ran as Round), round: number, moved: false, same: ran.same ?? ran.round });
+  }
+  const moved = record.repos().some((repo) => (ran?.contents?.[repo.name] ?? contentAt(repo.worktree, repo.base)) !== contents[repo.name]);
+  const result: Round = { round: number, contents, green: true, problems: [], environment: [], steps: [], moved, changed: {}, tests: {} };
   for (const repo of record.repos()) {
     const { contract, problems } = contractAt(repo);
-    const changed = git(repo.worktree, ['diff', '--name-only', repo.base, 'HEAD']).split('\n').filter(Boolean);
+    const changed = changedFiles(repo.worktree, repo.base, contents[repo.name]!);
     result.changed[repo.name] = changed;
     result.tests[repo.name] = testsOf(contract, changed);
     if (!contract) {
@@ -115,10 +132,7 @@ export function round(record: RunRecord): Round {
     result[sideOf({ contract: true, onBase: () => redOnBase(record, number, repo, steps.slice(0, ran.length)) })].push(red);
   }
   result.green = !result.problems.length && !result.environment.length;
-  fs.mkdirSync(record.paths.gate, { recursive: true });
-  fs.writeFileSync(roundFile(record.folder, number), `${JSON.stringify(result, null, 2)}\n`);
-  record.append('gate-ran', { round: number, green: result.green, trees: sealed.trees });
-  return result;
+  return written(record, result);
 }
 
 /** Every problem of each checkout's contract, as it stands in the checkout. */
@@ -166,8 +180,8 @@ export function main(argv: string[], cwd = process.cwd()): number {
         return 2;
       }
       const result = round(record);
-      const { round: number, green, problems, environment, moved, left } = result;
-      out(JSON.stringify({ round: number, green, moved, left, notNeeded: notNeeded(triageOf(result)), problems: problems.map(brief), environment: environment.map(brief) }));
+      const { round: number, green, problems, environment, moved } = result;
+      out(JSON.stringify({ round: number, green, moved, notNeeded: notNeeded(triageOf(result)), problems: problems.map(brief), environment: environment.map(brief) }));
       return 0;
     } catch (error) {
       if (!(error instanceof GitFailure) && !(error instanceof FormatRefused)) throw error;

@@ -16,7 +16,7 @@ import { describe, expect, test } from 'vitest';
 import { blocking, fixable, awaitsVerdict } from '../scripts/run/rules/blocking.mts';
 import { neededFor, dispatches, isNeeded, kindOf, triageOf } from '../scripts/run/rules/triage.mts';
 import { complete, remainingNodes, remainingOf, triageFor } from '../scripts/run/rules/remaining.mts';
-import { proofStale } from '../scripts/run/rules/proof.mts';
+import { proofStale, sameContent } from '../scripts/run/rules/proof.mts';
 import { publication } from '../scripts/run/rules/publication.mts';
 import { redOnChange, sideOf } from '../scripts/run/rules/fault.mts';
 import { afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type RoundFacts } from '../scripts/run/rules/rounds.mts';
@@ -149,14 +149,20 @@ describe('triage.mts', () => {
 });
 
 describe('proof.mts', () => {
-  test('the proof is taken again once a fix round moved the code after the prover was last asked', () => {
-    expect(proofStale(3, [2, 5])).toBe(true);
-    expect(proofStale(3, [1, 2])).toBe(false);
-    expect(proofStale(3, [])).toBe(false);
+  test('the proof is taken again once the gate last ran on other content than the prover answered on', () => {
+    expect(proofStale({ api: 't1' }, { api: 't2' })).toBe(true);
+    expect(proofStale({ api: 't1', web: 'w1' }, { web: 'w1', api: 't1' })).toBe(false);
   });
 
-  test('a prover never asked needs no proof taken again', () => {
-    expect(proofStale(null, [1, 2])).toBe(false);
+  test('a prover never asked, or a run no gate round ran on, needs no proof taken again', () => {
+    expect(proofStale(null, { api: 't1' })).toBe(false);
+    expect(proofStale({ api: 't1' }, null)).toBe(false);
+  });
+
+  test('two contents are the same only when every repository holds the same content', () => {
+    expect(sameContent({ api: 't1' }, { api: 't1' })).toBe(true);
+    expect(sameContent({ api: 't1' }, { api: 't1', web: 'w1' })).toBe(false);
+    expect(sameContent({ api: 't1', web: 'w1' }, { api: 't1', web: 'w2' })).toBe(false);
   });
 });
 
@@ -196,15 +202,15 @@ describe('remaining.mts', () => {
 });
 
 describe('publication.mts', () => {
-  const gate = (over: Partial<{ onHead: boolean; green: boolean; redOnChange: boolean }> = {}) => ({ onHead: true, green: false, redOnChange: true, ...over });
+  const gate = (over: Partial<{ onContent: boolean; green: boolean; redOnChange: boolean }> = {}) => ({ onContent: true, green: false, redOnChange: true, ...over });
 
-  test('a gate green on HEAD publishes', () => {
+  test('a gate green on the worktrees\' content publishes', () => {
     expect(publication(gate({ green: true, redOnChange: false }), facts(), 2)).toEqual({ publish: 'ready' });
   });
 
-  test('a gate that has not run on HEAD waits for a round, whatever its rounds', () => {
-    expect(publication(null, facts(), 2)).toEqual({ publish: 'wait', why: 'not-on-head' });
-    expect(publication(gate({ onHead: false, green: true }), facts({ spent: 2 }), 2)).toEqual({ publish: 'wait', why: 'not-on-head' });
+  test('a gate that has not run on the worktrees\' content waits for a round, whatever its rounds', () => {
+    expect(publication(null, facts(), 2)).toEqual({ publish: 'wait', why: 'not-on-content' });
+    expect(publication(gate({ onContent: false, green: true }), facts({ spent: 2 }), 2)).toEqual({ publish: 'wait', why: 'not-on-content' });
   });
 
   test('a gate red on the change waits while it has a fix round left, and publishes as a draft once it has none', () => {

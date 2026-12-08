@@ -1,24 +1,32 @@
-// Publishing a run: each worktree's branch pushed to its origin, and one pull
-// request opened per repository. It is the only way a run's work leaves the
-// machine: the guard refuses a raw push or pull request from the session while
-// a run is open, so the order the record keeps cannot be skipped by a command
-// spelled some other way.
+// Publishing a run: in each repository, one commit of the content the gate
+// proved, written over the commit the worktree was cut from, pushed to the
+// origin it was cut with, and one pull request opened with the description
+// the record renders. It is the only writer of a run's commits: the agents
+// leave their work in the worktrees, committed or not, and whatever they
+// committed is folded into the one commit. And it is the only way a run's
+// work leaves the machine: the guard refuses a raw push or pull request from
+// the session while a run is open, so the order the record keeps cannot be
+// skipped by a command spelled some other way.
 import fs from 'node:fs';
+import { contentAt, contents } from './content.mts';
+import { notes, stillOpen } from './findings.mts';
 import { type Gh, findOpen, gh, open as openPullRequest } from './forge-write.mts';
-import { GitFailure, git, head, push as pushBranch } from './git.mts';
+import { GitFailure, commitOver, git, head, moveBranch, originOf, parentsOf, push as pushBranch } from './git.mts';
 import { Refused, publicationOf, publishRefusal, pushRefusal } from './lifecycle.mts';
-import type { RunRecord } from './record.mts';
+import { descriptionFile, type Repo, type RunRecord } from './record.mts';
+import { status } from './status.mts';
 import { view } from './view.mts';
 
 export type { Gh };
 
 export interface Publishing {
+  /** The pull requests' Conventional Commit title, which is also each commit's message. */
   title: string;
-  /** Per repository of the run, the file that holds its pull request's body. */
-  bodies: Record<string, string>;
+  /** What the change does, compared with the base branch: the one part of the description the record cannot know. */
+  summary: string;
 }
 
-export interface Published { repo: string; branch: string; url: string; opened: boolean; draft?: boolean }
+export interface Published { repo: string; branch: string; url: string; opened: boolean; commit: string; draft?: boolean }
 
 function branchOf(worktree: string): string | null {
   try {
@@ -29,35 +37,91 @@ function branchOf(worktree: string): string | null {
   }
 }
 
+/** A pull request's description, rendered from the record as it stands, with the session's summary. */
+export function description(record: RunRecord, repo: string, summary: string): string {
+  const v = view(record);
+  const others = v.repos.filter((r) => r.name !== repo).map((r) => `- ${r.name}: ${v.published.find((p) => p.repo === r.name)?.url ?? `its pull request from ${record.branch}, opened by the same publish`}`);
+  const gate = v.latest;
+  return [
+    '## Sequence', '',
+    `- Ticket: ${record.key}`,
+    ...others,
+    '', '## Summary', '',
+    summary.trim(),
+    '', '## Gate', '',
+    gate ? `Round ${gate.round} ran on the content this pull request holds: ${gate.green ? 'green' : 'red'}.` : 'No gate round ran.',
+    '', '## Still open', '',
+    stillOpen(record),
+    '', '## Notes', '',
+    notes(record).join('\n') || 'No notes.',
+    '', '## Run', '',
+    status(record),
+    ...(v.repos.at(-1)?.name === repo ? ['', `Closes ${record.key}`] : []),
+    '',
+  ].join('\n');
+}
+
 /**
- * Push every worktree's branch, then open each repository's pull request, or find the one already open for its
- * branch. A pull request opens against the base branch the run recorded for its repository. Refused, with nothing pushed, while the gate or a check before publish says no; opened as a draft while the
- * gate is red with no fix round left for it.
+ * The commit that carries a repository's proven content: the one publish already wrote, when the branch is at it,
+ * else a new one over the base, under the hooks recorded when the worktree was cut.
+ */
+function oneCommit(repo: Repo, content: string, message: string, hooks: string): string {
+  const at = head(repo.worktree);
+  const parents = parentsOf(repo.worktree, at);
+  if (parents.length === 1 && parents[0] === repo.base && contentAt(repo.worktree, at) === content) return at;
+  let was: string;
+  try {
+    was = commitOver(repo.worktree, repo.base, content, message, hooks);
+  } catch (error) {
+    if (!(error instanceof GitFailure)) throw error;
+    throw new Refused(`${repo.name}'s hooks refused the commit, so nothing is pushed and the work stays in its worktree:\n${error.message}`);
+  }
+  if (contentAt(repo.worktree, 'HEAD') !== content) {
+    moveBranch(repo.worktree, was);
+    throw new Refused(`${repo.name}'s hooks changed the files of its commit, so it is not the content the gate proved; nothing is pushed: run the gate again on the worktree as the hooks left it`);
+  }
+  return head(repo.worktree);
+}
+
+/**
+ * Commit, push and open each repository's pull request, or find the one already open for its branch. A pull request
+ * opens against the base branch the run recorded for its repository. Refused, with nothing committed or pushed, while
+ * the gate has not proved the worktrees' content, a check before publish has not finished, or an origin no longer
+ * fetches and pushes where the run recorded it; opened as a draft while the gate is red with no fix round left for it.
  */
 export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh): Published[] {
   const v = view(record);
   if (v.ended) throw new Refused(`${record.key} is ${v.ended}`);
-  const missing = v.repos.filter((r) => !publishing.bodies[r.name] || !fs.existsSync(publishing.bodies[r.name]!)).map((r) => r.name);
-  if (missing.length) throw new Refused(`no pull request body for ${missing.join(', ')}: pass <repo>=<body file> for each repository of the run`);
   if (!publishing.title.trim()) throw new Refused('a pull request needs its title: --title "<Conventional Commit title>"');
+  if (!publishing.summary.trim()) throw new Refused('a pull request needs the change\'s summary: --summary "<what the change does, compared with the base branch>"');
 
-  const heads = Object.fromEntries(v.repos.map((r) => [r.name, head(r.worktree)]));
-  const draft = publicationOf(record, heads).publish === 'draft';
-  const push = pushRefusal(record, heads);
-  if (push) throw new Refused(`${record.key} may not be pushed yet: ${push}`);
+  const now = contents(v.repos);
+  const draft = publicationOf(record, now).publish === 'draft';
+  const push = pushRefusal(record, now);
+  if (push) throw new Refused(`${record.key} may not be published yet: ${push}`);
   const open = publishRefusal(record);
   if (open) throw new Refused(`${record.key}'s pull requests may not be opened yet: ${open}`);
+  const cuts = record.cuts();
+  const moved = v.repos.filter((r) => {
+    const cut = cuts[r.name];
+    const origin = originOf(r.worktree);
+    return !cut || origin.fetch !== cut.origin.fetch || origin.push !== cut.origin.push;
+  }).map((r) => r.name);
+  if (moved.length) throw new Refused(`the origin of ${moved.join(', ')} no longer fetches and pushes where the run recorded it when its worktree was cut: nothing is committed or pushed`);
   const branches = Object.fromEntries(v.repos.map((r) => [r.name, branchOf(r.worktree)]));
   const detached = v.repos.filter((r) => !branches[r.name]).map((r) => r.name);
   if (detached.length) throw new Refused(`on no branch: ${detached.join(', ')}; a worktree of a run is on the branch it was cut with`);
 
-  for (const repo of v.repos) pushBranch(repo.worktree, branches[repo.name]!);
+  const commits = Object.fromEntries(v.repos.map((repo) => [repo.name, oneCommit(repo, now[repo.name]!, publishing.title, cuts[repo.name]!.hooks)]));
+  for (const repo of v.repos) pushBranch(repo.worktree, branches[repo.name]!, cuts[repo.name]!.hooks);
 
   return v.repos.map((repo) => {
     const branch = branches[repo.name]!;
     const found = findOpen(run, repo.worktree, branch);
-    const url = found || openPullRequest(run, repo.worktree, { branch, title: publishing.title, bodyFile: publishing.bodies[repo.name]!, base: record.baseBranches[repo.name], draft });
-    record.append('published', { repo: repo.name, branch, url, head: heads[repo.name], ...(draft ? { draft } : {}) });
-    return { repo: repo.name, branch, url, opened: !found, ...(draft ? { draft } : {}) };
+    const file = descriptionFile(record.folder, repo.name);
+    fs.writeFileSync(file, description(record, repo.name, publishing.summary));
+    const url = found || openPullRequest(run, repo.worktree, { branch, title: publishing.title, bodyFile: file, base: record.baseBranches[repo.name], draft });
+    record.append('published', { repo: repo.name, branch, url, commit: commits[repo.name], content: now[repo.name], ...(draft ? { draft } : {}) });
+    return { repo: repo.name, branch, url, opened: !found, commit: commits[repo.name]!, ...(draft ? { draft } : {}) };
   });
 }

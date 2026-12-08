@@ -144,8 +144,11 @@ var blocking = (f) => BLOCKING.includes(f.severity);
 var lines = (...parts) => parts.filter((p) => typeof p === "string").join("\n");
 var list = (items) => items.map((item) => `- ${item}`).join("\n");
 var header = (args2, label) => `Run ${args2.key}, launch ${args2.launch}. Your answer carries label "${label}" and launch "${args2.launch}", verbatim.`;
-var worktrees = (args2) => `Worktrees, each measured from its base commit:
-${list(args2.repos.map((r) => `${r.name}: ${r.worktree} (base ${r.base})`))}`;
+var worktrees = (args2) => lines(
+  `Worktrees, each measured from its base commit:
+${list(args2.repos.map((r) => `${r.name}: ${r.worktree} (base ${r.base})`))}`,
+  `The change, from each base to the worktree's files as they stand, committed or not: cd "${args2.folder}" && node "${args2.scripts}/run-record.mts" diff ${shellWord(args2.key)} [<repository>] [--name-only]`
+);
 var steps = (all) => list(all.map((s, i) => `${i}. ${s.agent} in ${s.repo}${s.module ? `/${s.module}` : ""}: ${s.step}`));
 var findings = (handed2) => list(handed2.map((f) => `${f.id} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}${f.decision === void 0 ? "" : ` Decided: ${f.decision}`}`));
 var plan = (args2, label, problems) => lines(
@@ -211,7 +214,7 @@ ${list(args2.notes.fix)}`
 var recheck = (args2, label, node, handed2) => lines(
   header(args2, label),
   worktrees(args2),
-  node === "live" && `Run again each live line the findings name, as above, so that the record has its run on this commit:
+  node === "live" && `Run again each live line the findings name, as above, so that the record has its run on this content:
 ${list(args2.live.map((line) => liveRun(args2, line)))}`,
   `A fixer has just worked on these findings of the ${node} node. Say of each, by id, whether the code now fixes it or it is still open:
 ${findings(handed2)}`
@@ -239,50 +242,8 @@ async function recheck2(l, node, round, handed2) {
 }
 
 // ../../scripts/run/rules/proof.mts
-var proofStale = (askedAt, movedAt) => askedAt !== null && [...movedAt].some((at) => at > askedAt);
-
-// verify.mts
-async function gate2(l) {
-  const round = ++l.gateRound;
-  const answer2 = await l.ask("gate", { round }, (label) => gate(l.args, label, round), "Gate");
-  l.redOnChange = answer2.fixable;
-  l.triage = triageFrom(answer2.notNeeded);
-  return answer2;
-}
-async function gateRounds(l) {
-  while (gateMayFix(l.redOnChange, l.facts(GATE_LOOP), l.args.rounds)) {
-    const round = ++l.spent[GATE_LOOP];
-    const red = l.gateRound;
-    await l.ask("fix", { node: GATE_LOOP, round }, (label) => fixGate(l.args, label, red), "Gate");
-    l.moved(GATE_LOOP, (await gate2(l)).moved);
-  }
-}
-
-// fix.mts
-var PROVED_BEFORE_LAUNCH = -1;
-async function fixRounds(l) {
-  for (const node of CHECK_NODES) {
-    let open = l.args.findings.filter((f) => f.node === node);
-    while (nodeMayFix(open.length > 0, l.facts(node), l.args.rounds)) {
-      const round = ++l.spent[node];
-      const handed2 = open;
-      await l.ask("fix", { node, round }, (label) => fix(l.args, label, node, handed2), "Fix");
-      const { moved } = await gate2(l);
-      l.moved(node, moved);
-      const fixed = await recheck2(l, node, round, handed2);
-      open = handed2.filter((f) => !fixed.has(f.id));
-      l.last = { ...l.last, [node]: { ...l.last[node], progress: progressOf({ moved, answered: true, fixed: fixed.size > 0 }) } };
-    }
-  }
-}
-async function proveAgain(l) {
-  if (!proofStale(PROVED_BEFORE_LAUNCH, l.movedAt)) return;
-  await verdicts(l, await check2(l, dispatches("prove", l.repos).map((d) => ({ node: "prove", ...d }))), 2);
-}
-async function liveAgain(l) {
-  if (!l.args.live.length || !proofStale(PROVED_BEFORE_LAUNCH, l.movedAt)) return;
-  await check2(l, dispatches("live", l.repos, void 0, true).map((d) => ({ node: "live", ...d })));
-}
+var sameContent = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((repo) => a[repo] === b[repo]);
+var proofStale = (provedOn, gatedOn) => provedOn !== null && gatedOn !== null && !sameContent(provedOn, gatedOn);
 
 // ../../scripts/run/answer-contract.mts
 var text2 = (description) => ({ type: "string", description });
@@ -407,6 +368,7 @@ function conforms(schema, value, at = "the answer") {
 }
 
 // launch.mts
+var LAUNCHED_ON = { launch: "0" };
 var Stopped = class extends Error {
 };
 function pinned(kind, label, launch) {
@@ -424,8 +386,8 @@ var Launch = class {
   /** Each loop's rounds spent and how its last one ended, from the record's facts on and this leg's answers. */
   spent;
   last;
-  /** Where in `asked` each fix round of this launch whose gate moved the content was answered. */
-  movedAt = [];
+  /** The worktrees' content as the launch names it, reading no file: by how many of its gate rounds found it moved. */
+  content = LAUNCHED_ON;
   args;
   rt;
   constructor(args2, rt) {
@@ -442,7 +404,7 @@ var Launch = class {
   /** The gate after `loop`'s fix round found whether it moved the content. */
   moved(loop, moved) {
     this.last = afterMoved(this.last, loop, moved);
-    if (moved) this.movedAt.push(this.asked.length - 1);
+    if (moved) this.content = { launch: String(Number(this.content.launch) + 1) };
   }
   get repos() {
     return this.args.repos.map((r) => r.name);
@@ -462,6 +424,48 @@ var Launch = class {
     return results;
   }
 };
+
+// verify.mts
+async function gate2(l) {
+  const round = ++l.gateRound;
+  const answer2 = await l.ask("gate", { round }, (label) => gate(l.args, label, round), "Gate");
+  l.redOnChange = answer2.fixable;
+  l.triage = triageFrom(answer2.notNeeded);
+  return answer2;
+}
+async function gateRounds(l) {
+  while (gateMayFix(l.redOnChange, l.facts(GATE_LOOP), l.args.rounds)) {
+    const round = ++l.spent[GATE_LOOP];
+    const red = l.gateRound;
+    await l.ask("fix", { node: GATE_LOOP, round }, (label) => fixGate(l.args, label, red), "Gate");
+    l.moved(GATE_LOOP, (await gate2(l)).moved);
+  }
+}
+
+// fix.mts
+async function fixRounds(l) {
+  for (const node of CHECK_NODES) {
+    let open = l.args.findings.filter((f) => f.node === node);
+    while (nodeMayFix(open.length > 0, l.facts(node), l.args.rounds)) {
+      const round = ++l.spent[node];
+      const handed2 = open;
+      await l.ask("fix", { node, round }, (label) => fix(l.args, label, node, handed2), "Fix");
+      const { moved } = await gate2(l);
+      l.moved(node, moved);
+      const fixed = await recheck2(l, node, round, handed2);
+      open = handed2.filter((f) => !fixed.has(f.id));
+      l.last = { ...l.last, [node]: { ...l.last[node], progress: progressOf({ moved, answered: true, fixed: fixed.size > 0 }) } };
+    }
+  }
+}
+async function proveAgain(l) {
+  if (!proofStale(LAUNCHED_ON, l.content)) return;
+  await verdicts(l, await check2(l, dispatches("prove", l.repos).map((d) => ({ node: "prove", ...d }))), 2);
+}
+async function liveAgain(l) {
+  if (!l.args.live.length || !proofStale(LAUNCHED_ON, l.content)) return;
+  await check2(l, dispatches("live", l.repos, void 0, true).map((d) => ({ node: "live", ...d })));
+}
 
 // plan.mts
 async function plan3(l) {

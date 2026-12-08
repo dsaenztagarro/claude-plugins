@@ -373,7 +373,7 @@ export function driveView(drive: DriveRecord): DriveView {
     const latest = (ticket: string, line: string) => lived.findLast((e) => e.ticket === ticket && e.line === line);
     const stateOfLine = (l: { ticket: string; line: LiveLine }, heads: Record<string, string> | null) => {
       const ran = latest(l.ticket, l.line.id);
-      return ran ? lineState(l.line, result(ran.n), heads ?? ran.heads) : 'none';
+      return ran ? lineState(l.line, result(ran.n), ran.heads, heads ?? ran.heads) : 'none';
     };
     return {
       id: epic.id, title: epic.title, index, tickets: mine, branches, pulls, merged,
