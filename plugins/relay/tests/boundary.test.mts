@@ -98,3 +98,10 @@ test('no file but the content module spells the git commands that take a content
   expect(fs.existsSync(owner)).toBe(true);
   expect(spelledOutside(owner, [/\bwrite-tree\b/, /\bGIT_INDEX_FILE\b/, new RegExp(`${quoted('add')},\\s*${quoted('-A')}`), /\bgit\s+(?:-\S+\s+\S+\s+)*add\s+-A\b/])).toEqual([]);
 });
+
+test('no code but publish decides whether a commit is publish\'s', () => {
+  const owner = path.join(plugin, 'scripts', 'run', 'publish.mts');
+  const roots = [path.join(plugin, 'scripts'), path.join(plugin, 'workflows', 'src')];
+  const reading = roots.flatMap((root) => files(root)).filter((file) => file.endsWith('.mts') && /\.committed\b/.test(fs.readFileSync(file, 'utf-8')));
+  expect(reading.map((file) => path.relative(plugin, file))).toEqual([path.relative(plugin, owner)]);
+});

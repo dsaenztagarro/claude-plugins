@@ -81,6 +81,7 @@ Repeat until `next` says nothing is left for the workflow. A refusal from a scri
 The summary is the one part of the description the record cannot know; the session writes nothing else of it.
 Once the gate ran on the worktrees' content as it stands and every check finished, publish writes one commit per repository of that content over the commit the worktree was cut from, with the title as its message, under the hooks recorded at the cut; it pushes each to the origin recorded at the cut, and opens each pull request with the description it renders from the record: `## Sequence` with the ticket and the run's pull request in each other repository, the summary, the gate's last round, `## Still open`, `## Notes`, the run's status, and `Closes <id>` in the last repository's.
 A commit the repository's hooks refuse stops it with their output, and nothing is pushed: fix what they say in the worktree, run `gate.mts round <key>`, and publish again.
+Publish records each commit it writes before it pushes it, so a publish cut short — a push refused, a pull request that failed to open — is taken up by publishing again.
 A raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused while the run is open.
 
 ## 6. Close

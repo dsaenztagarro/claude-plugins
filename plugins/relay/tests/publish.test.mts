@@ -26,7 +26,7 @@ import { dispatches } from '../scripts/run/rules/triage.mts';
 import { SESSION, leg, world, type Answerer } from './workflow-harness.mts';
 
 /** A fake `gh` that answers `pr list` from the pull requests it opened, keeps each body it was handed, and records every call. */
-function fakeGh() {
+function fakeGh(down = { create: false }) {
   const calls: string[][] = [];
   const bodies: string[] = [];
   const opened = new Map<string, string>();
@@ -34,6 +34,7 @@ function fakeGh() {
     calls.push(args);
     const branch = args[args.indexOf('--head') + 1]!;
     if (args[1] === 'list') return opened.get(`${cwd} ${branch}`) ?? '';
+    if (down.create) throw new Refused('gh pr create: HTTP 502');
     bodies.push(fs.readFileSync(args[args.indexOf('--body-file') + 1]!, 'utf-8'));
     const url = `https://example.test/${path.basename(cwd)}/pull/${opened.size + 1}`;
     opened.set(`${cwd} ${branch}`, url);
@@ -159,7 +160,7 @@ test('publish again after the content changed replaces the commit it pushed befo
   expect(created(fake.calls)).toHaveLength(1);
 }, 20_000);
 
-test('a run\'s branch someone else moved at its origin is refused, and the local branch is left where it was', () => {
+test('a run\'s branch at a commit the record does not know is refused, and the local branch is left where it was', () => {
   const r = run({ straight: true });
   planLeg(r);
   buildLeg(r);
@@ -169,9 +170,63 @@ test('a run\'s branch someone else moved at its origin is refused, and the local
   write(r.worktree, { 'a.rb': 'total = 3\n' });
   round(r.record);
   proved(r);
-  expect(() => publish(r.record, SAID, fakeGh().gh)).toThrow(/^relay\/12 at api's origin is at [0-9a-f]+, not at the commit the run published there, [0-9a-f]+: someone else moved it, and nothing is replaced$/);
+  expect(() => publish(r.record, SAID, fakeGh().gh)).toThrow(/^relay\/12 at api's origin is at [0-9a-f]+, a commit the run never wrote: someone else moved it, and nothing is replaced$/);
   expect([pushed(r), git(r.worktree, 'rev-parse', 'HEAD')]).toEqual([other, first!.commit]);
 }, 20_000);
+
+/** A hook in a folder of the run's own, recorded as the repository's hooks path as a cut would have found it. */
+function hooked(r: Run, repo: string, hook: string, script: string): string {
+  const hooks = path.join(r.record.folder, `hooks.${repo}`);
+  write(hooks, { [hook]: `#!/bin/sh\n${script}\n` });
+  fs.chmodSync(path.join(hooks, hook), 0o755);
+  const cuts = r.record.cuts();
+  r.record.append('cloned', { ...r.record.last('cloned'), cuts: { ...cuts, [repo]: { ...cuts[repo]!, hooks } } });
+  return hooks;
+}
+
+test('an agent\'s single commit holding the proven content is not what is pushed: publish writes its own, under the recorded hooks', () => {
+  const r = run({ straight: true });
+  hooked(r, 'api', 'commit-msg', 'echo hooked >> "$(dirname "$0")/ran"');
+  planLeg(r);
+  buildLeg(r);
+  git(r.worktree, 'add', '-A');
+  git(r.worktree, 'commit', '--no-verify', '-qm', 'wip: agent commit');
+  const agents = git(r.worktree, 'rev-parse', 'HEAD');
+  const [published] = publish(r.record, SAID, fakeGh().gh);
+  expect(published!.commit).not.toBe(agents);
+  expect(git(origin(r), 'log', '--format=%s', `${r.base}..${r.record.branch}`)).toBe('feat: total');
+  expect(fs.readFileSync(path.join(r.record.folder, 'hooks.api', 'ran'), 'utf-8')).toBe('hooked\n');
+}, 20_000);
+
+test('a publish whose pull request failed to open goes through on the retry, after the content changed', () => {
+  const r = run({ straight: true });
+  const down = { create: true };
+  const fake = fakeGh(down);
+  planLeg(r);
+  buildLeg(r);
+  expect(() => publish(r.record, SAID, fake.gh)).toThrow(/HTTP 502/);
+  const landed = pushed(r);
+  expect(landed).not.toBe('');
+  down.create = false;
+  write(r.worktree, { 'a.rb': 'total = 3\n' });
+  round(r.record);
+  proved(r);
+  const [published] = publish(r.record, SAID, fake.gh);
+  expect(published).toMatchObject({ opened: true });
+  expect(pushed(r)).toBe(published!.commit);
+  expect(published!.commit).not.toBe(landed);
+  expect(git(origin(r), 'log', '--format=%s', `${r.base}..${r.record.branch}`)).toBe('feat: total');
+}, 20_000);
+
+test('a publish whose second repository\'s push failed once goes through on the retry', async () => {
+  const r = await builtOnTwo();
+  const hooks = hooked(r, 'web', 'pre-push', 'echo "pre-push: the network is down" >&2; exit 1');
+  const fake = fakeGh();
+  expect(() => publish(r.record, SAID, fake.gh)).toThrow(/pre-push: the network is down/);
+  fs.rmSync(path.join(hooks, 'pre-push'));
+  expect(publish(r.record, SAID, fake.gh).map((p) => [p.repo, p.opened])).toEqual([['api', true], ['web', true]]);
+  for (const repo of r.record.repos()) expect(git(git(repo.worktree, 'remote', 'get-url', 'origin'), 'log', '--oneline', `${repo.base}..${r.record.branch}`).split('\n')).toHaveLength(1);
+}, 40_000);
 
 test('a run whose content equals its base is refused before any commit, naming that there is no change', () => {
   const r = run({ straight: true });
@@ -302,6 +357,19 @@ function twoRepositories(): Run {
   const shipped = path.join(record.folder, '..', `${WORKFLOW}.js`);
   fs.writeFileSync(shipped, 'export const meta = {}\n');
   return { record, worktree: path.join(record.paths.ws, 'api'), base: record.repos()[0]!.base, shipped, workflow: { name: `${PLUGIN}:${WORKFLOW}`, file: shipped } };
+}
+
+/** A run on two repositories, planned and built through the workflow, finished and ready to publish. */
+async function builtOnTwo(): Promise<Run> {
+  const r = twoRepositories();
+  const steps = ['api', 'web'].map((repo) => ({ repo, agent: 'implementer', step: `add the total in ${repo}` }));
+  const answerer = world(r, {
+    plan: () => ({ summary: 'two steps', steps }),
+    implement: (label) => (write(path.join(r.record.paths.ws, label.parts.repo!), { [`${label.parts.repo}.rb`]: 'total = 1\n' }), { summary: 'done' }),
+  });
+  for (const _ of ['plan', 'build']) await leg(r, answerer);
+  expect(state(r.record)).toBe('finished');
+  return r;
 }
 
 test('a run whose agents never commit publishes one commit per repository', async () => {

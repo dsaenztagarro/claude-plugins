@@ -17,7 +17,7 @@ import { GitFailure, commitOver, git, head, moveBranch, originOf, parentsOf, pus
 import { Refused, publicationOf, publishRefusal, pushRefusal } from './lifecycle.mts';
 import { descriptionFile, type Repo, type RunRecord } from './record.mts';
 import { status } from './status.mts';
-import { view } from './view.mts';
+import { view, type View } from './view.mts';
 
 export type { Gh };
 
@@ -76,13 +76,22 @@ function executable(file: string): boolean {
 }
 
 /**
- * The commit that carries a repository's proven content: the one publish already wrote, when the branch is at it,
- * else a new one over the base, under the hooks recorded when the worktree was cut.
+ * Whether the record says publish wrote `commit` in `repo`, for `content` when one is given. Publish records each
+ * commit it writes before it pushes it, so a retry knows its own commits from an agent's or a stranger's; this is the
+ * only place that decides it.
  */
-function oneCommit(repo: Repo, content: string, message: string, hooks: string): string {
+const publishWrote = (v: View, repo: string, commit: string | null, content?: string): boolean =>
+  commit !== null && v.committed.some((c) => c.repo === repo && c.commit === commit && (content === undefined || c.content === content));
+
+/**
+ * The commit that carries a repository's proven content: the one publish wrote for it, when the branch is at it, else
+ * a new one over the base, under the hooks recorded when the worktree was cut, folding in whatever an agent committed.
+ * A commit it writes is recorded before anything pushes it.
+ */
+function oneCommit(record: RunRecord, v: View, repo: Repo, branch: string, content: string, message: string, hooks: string): string {
   const at = head(repo.worktree);
   const parents = parentsOf(repo.worktree, at);
-  if (parents.length === 1 && parents[0] === repo.base && contentAt(repo.worktree, at) === content) return at;
+  if (parents.length === 1 && parents[0] === repo.base && publishWrote(v, repo.name, at, content)) return at;
   let was: string;
   try {
     was = commitOver(repo.worktree, repo.base, content, message, hooks);
@@ -95,7 +104,9 @@ function oneCommit(repo: Repo, content: string, message: string, hooks: string):
     moveBranch(repo.worktree, was);
     throw new Refused(`${repo.name}'s hooks changed the files of its commit, so it is not the content the gate proved; nothing is pushed: run the gate again on the worktree as the hooks left it`);
   }
-  return head(repo.worktree);
+  const commit = head(repo.worktree);
+  record.append('committed', { repo: repo.name, branch, commit, content });
+  return commit;
 }
 
 /**
@@ -129,22 +140,16 @@ export function publish(record: RunRecord, publishing: Publishing, run: Gh = gh)
   const detached = v.repos.filter((r) => !branches[r.name]).map((r) => r.name);
   if (detached.length) throw new Refused(`on no branch: ${detached.join(', ')}; a worktree of a run is on the branch it was cut with`);
 
-  // Publish is the only writer of a run's branch: it replaces what it pushed there before, and nothing anyone else did.
-  const was = Object.fromEntries(v.repos.map((repo) => [repo.name, head(repo.worktree)]));
+  // Publish is the only writer of a run's branch: origin may hold it at a commit publish wrote, and nothing else.
+  const tips = Object.fromEntries(v.repos.map((repo) => [repo.name, remoteTip(repo.worktree, branches[repo.name]!)]));
+  const foreign = v.repos.filter((repo) => tips[repo.name] !== null && !publishWrote(v, repo.name, tips[repo.name]!));
+  if (foreign.length) {
+    throw new Refused(foreign.map((repo) => `${branches[repo.name]} at ${repo.name}'s origin is at ${tips[repo.name]}, a commit the run never wrote: someone else moved it, and nothing is replaced`).join('\n'));
+  }
   const commits: Record<string, string> = {};
-  try {
-    for (const repo of v.repos) commits[repo.name] = oneCommit(repo, now[repo.name]!, publishing.title, cuts[repo.name]!.hooks);
-    for (const repo of v.repos) {
-      const branch = branches[repo.name]!;
-      const leased = v.published.find((p) => p.repo === repo.name)?.commit ?? null;
-      const tip = remoteTip(repo.worktree, branch);
-      if (tip === commits[repo.name]) continue;
-      if (tip !== leased) throw new Refused(`${branch} at ${repo.name}'s origin is at ${tip ?? 'nothing'}, not at the commit the run published there, ${leased ?? 'none'}: someone else moved it, and nothing is replaced`);
-      pushBranch(repo.worktree, branch, cuts[repo.name]!.hooks, leased);
-    }
-  } catch (error) {
-    for (const repo of v.repos) if (head(repo.worktree) !== was[repo.name]) moveBranch(repo.worktree, was[repo.name]!);
-    throw error;
+  for (const repo of v.repos) commits[repo.name] = oneCommit(record, v, repo, branches[repo.name]!, now[repo.name]!, publishing.title, cuts[repo.name]!.hooks);
+  for (const repo of v.repos) {
+    if (tips[repo.name] !== commits[repo.name]) pushBranch(repo.worktree, branches[repo.name]!, cuts[repo.name]!.hooks, tips[repo.name] ?? null);
   }
 
   return v.repos.map((repo) => {
