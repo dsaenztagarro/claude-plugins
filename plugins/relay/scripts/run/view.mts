@@ -16,7 +16,7 @@ import type { Handed, Input } from '../../workflows/src/args.mts';
 import { flow, type Finding, type Plan, type Progress } from '../../workflows/src/flow.mts';
 import { replay } from '../../workflows/src/runtime.mts';
 import { SCHEMAS, conforms } from './answer-contract.mts';
-import { agentTypeOf, parseLabel } from './labels.mts';
+import { agentTypeOf, parseLabel, readFromFile } from './labels.mts';
 import { CHECK_NODES, NODE_RECHECKER, PLUGIN, isCheckNode, type Checkpoint, type Kind } from './model.mts';
 import { liveFile, roundFile, type Event, type Repo, type RunRecord } from './record.mts';
 import { fixable as isFixable } from './rules/blocking.mts';
@@ -211,25 +211,27 @@ export function view(record: RunRecord): View {
     const wrong = conforms(SCHEMAS[label.kind], e.output);
     if (wrong) return void refused.push(`${text}: ${wrong}`);
     const answer = without(e.output);
-    if (label.kind === 'gate') {
-      // A gate round's result is the gate's own file: the round it ran just before this answer, which no other answer claimed.
-      const round = roundBefore(at);
-      if (!round || claimed.has(round.at)) return void refused.push(`${text}: the gate wrote no round for it`);
-      claimed.add(round.at);
-      return take({ label: text, answer: { green: round.green, moved: round.moved, fixable: redOnChange(round), notNeeded: notNeeded(triageOf(round)), contents: round.contents } }, at);
+    if (!readFromFile(label)) return take({ label: text, answer: { ...answer, ...(e.content ? { content: e.content } : {}) } }, at);
+    switch (label.kind) {
+      case 'gate': {
+        // A gate round's result is the gate's own file: the round it ran just before this answer, which no other answer claimed.
+        const round = roundBefore(at);
+        if (!round || claimed.has(round.at)) return void refused.push(`${text}: the gate wrote no round for it`);
+        claimed.add(round.at);
+        return take({ label: text, answer: { green: round.green, moved: round.moved, fixable: redOnChange(round), notNeeded: notNeeded(triageOf(round)), contents: round.contents } }, at);
+      }
+      case 'check': {
+        // A live finding is what a recorded run shows, never what the agent says of it; it stands once every line has a run on the content the gate last ran on.
+        const states = liveAt(at);
+        if (liveLines.some((l) => states[l.id]!.state === 'none')) return void refused.push(`${text}: a live line has no run on the content the gate last ran on`);
+        const red = liveLines.filter((l) => states[l.id]!.state === 'red').map((l) => ({ line: l.id, what: describeRed(l, states[l.id]!.result!, states[l.id]!.made!.n) }));
+        return take({ label: text, answer: { red, ...(e.content ? { content: e.content } : {}) } }, at);
+      }
+      default: {
+        const states = liveAt(at);
+        return take({ label: text, answer: { answers: answer.answers, lines: Object.fromEntries(liveLines.map((l) => [l.id, states[l.id]!.state])) } }, at);
+      }
     }
-    if (label.kind === 'check' && label.parts.node === 'live') {
-      // A live finding is what a recorded run shows, never what the agent says of it; it stands once every line has a run on the content the gate last ran on.
-      const states = liveAt(at);
-      if (liveLines.some((l) => states[l.id]!.state === 'none')) return void refused.push(`${text}: a live line has no run on the content the gate last ran on`);
-      const red = liveLines.filter((l) => states[l.id]!.state === 'red').map((l) => ({ line: l.id, what: describeRed(l, states[l.id]!.result!, states[l.id]!.made!.n) }));
-      return take({ label: text, answer: { red, ...(e.content ? { content: e.content } : {}) } }, at);
-    }
-    if (label.kind === 'recheck' && label.parts.node === 'live') {
-      const states = liveAt(at);
-      return take({ label: text, answer: { answers: answer.answers, lines: Object.fromEntries(liveLines.map((l) => [l.id, states[l.id]!.state])) } }, at);
-    }
-    take({ label: text, answer: { ...answer, ...(e.content ? { content: e.content } : {}) } }, at);
   });
 
   // A round no gate step took was the session's: the flow reads it at its place in the record.

@@ -203,7 +203,8 @@ describe('a red line', () => {
   test('a red live line is a finding the fixer takes, rechecked by running it again', async () => {
     const r = liveRun([{}]);
     planLeg(r);
-    await startRun(r, world(r, checking(r)));
+    // The fixer is not reached yet: the run stops where the live finding is due a fix.
+    await startRun(r, world(r, { ...checking(r), fix: () => null }));
     const raised = tail(r).findings;
     expect(raised).toEqual([expect.objectContaining({ node: 'live', severity: 'high', line: 'L1', open: true, verdict: 'holds' })]);
     // What a target printed never leaves the machine: the finding names the run file and the exit codes, not the output.
@@ -221,7 +222,7 @@ describe('a red line', () => {
 
     const mended = liveRun([{}]);
     planLeg(mended);
-    await startRun(mended, world(mended, checking(mended)));
+    await startRun(mended, world(mended, { ...checking(mended), fix: () => null }));
     const fixed = await startRun(mended, world(mended, { ...rechecked(mended), fix: () => (write(mended.worktree, { status: 'ok\n' }), { summary: 'fixed' }) }));
     expect(fixed.calls.map((c: { label: string }) => c.label)).toContain('recheck:live:live-checker:all:1');
     expect(tail(mended).findings[0]!.open).toBe(false);
@@ -257,7 +258,7 @@ describe('a red line', () => {
 
     const left = liveRun([{}], { rounds: 1 });
     planLeg(left);
-    await startRun(left, world(left, checking(left)));
+    await startRun(left, world(left, { ...checking(left), fix: () => null }));
     expect(publicationOf(left.record, held(left))).toEqual({ publish: 'wait', why: 'live-red' });
   }, 30_000);
 });

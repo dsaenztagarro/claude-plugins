@@ -24,7 +24,7 @@
 // checkpoint the run already went past, which the record shows by holding an
 // answer recorded after it, is none.
 import { SCHEMAS, conforms, planProblems, type PlanStep } from '../../scripts/run/answer-contract.mts';
-import { LOCATION, labelOf, placeOf, type LabelKind } from '../../scripts/run/labels.mts';
+import { LOCATION, labelOf, placeOf, readFromFile, type LabelKind } from '../../scripts/run/labels.mts';
 import { CHECK_NODES, MAX_NOTES, NODE_RECHECKER, isCheckNode, type CheckNode, type Checkpoint } from '../../scripts/run/model.mts';
 import { blocking, fixable } from '../../scripts/run/rules/blocking.mts';
 import { waits } from '../../scripts/run/rules/checkpoint.mts';
@@ -73,6 +73,8 @@ export interface Progress {
   steps: Step[];
   /** The labels it asked an agent for. */
   asked: string[];
+  /** The steps an agent answered whose result the record reads from a file: the start ended there, and the next reads them from the record. */
+  read: string[];
   developerNotes: Record<Checkpoint, string[]>;
 }
 
@@ -120,8 +122,7 @@ class Run {
   readonly asked: string[] = [];
   readonly planNotes: string[] = [];
   readonly fixNotes: string[] = [];
-  /** Whether a gate step was asked of an agent in this start: a round it ran is newer than any the record handed. */
-  gatedLive = false;
+  readonly read: string[] = [];
 
   constructor(input: Input) {
     this.input = input;
@@ -166,6 +167,12 @@ class Run {
       throw new Stopped(`${label} gave no answer`);
     }
     this.steps.push({ label, node, at: null, after: line.at });
+    // The record reads this step's result from a file, never from the agent: the next start takes it from the record.
+    const asked = { kind, parts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, String(v)])) };
+    if (readFromFile(asked)) {
+      this.read.push(label);
+      throw new Stopped(`${label} is read from the record by the next start`);
+    }
     return answer;
   }
 
@@ -193,9 +200,8 @@ class Run {
     return [...this.answers.values()].some((list) => list.some((h) => h.at > this.cursor));
   }
 
-  /** The latest gate round a session ran after the furthest answer taken, taken once; none when this start asked a gate step itself, whose round is newer. */
+  /** The latest gate round a session ran after the furthest answer taken, taken once. */
   takeRound(): GateResult | null {
-    if (this.gatedLive) return null;
     const latest = this.rounds.filter((o) => o.at > this.cursor).at(-1);
     if (!latest) return null;
     this.cursor = latest.at;
@@ -300,7 +306,7 @@ class Run {
         return { ...f, open, ...(verdict ? { verdict } : {}), ...(open && verdict === 'needs-design' ? { question: asked ?? f.what } : {}) };
       }),
       notes: [...this.notes], rounds: { ...this.spent }, last: { ...this.last }, redOnChange: this.redOnChange,
-      steps: [...this.steps], asked: [...this.asked], developerNotes,
+      steps: [...this.steps], asked: [...this.asked], read: [...this.read], developerNotes,
     };
   }
 }
@@ -343,7 +349,6 @@ function* implement(r: Run, line: Line): Flow<void> {
 function* gate(r: Run, line: Line): Flow<{ moved: boolean }> {
   const round = ++r.gateRound;
   const answer = yield* r.ask(line, 'gate', { round }, (label) => brief.gate(r.input, label), 'Gate');
-  if (!answer.contents) r.gatedLive = true;
   return taken(r, answer);
 }
 

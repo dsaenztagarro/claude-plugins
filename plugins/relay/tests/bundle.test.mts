@@ -21,7 +21,7 @@ test('the bundle runs the flow with only the Workflow runtime\'s globals (wiring
   const body = script.replace(/^export const meta/, 'const meta');
   const played = runtime(() => ({ summary: 'one step', steps: [{ agent: 'implementer', repo: 'api', step: 'add the total' }] }));
   const result = await new AsyncFunction('agent', 'parallel', 'log', 'args', body)(played.rt.agent, played.rt.parallel, played.rt.log, inputFor({ straight: false }));
-  expect(result).toEqual({ key: '12', launch: 'L1', asked: ['plan:1'], done: false, next: [], wait: 'plan' });
+  expect(result).toEqual({ key: '12', launch: 'L1', asked: ['plan:1'], done: false, next: [], read: [], wait: 'plan' });
   expect(played.calls[0]!.options).toMatchObject({ label: 'plan:1', agentType: 'relay:planner', phase: 'Plan' });
 });
 
