@@ -291,6 +291,14 @@ describe('each rule has one module', () => {
     expect(read(path.join('workflows', 'src', 'start.mts'))).toMatch(/\bconduct\(flow\(/);
   });
 
+  test('where a run stands is read from one replay of its flow, which no other reader derives apart', () => {
+    const view = path.join('scripts', 'run', 'view.mts');
+    expect(sources.filter((file) => file !== view && /\breplay\(/.test(read(file)) && !file.startsWith(path.join('workflows', 'src')))).toEqual([]);
+    expect(read(view).match(/\breplay\(flow\(/g)).toHaveLength(1);
+    // Which rounds count and where a run waits are the flow's: no reader picks a round out of the gate's or reads a start's own terms.
+    expect(sources.filter((file) => /\bargs\??\.straight\b|\.at\(-1\)[^\n]*\bclaimed\b|\bclaimed\b[^\n]*\.at\(-1\)/.test(read(file)))).toEqual([]);
+  });
+
   test('no file but the workflow\'s flow states the order of a run', () => {
     const flow = path.join('workflows', 'src', 'flow.mts');
     // A step is asked only where its label is built, and a run's stages are named in sequence only there.
