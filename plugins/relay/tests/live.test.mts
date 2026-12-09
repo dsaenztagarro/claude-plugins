@@ -14,7 +14,7 @@ import { LOCAL_FILE, main as liveMain, probe, probeAt, readLocal, runLine } from
 import { design } from '../scripts/resolver.mts';
 import { stillOpen } from '../scripts/run/findings.mts';
 import { main as recordMain } from '../scripts/run-record.mts';
-import { approveLive, args, closeProblems, publicationOf } from '../scripts/run/lifecycle.mts';
+import { approveLive, args, closeProblems, publicationOf, publishRefusal } from '../scripts/run/lifecycle.mts';
 import { labelOf } from '../scripts/run/labels.mts';
 import { dispatches } from '../scripts/run/rules/triage.mts';
 import { lineState, liveDigest } from '../scripts/run/rules/live.mts';
@@ -133,7 +133,6 @@ describe('a run of a line', () => {
     answer(r, launch, labelOf('check', { node: 'live', agent: 'live-checker', repo: 'all', pass: 1 }), 'live-checker', {
       findings: [{ severity: 'high', where: 'status:1', what: 'the agent says it is red' }], notes: [], notRun: 'it passed, I looked',
     });
-    expect(tail(r).refused).toEqual(['check:live:live-checker:all:1: a live line has no run on the content the gate last ran on']);
     expect(tail(r).live.state).toEqual({ L1: 'none' });
     expect(tail(r).findings).toEqual([]);
   });
@@ -227,6 +226,19 @@ describe('a red line', () => {
     expect(fixed.calls.map((c: { label: string }) => c.label)).toContain('recheck:live:live-checker:all:1');
     expect(tail(mended).findings[0]!.open).toBe(false);
     expect(tail(mended).live.state).toEqual({ L1: 'green' });
+  }, 30_000);
+
+  test('a live line\'s run counts only on the content the gate last ran on before the live check', async () => {
+    const r = liveRun([{}], {}, { status: 'ok\n' });
+    planLeg(r);
+    const reported: Answerer = (label) => ({ findings: label.parts.agent === 'reviewer' && label.parts.pass === '1' ? [{ severity: 'high', where: 'a.rb:1', what: 'wrong' }] : [] });
+    // The fix breaks the line; the live check taken again answers without running it on the fixed content.
+    const lazy: Answerer = (label, prompt) => (label.parts.node === 'live' && label.parts.pass !== '1' ? { findings: [] } : checking(r).check!(label, prompt) && reported(label, prompt));
+    await startRun(r, world(r, { check: lazy, fix: () => (write(r.worktree, { status: 'bad\n', 'a.rb': 'total = 7\n' }), { summary: 'fixed' }) }));
+    const v = tail(r);
+    expect(v.progress.done).toBe(false);
+    expect(v.progress.next).toEqual([expect.stringMatching(/^check:live:live-checker:all:\d+$/)]);
+    expect(publishRefusal(r.record)).toMatch(/^the run has not finished/);
   }, 30_000);
 
   test('a live line red by its environment goes to no fixer', async () => {
