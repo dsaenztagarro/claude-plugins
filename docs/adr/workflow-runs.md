@@ -66,7 +66,7 @@ The record describes no order of its own.
 To say what comes next, which findings stand and how many rounds each loop spent, it runs the same flow, imported from the source the bundle is built from, over the same answers with a driver that starts no agent; the flow is a generator, so the workflow's driver awaits each agent and the record's answers each step from what it holds.
 What an agent could misreport is taken from the record instead of the agent: a gate step's answer is the round the gate wrote just before it, which no other step took, and a live check's or a live recheck's is the lines' recorded runs on the content the gate last ran on.
 Whether the content moved across a fix is read from the content of the rounds the flow took, never from a round's own flag, which measured against whichever round ran before it, one an agent ran and died before answering included.
-The workflow reads no file, so a start learns of a live line red by its change only from the record, at the start after the one that ran it.
+The workflow reads no file, so a step whose result the record reads from a file ends the start once an agent answered it, and the next start reads that result from the record: a start never acts on an agent's word where the record reads a file. It costs one start for each gate round and live check an agent runs; the recorded runs take two to five starts each, against one to three when the flow read the gate agent's answer, and the alternative, reading that answer within the start, lets the start and the record take different paths whenever the two disagree.
 A gate round no gate step took, which a session ran, is handed to the flow at its place in the record and taken once the flow's rounds before it are done, as the gate's word on the content as it stands.
 
 A place the run waits for a person is an input the flow reads, not a state: the plan checkpoint after a plan, unless the start is straight, and the findings checkpoint once the checks are verified and a fix round is due.
@@ -133,7 +133,7 @@ A gate that records its result against the content is what lets publish refuse c
 The contract is JSON, not YAML: Node parses it with nothing installed, and an install of the plugin carries no package.
 
 A round also records the files the change touches and which of them are tests — those its subsystems name, else those named and placed like tests — and the checks a change calls for are read from that: the security check is not needed for a change to tests, docs or styles alone.
-The gate's agent hands the workflow the checks that are not needed, since the workflow reads no file; the record hands the flow the round's own file, so a misreport steers at most the start it was given in, never a check the record asks for.
+The gate's agent hands the workflow the checks that are not needed, since the workflow reads no file; the record hands the flow the round's own file, and the start ends on the gate agent's answer, so a misreport steers nothing.
 
 ### A run's worktrees are cut by one seam from the source its start recorded
 
@@ -267,6 +267,7 @@ The status is what two pipelines are compared on: each node with its wall-clock,
 - **A description of what remains of a launch kept beside the workflow.** It is a second copy of the flow's order.
 - **A rule in the record that names the next step from the labels answered.** The second copy again, however short.
 - **The workflow reporting where it ended.** A launch that dies reports nothing.
+- **A start that acts on the gate agent's or the live checker's answer, which the record reads from a file instead.** The start and the record then take different paths, number findings differently and reuse a step's label for another round, and a run can never finish.
 - **Vouching for a launch by the script's identity and the arguments the record printed.** It refused honest launches, a checkout's line endings and a plugin upgraded mid-run among them, and the launch id alone ties an answer to its run.
 - **A Stop hook holding the session's turn while a launch is unread.** Nothing is unread once the record reads the answers whenever it is asked.
 - **A seal that commits what the agents left before each round, and reports a new file outside a commit as left behind.** It made a run's correctness depend on how an agent used git, and a scratch file it left out was still in the tree the steps ran on.

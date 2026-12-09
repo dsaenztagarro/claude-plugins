@@ -8,6 +8,7 @@ import { args } from '../scripts/run/lifecycle.mts';
 import { PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { parseLabel, type Label } from '../scripts/run/labels.mts';
 import { RunRecord } from '../scripts/run/record.mts';
+import { view } from '../scripts/run/view.mts';
 import { notNeeded, triageOf } from '../scripts/run/rules/triage.mts';
 import type { Input } from '../workflows/src/args.mts';
 import { startDrive } from '../workflows/src/drive-flow.mts';
@@ -84,17 +85,51 @@ export function world(r: Run, overrides: Partial<Record<Label['kind'], Answerer>
   return (label, prompt) => (overrides[label.kind] ?? base[label.kind])(label, prompt);
 }
 
-/** Print what a start is handed, start the shipped workflow on it through the hook, and run the flow to where it ends. */
+/** Whether a start ended only on steps the record reads from a file: the session starts the workflow again, as `next` says. */
+const readOnly = (result: Result) => !result.done && !result.wait && !result.next.length && result.read.length > 0;
+
+/**
+ * Print what a start is handed, start the shipped workflow on it through the hook, and run the flow to where it ends;
+ * a start that ended on a step the record reads from a file is followed by the next, as the session's would be.
+ */
 export async function startRun(r: Run, answerer: Answerer, options: { straight?: boolean; session?: string } = {}) {
-  const printed = args(r.record, '/plugin/scripts', options.straight ?? r.straight) as unknown as Input;
-  hook(r, {
-    hook_event_name: 'PostToolUse', tool_name: 'Workflow',
-    tool_input: { name: `${PLUGIN}:${WORKFLOW}`, args: printed },
-    tool_response: { status: 'async_launched', runId: 'wf_1' },
-  }, options.session);
   const played = runtime(answerer, r);
-  const result: Result = await conduct(printed, played.rt);
-  return { printed, result, calls: played.calls };
+  let first: Input | null = null;
+  let result: Result;
+  let starts = 0;
+  do {
+    const printed = args(r.record, '/plugin/scripts', options.straight ?? r.straight) as unknown as Input;
+    first ??= printed;
+    hook(r, {
+      hook_event_name: 'PostToolUse', tool_name: 'Workflow',
+      tool_input: { name: `${PLUGIN}:${WORKFLOW}`, args: printed },
+      tool_response: { status: 'async_launched', runId: 'wf_1' },
+    }, options.session);
+    result = await conduct(printed, played.rt);
+    starts++;
+  } while (readOnly(result) && !view(r.record).progressFor(options.straight ?? r.straight).done);
+  return { printed: first!, result, calls: played.calls, starts };
+}
+
+/**
+ * Run a flow that is not on disk to where it ends, start after start, each handed the answers the earlier ones were
+ * given, as the record would hand them.
+ */
+export async function startAll(input: Input, rt: Runtime): Promise<Result & { starts: number }> {
+  const handed = [...input.handed];
+  const asking = rt.agent;
+  const recording: Runtime = { ...rt, agent: async (prompt, options) => {
+    const answer = await asking(prompt, options);
+    if (answer) handed.push({ label: options.label, answer });
+    return answer;
+  } };
+  let result: Result;
+  let starts = 0;
+  do {
+    result = await conduct({ ...input, handed: [...handed] }, recording);
+    starts++;
+  } while (readOnly(result));
+  return { ...result, starts };
 }
 
 /** The input of a start, as the record prints it, for a run that is not on disk. */
