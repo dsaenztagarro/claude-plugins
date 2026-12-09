@@ -299,6 +299,12 @@ describe('each rule has one module', () => {
     expect(sources.filter((file) => /\bargs\??\.straight\b|\.at\(-1\)[^\n]*\bclaimed\b|\bclaimed\b[^\n]*\.at\(-1\)/.test(read(file)))).toEqual([]);
   });
 
+  test('a gate round is read by the number its answer names, or by the content it ran on, never by its place among the answers', () => {
+    const readers = [path.join('scripts', 'run', 'view.mts'), path.join('workflows', 'src', 'flow.mts')];
+    expect(readers.filter((file) => /\bclaimed\b|\broundBefore\b|\b(?:round|r|o)\.at\s*[<>]|\bin h\b[^\n]*\bround\b/.test(read(file)))).toEqual([]);
+    expect(read(path.join('scripts', 'run', 'view.mts'))).toMatch(/round\.round === e\.output\.round/);
+  });
+
   test('no file but the workflow\'s flow states the order of a run', () => {
     const flow = path.join('workflows', 'src', 'flow.mts');
     // A step is asked only where its label is built, and a run's stages are named in sequence only there.

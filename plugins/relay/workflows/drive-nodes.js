@@ -56,11 +56,12 @@ var SCHEMAS = {
   implement: answer({ summary }),
   gate: answer({
     summary,
+    round: { type: "integer", description: "The round the gate printed: the record reads its result from the gate's own file." },
     green: { type: "boolean", description: "Whether the round the gate printed is green." },
     moved: { type: "boolean", description: "Whether the round the gate printed moved any worktree's content." },
     fixable: { type: "boolean", description: "Whether a step of the round is red on the change and green on its base: one a fixer can mend." },
     notNeeded: { type: "array", items: { type: "string" }, description: "The checking agents the round printed as not needed for the change." }
-  }, ["green", "moved", "fixable", "notNeeded"]),
+  }, ["round", "green", "moved", "fixable", "notNeeded"]),
   fix: answer({ summary }),
   check: answer({
     findings: {

@@ -132,7 +132,7 @@ describe('what the record takes from itself', () => {
     answer(none, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
     answer(none, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
     expect(fs.existsSync(roundFile(none.record.folder, 1))).toBe(false);
-    expect(refused(none)).toEqual(['gate:1: the gate wrote no round for it']);
+    expect(refused(none)).toEqual(['gate:1: names round 0, which the record does not hold']);
     expect(view(none.record).progress.next).toEqual(['gate:1']);
   });
 });

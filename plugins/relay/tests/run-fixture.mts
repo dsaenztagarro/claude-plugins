@@ -72,6 +72,8 @@ export function launched(r: Run, straight = r.straight): Record<string, any> {
 /** An agent's answer as the hook records it: a check's with the content its worktrees hold as it arrives. */
 export function answer(r: Run, launch: Record<string, any>, label: string, agent: string, output: Record<string, unknown> = {}): void {
   const content = label.startsWith('check:') ? { content: contents(r.record.repos()) } : {};
+  // A gate agent names the round it ran, as the round's JSON printed it: the latest the record holds.
+  if (label.startsWith('gate:') && output.round === undefined) output = { ...output, round: r.record.last('gate-ran')?.round ?? 0 };
   r.record.append('answer', { agentType: `${PLUGIN}:${agent}`, output: { label, launch: launch.launch, ...output }, ...content });
 }
 
