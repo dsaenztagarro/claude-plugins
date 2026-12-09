@@ -235,12 +235,17 @@ export function view(record: RunRecord): View {
     take({ label: text, answer: { ...answer, ...(e.content ? { content: e.content } : {}) } }, at);
   });
 
-  const after = rounds.filter((round) => round.at > Math.max(-1, ...claimed)).at(-1);
-  const outside = after ? { green: after.green, moved: after.moved, fixable: redOnChange(after), notNeeded: notNeeded(triageOf(after)), contents: after.contents } : null;
+  // A round no gate step took was the session's: the flow reads it at its place in the record.
+  for (const round of rounds.filter((r) => !claimed.has(r.at))) {
+    const index = where.findIndex((at) => at > round.at);
+    const entry: Handed = { round: { green: round.green, moved: round.moved, fixable: redOnChange(round), notNeeded: notNeeded(triageOf(round)), contents: round.contents } };
+    handed.splice(index < 0 ? handed.length : index, 0, entry);
+    where.splice(index < 0 ? where.length : index, 0, round.at);
+  }
   const input = (scripts: string, start: boolean): Input => ({
     key: record.key, launch: launch?.id ?? '-', kind: terms.kind, rounds: launch?.rounds ?? terms.rounds, nodes: launch?.nodes ?? nodesOf(liveLines),
     straight: start, drive: record.drive !== null, folder: record.folder, scripts, repos,
-    paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws }, live: liveLines, handed: [...handed], outside,
+    paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws }, live: liveLines, handed: [...handed],
   });
   const progressFor = (start: boolean) => replay(flow(input('-', start)));
   const progress = progressFor(straight);
