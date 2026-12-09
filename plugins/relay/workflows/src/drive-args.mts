@@ -1,8 +1,6 @@
-// A drive-nodes launch's arguments, held to the shape `drive.mts args` prints
-// before any agent starts. An argument missing, unknown or of the wrong kind
-// means the launch was not started with what the record printed, and ingest
-// would refuse its answers after every agent had run.
-import { DRIVE_KINDS, type DriveKind } from '../../scripts/run/drive-contract.mts';
+// What a start of the drive's flow is handed, held to the shape `drive.mts
+// args` prints before any agent starts: an argument missing or of the wrong
+// kind would leave the flow nothing to run on.
 
 export interface Briefed { id: string; brief: string }
 export interface Raw { id: string; ticket: string; source: string; what: string; paths: string[] }
@@ -30,7 +28,6 @@ export interface NavigateArgs {
 
 export interface DriveArgs {
   launch: string;
-  leg: DriveKind;
   roadmap: string;
   folder: string;
   scripts: string;
@@ -41,6 +38,8 @@ export interface DriveArgs {
   epic: EpicArgs | null;
   audit: AuditArgs | null;
   navigate: NavigateArgs | null;
+  /** The labels the launch already holds an answer for, which no agent is asked again. */
+  handed: { label: string }[];
 }
 
 const object = (value: unknown): value is Record<string, any> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -55,32 +54,27 @@ const navigateOk = (n: Record<string, any>) => text(n.epic) && text(n.title) && 
   && each(n.repos, (r) => text(r.name) && text(r.clone) && text(r.branch)) && text(n.plan)
   && each(n.designs, (t) => text(t.id) && typeof t.brief === 'string') && (n.decisions === null || (object(n.decisions) && text(n.decisions.id) && typeof n.decisions.brief === 'string'));
 
-const CHECKS: Record<keyof DriveArgs, (value: any, all: Record<string, any>) => boolean> = {
+const CHECKS: Record<keyof DriveArgs, (value: any) => boolean> = {
   launch: text,
-  leg: (v) => (DRIVE_KINDS as readonly unknown[]).includes(v),
   roadmap: text,
   folder: text,
   scripts: text,
-  tickets: (v, all) => each(v, (t) => text(t.id) && text(t.brief)) && (all.leg !== 'design' || v.length > 0),
-  raw: (v, all) => each(v, (r) => text(r.id) && text(r.ticket) && text(r.source) && text(r.what) && texts(r.paths)) && (all.leg !== 'clarify' || v.length > 0),
+  tickets: (v) => each(v, (t) => text(t.id) && text(t.brief)),
+  raw: (v) => each(v, (r) => text(r.id) && text(r.ticket) && text(r.source) && text(r.what) && texts(r.paths)),
   known: texts,
-  points: (v, all) => each(v, (p) => text(p.id) && text(p.question) && texts(p.tickets) && texts(p.paths) && text(p.theme)) && (all.leg !== 'decide' || v.length > 0),
-  audit: (v, all) => (v === null ? all.leg !== 'audit' : object(v) && auditOk(v)),
-  navigate: (v, all) => (v === null ? all.leg !== 'navigate' : object(v) && navigateOk(v)),
-  epic: (v, all) => (v === null ? all.leg !== 'review' : object(v) && text(v.id) && object(v.heads) && each(v.repos, (r) => text(r.name) && text(r.clone) && text(r.branch)) && each(v.tickets, (t) => text(t.id) && typeof t.brief === 'string')),
+  points: (v) => each(v, (p) => text(p.id) && text(p.question) && texts(p.tickets) && texts(p.paths) && text(p.theme)),
+  audit: (v) => v === null || (object(v) && auditOk(v)),
+  navigate: (v) => v === null || (object(v) && navigateOk(v)),
+  epic: (v) => v === null || (object(v) && text(v.id) && object(v.heads) && each(v.repos, (r) => text(r.name) && text(r.clone) && text(r.branch)) && each(v.tickets, (t) => text(t.id) && typeof t.brief === 'string')),
+  handed: (v) => each(v, (h) => text(h.label)),
 };
 
-/** The arguments as the record printed them; anything else is refused with what is wrong. */
+/** The arguments as the drive prints them; one missing or malformed is refused with what is wrong. */
 export function validate(raw: unknown): DriveArgs {
-  if (!object(raw)) throw new Error('relay:drive-nodes is started with the arguments `drive.mts args <roadmap> <leg>` prints, and it was given none');
+  if (!object(raw)) throw new Error('relay:drive-nodes is started with the arguments `drive.mts args <roadmap>` prints, and it was given none');
   const missing = Object.keys(CHECKS).filter((key) => !(key in raw));
-  const unknown = Object.keys(raw).filter((key) => !(key in CHECKS));
-  const wrong = Object.entries(CHECKS).filter(([key, check]) => key in raw && !check(raw[key], raw)).map(([key]) => key);
-  const problems = [
-    ...(missing.length ? [`missing ${missing.join(', ')}`] : []),
-    ...(unknown.length ? [`unknown ${unknown.join(', ')}`] : []),
-    ...(wrong.length ? [`not as the record prints ${wrong.join(', ')}`] : []),
-  ];
-  if (problems.length) throw new Error(`relay:drive-nodes refused its arguments (${problems.join('; ')}): start it with exactly what \`drive.mts args\` prints`);
+  const wrong = Object.entries(CHECKS).filter(([key, check]) => key in raw && !check(raw[key])).map(([key]) => key);
+  const problems = [...(missing.length ? [`missing ${missing.join(', ')}`] : []), ...(wrong.length ? [`not as the record prints ${wrong.join(', ')}`] : [])];
+  if (problems.length) throw new Error(`relay:drive-nodes refused its arguments (${problems.join('; ')}): start it with what \`drive.mts args\` prints`);
   return raw as DriveArgs;
 }

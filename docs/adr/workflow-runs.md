@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 
-How `relay` takes a signed-off ticket to a pull request with a Workflow script as the conductor: what a run records, how it is split into legs, what it trusts from an agent, and what each repository declares for its gate.
+How `relay` takes a signed-off ticket to a pull request with a Workflow script as the conductor: what a run records, the one flow every start of the workflow runs, what it trusts from an agent, and what each repository declares for its gate.
 What ships, and why `relay` is a plugin of its own beside `sdlc`, is the distribution record.
 
 ## Context
@@ -16,18 +16,19 @@ Its agents are not dispatched through the Agent tool, and its journal's layout i
 ### A run is a record, and every judgement is read from it
 
 A run's record is one append-only `record.jsonl` in `.relay/runs/<ticket>/`, below the folder the session started in, beside the run's worktrees.
-It holds facts only: a launch printed and started, each agent's answer, each gate round, each live run, each checkpoint and note.
-Where the run stands — the next leg, a checkpoint due, the open findings, whether a fix moved anything — is derived from those facts each time it is read, by one view that every reader asks; nothing writes a judgement down, so a later fact never leaves one stale.
-A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it, naming the relay version that finishes it.
+It holds facts only: the run's launch and each start of its workflow, each agent's answer, each gate round, each live run, and each approval, note, dismissal and decision.
+Where the run stands — the next step, a checkpoint it waits at, the open findings, whether a fix moved anything — is derived from those facts each time it is read, by one view that every reader asks; nothing writes a judgement down, so a later fact never leaves one stale.
+A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it, naming the relay version that finishes it. A drive's record is refused the same way, naming its `start`, which opens a new record over it as a run's start opens a new pass.
 Format 2 adds what a drive needs of a start — the drive it belongs to, the repositories' sources and the base branch each pull request opens against — and who answered at a checkpoint.
 Format 3 names content in place of commits: each gate round, live run and check's answer records the content it ran on, a cut records its origin and hooks, and a publish records each commit it writes before pushing it.
+Format 4 holds one launch per pass and the answers under it, with each label naming its step in the one flow, and no fact an ingest derived from them.
 Only the plugin's scripts write the record and the gate's results; the hooks refuse an edit of either.
 
 ### Every rule of a run has one module, which the record and the workflow both ask
 
-When a loop gets another fix round, what is red on the change, which findings block, which checks are needed, when the proof is taken again, what remains of a leg and how the run publishes each live in one module of `scripts/run/rules/`, stated in its header and by its tests.
-The record's view and the workflow both hand a rule facts and take its answer; neither restates it, and a test on the source refuses any other file that decides it.
-Two copies of a rule drift: the record then sends a leg the workflow would not run, or the workflow stops a run the record still means to fix.
+When a loop gets another fix round, what is red on the change, which findings block, which checks are needed, when the proof is taken again, where the flow waits for an answer and how the run publishes each live in one module of `scripts/run/rules/`, stated in its header and by its tests.
+The flow hands a rule facts and takes its answer, and the record's view asks the flow; neither restates a rule, and a test on the source refuses any other file that decides it.
+Two copies of a rule drift: the record then names a step the workflow would not ask, or the workflow stops a run the record still means to fix.
 
 A round that moved the worktrees gives the gate new code, whichever loop's round it was, so it ends a gate loop's "changed nothing".
 A round that changed nothing showed no progress, whether or not a recheck answered; a round no recheck answered has otherwise not shown it fixed none.
@@ -37,8 +38,9 @@ A round that changed nothing showed no progress, whether or not a recheck answer
 A change is its content: a worktree's content id is the tree git gives its files as they stand, committed or not, taken over a copy of the worktree's index so its own is never touched, and `run/content.mts` alone spells the git commands that take it.
 Every record of a proof names the content it ran on — a gate round, a live line's run, a check's answer, taken by the hook as the answer arrives — and whether such a record holds for a content is answered by one function, `holds` in `rules/proof.mts`, for a gate round taken again, a round that moved, the proof and a live line alike; a record that names no content holds for none.
 A gate round on the content a green round before it ran on runs nothing again: it is that round's result, which moved nothing. A red one runs again, since its environment may have been mended.
-A build leg that lacks only a proof taken on other content waits for a fix leg that is due, which ends by proving again.
-The workflow reads no file, so it names the content by how many of its own gate rounds found it moved, and asks the same rule.
+A proof stands only on a content the gate has a word on, a round the record holds having run on it, and the flow takes it again once a round moved the content since.
+A prover that moves the content each time it is asked would be asked for ever, so a proof answered on content its own check moved is counted, and once the count passes the run's fix rounds the proof is not asked again: the run publishes as a draft, with the count and the files the last move left under Still open, as a loop that stopped with no progress does.
+The workflow reads no file, so it learns the content from the gate rounds the record hands it, and asks the same rule.
 
 The base is recorded once, when `worktrees` cuts the worktree: the commit it stands on, its origin's fetch and push URLs as git expands them, and its hooks path.
 No reader asks git for the base again, and every reader of the change reads from that base to a content, tree to tree — the gate's changed files, and the diff a check is handed through `run-record.mts diff` — so the base a run is measured from never moves, whatever an agent merges into the worktree.
@@ -55,20 +57,40 @@ It records each commit it writes, with its content and branch, before it pushes 
 It pushes only to an origin that still fetches and pushes where the cut recorded, and only while origin's branch is absent or at a commit publish wrote, which it replaces under a lease; a branch at any other commit is someone else's and is refused. A publish cut short — a push refused, a pull request that failed to open — continues from those facts on the next. It renders each pull request's description from the record as it runs, and a later publish replaces an open pull request's description and sets its draft state either way: the session supplies a summary, the one part the record cannot know, and nothing else.
 The ticket's previous and next pull requests are not in the description, since the record holds neither: the ticket the Sequence names carries them.
 
-### Three legs, with a person's checkpoint between them
+### One flow, run from the top over the answers a run holds
 
-A leg is the stretch of a run a Workflow launch conducts between two checkpoints for a person, and a run has three: the plan leg; the build leg, which runs the implementation, the gate's rounds, the checks and the verifier; and the fix leg, which runs the fix rounds.
-After the first two the session stops for the developer: at the plan checkpoint to approve the plan or note what to change, at the findings checkpoint to dismiss a finding or note what the fixer should know.
-`--straight` runs the legs without stopping.
-Under a drive a run also stops at the findings checkpoint, straight or not and with no leg left, whenever a question the verifier sent back is open, so that the drive's decider answers it; a person's run, straight or not, publishes with its questions under Still open.
-A first plan that ingest refuses opens the plan checkpoint, on a straight run too, since the same launch would be refused again; the plan launched after it is handed the refusal and the developer's note.
+A run's order is written once, in the workflow's flow: the plan, the implementation, the gate's round and its fix rounds, the checks and the verifier, then the fix rounds and the proof taken again.
+A run's progress is the set of its step labels that have an answer that stands: from the agent type its label names, in the shape the answer contract gives its kind, for a gate step naming a round the record holds, and, for a proof, on a content a round ran on.
+Every start of the workflow is handed the answers the run holds and runs the flow from its first stage: a step that has an answer starts no agent, and a step that answers nothing ends the start, since every later step reads its answer.
 
-The record draws every launch's arguments, with a fresh launch id, and the workflow refuses to start on anything else.
-A leg that stopped before it finished is a new launch drawn from the record as it stands, handed only what no agent has answered, and never a Workflow resume: a resume runs only in the session that started the launch, and it replays the cached answers of a launch the record may have refused.
+The record describes no order of its own.
+To say what comes next, which findings stand and how many rounds each loop spent, it runs the same flow, imported from the source the bundle is built from, over the same answers with a driver that starts no agent; the flow is a generator, so the workflow's driver awaits each agent and the record's answers each step from what it holds.
+What an agent could misreport is taken from the record instead of the agent: a gate round has the number the gate's command prints, a gate step's answer names it and stands only when the record holds that round, whose result is the gate's own file, and a live check's or a live recheck's answer is the lines' recorded runs, which count only on the content the gate last ran on before the step.
+The gate's word on a content is the latest round the record holds on it, whoever ran it and wherever the flow stands: a proof stands on a content a round ran on, while a live line's run counts only on the content of the round the flow last took, and the latest round on other content than the flow's last is taken as the gate's word on the content as it stands, so a round the session runs settles what it ran on. No reader takes a round by its place among the answers.
+Whether the content moved across a fix is read from the content of the rounds the flow took, never from a round's own flag, which measured against whichever round ran before it, one an agent ran and died before answering included.
+The workflow reads no file, so a step whose result the record reads from a file ends the start once an agent answered it, and the next start reads that result from the record: a start never acts on an agent's word where the record reads a file. It costs one start for each gate round and live check an agent runs; the recorded runs take two to five starts each, against one to three when the flow read the gate agent's answer, and the alternative, reading that answer within the start, lets the start and the record take different paths whenever the two disagree.
+
+A place the run waits for a person is an input the flow reads, not a state: the plan checkpoint after a plan, unless the start is straight, and the findings checkpoint once the checks are verified and a fix round is due.
+The record reads where a run waits as a start that stops for a person would, whatever the last start was, and every verb that answers or starts asks that one reading.
+The flow ends there while the record holds no answer of the person's: an approval or a note at the plan, an approval at the findings after any dismissals, decisions and notes.
+A checkpoint the run already went past, which the record shows by holding an answer recorded after it, is none.
+A plan that breaks the run's rules twice in a row waits for a note, on a straight start too, since asked again unchanged it would break them again.
+A drive's run never waits for a person: it waits at the plan for a note on a refused plan and at the findings while a question the verifier sent back is open, and the decider's answer, which the drive's ingest alone records, is the same input.
+`rules/checkpoint.mts` alone says where the flow waits.
+
+A run has one launch id, drawn by its first `args` with what that start fixes: the run's checking nodes and its fix rounds.
+Whether a start stops for a person is each start's to say.
+A start is held to nothing but the launch id: the hooks record each answer under it as it arrives, and the record reads the answers in the order it holds them, whatever arguments the session gave the workflow.
+A stopped workflow is started again with what `args` prints then, in the same session or another, and never resumed by its run id.
+A start is handed only what the flow reads; on the largest recorded run that is about 2.5 KB, and the answers stay inline until a start passes 64 KB, past which the session's copy of them on every start costs more than the agents they spare.
+
+The drive's workflow takes the same form on the same drivers: one flow over the designers, the clarifier, the deciders, the verification auditor, the navigator and the epic's reviewer, each stage asking only what the drive hands it, and a launch the drive has not ingested handed again with the answers it already holds.
+
+Records of real runs, with every machine path removed, are kept with the tests and replayed: what each derives — its nodes, findings, rounds, next step, status and description — is held to a pinned copy that changes only through the tests' update step.
 
 ### Whoever answers at a checkpoint is recorded, and a decision makes a question fixable
 
-A note, a dismissal and a decision at a checkpoint carry `by`: `developer` from the command line, which takes no `--by` and refuses one, or `relay:decider` from a drive's ingest alone.
+An approval, a note, a dismissal and a decision at a checkpoint carry `by`: `developer` from the command line, which takes no `--by` and refuses one, or `relay:decider` from a drive's ingest alone.
 A drive's run takes no answer from the command line at all, `approve-live` included: nobody is present in an unattended drive, so `developer` would record a word nobody gave.
 A decision turns a question — a finding the verifier sent back as `needs-design` — into an upheld one and hands the decision to the fixer.
 The round cap does not move for it: a decided question with no fix round left stays under Still open, where the drive's merge rule refuses its ticket, since a decision that bought a round would be a second place deciding whether a loop gets one.
@@ -96,13 +118,13 @@ A red line is a finding the fix rounds take and rechecks by running it again; pu
 A line red by its environment — setup or teardown failing, a role with no target, a missing tool, a refused write — goes to no fixer, as a step red on the base does, and publishes as a draft with it under Still open.
 An interactive check counts only when a command drives it through `live.mts` with its output recorded.
 
-### Hooks record the answers, and ingest decides what counts
+### Hooks record the answers, and the flow decides what counts
 
-Each agent answers with structured output that carries its label and the launch id; a hook writes it to the record as it arrives, and another writes the launch as the session starts it.
-Nothing counts until `ingest` has vouched for the launch — the workflow it is handed, which the plugin ships, started with the arguments the record printed — and read its answers back: an answer counts only under its launch, from the agent type its label names, and in the shape the answer contract gives its kind, the same schema the workflow handed the agent.
+Each agent answers with structured output that carries its label and the run's launch id; a hook writes it to the record as it arrives, another writes each start of the workflow, and another each agent that stops.
+No hook holds a turn: nothing is left unread once the record reads the answers whenever it is asked.
 
-Ingest trusts an agent for what only it can say: a plan, a finding, a verdict with the line that refutes it, a recheck's answer by id.
-What an agent could misreport, the record recomputes: whether content moved from the worktrees' content hash, a gate round's result from the gate's own file, which checks remain from the code as it stands.
+The record trusts an agent for what only it can say: a plan, a finding, a verdict with the line that refutes it, a recheck's answer by id.
+What an agent could misreport, the record recomputes: whether content moved from the worktrees' content id, a gate round's result from the gate's own file, a live line's state from its recorded run.
 
 ### Each repository declares its gate in `relay.json`
 
@@ -112,7 +134,7 @@ A gate that records its result against the content is what lets publish refuse c
 The contract is JSON, not YAML: Node parses it with nothing installed, and an install of the plugin carries no package.
 
 A round also records the files the change touches and which of them are tests — those its subsystems name, else those named and placed like tests — and the checks a change calls for are read from that: the security check is not needed for a change to tests, docs or styles alone.
-The gate's agent hands the workflow the checks that are not needed, since the workflow reads no file; the record reads the round's own file, so a misreport costs a launch, never a check.
+The gate's agent hands the workflow the checks that are not needed, since the workflow reads no file; the record hands the flow the round's own file, and the start ends on the gate agent's answer, so a misreport steers nothing.
 
 ### A run's worktrees are cut by one seam from the source its start recorded
 
@@ -126,7 +148,7 @@ One module owns each kind of IO: `run/workspace.mts` every worktree command, `ru
 A gate red with a fix round left for it holds the push; one red once its rounds are spent, or red only by steps red on the base too, publishes as a draft, each red step named under Still open.
 While a run below the session is open, the hooks refuse a raw push or pull request from the session, whatever it names, and point to `publish`.
 The same hooks refuse the session's `gh pr merge`, the REST merge endpoint, `gh pr ready` and a `gh api graphql` call carrying `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` or `markPullRequestReadyForReview`, and the repository's `merges` endpoint: a person merges the published pull request.
-A plugin agent is refused every merge, the GraphQL merge and auto-merge mutations included, whatever is open, and is refused `run-record.mts note`, `dismiss`, `decide` and `approve-live`, so `by: developer` always means the session's person.
+A plugin agent is refused every merge, the GraphQL merge and auto-merge mutations included, whatever is open, and is refused `run-record.mts approve`, `note`, `dismiss`, `decide` and `approve-live`, so `by: developer` always means the session's person.
 The merge and GraphQL patterns are read on the command as written, heredoc bodies included; a `gh api graphql` call whose query comes from `--input` or a `-F name=@file` field cannot be read, so it is refused to the session while a run is open and always to an agent.
 The verb is read with or without quotes, after the script's path or after `node` and a variable holding it; a path built by a command substitution is a limit the hooks do not read.
 A plugin agent is also refused any Bash command naming `record.jsonl`, the gate's `round.*` and `live.*` files or an import of `scripts/run/`, the shell's counterpart of the refusal to edit those files by hand; the scripts agents are told to run (`gate.mts round`, `live.mts run`, `run-record.mts` read-only verbs) pass.
@@ -138,7 +160,7 @@ A closed or abandoned run guards nothing.
 
 A drive builds a roadmap one ticket at a time, each in a run of its own, and its record (`.relay/drives/<roadmap>/record.jsonl`, in a format of its own) holds facts only: what the tracker showed, each epic branch made, each run started, each merge, each epic pull request and live run, each stop.
 One view reads it: the queue in the tracker's sub-issue order, a ticket ready when it is open and every blocker is closed or merged in this drive, and each ticket's state.
-A run's outcome is read through the run's own view, never by folding its events, and `next` names the one action that is due, so a session that died resumes from it and the Stop hook holds an open drive once with it.
+A run's outcome is read through the run's own view, never by folding its events, and `next` names the one action that is due, so a session that died resumes from it.
 Readiness, both merges and stopping are one rule each, in `rules/queue.mts`, `rules/merge.mts` and `rules/stop.mts`, and a source test refuses any other file that decides them.
 
 The drive owns one bare clone per repository and cuts each ticket's worktree from it, so the person's checkouts are never written; `run-record.mts worktrees` cuts from the base branch the run recorded, which is the epic's branch, made lazily from the default branch.
@@ -171,8 +193,8 @@ Agents that write and agents that judge run on different models.
 Anything less is refused, and a refused point blocks only the tickets it names; the drive goes on with every independent one.
 A ticket named by a point not yet decided is `deferred-on-decision`, and one with no design waits as `designing`.
 
-The `drive-nodes` workflow conducts these agents one leg at a time, from arguments `drive.mts args` draws and records with a launch id.
-The hooks record the workflow's start and each answer in the drive's record by that id, as a run's are, and `drive.mts ingest` vouches for the launch before it takes any answer: the shipped workflow, the printed arguments, the agent type the label names, the shape the drive contract gives the answer.
+The `drive-nodes` workflow runs these agents over what `drive.mts args` draws for the agents the drive is at and records with a launch id.
+The hooks record the workflow's start and each answer in the drive's record by that id, as a run's are, and `drive.mts ingest` takes an answer only from the agent type its label names, in the shape the drive contract gives it, and only for what the launch was handed.
 The decider's answers reach a run's checkpoint through that ingest alone, as `note`, `dismiss` or `decide` with `by: relay:decider`; the command line takes no `--by` and refuses a drive's run, and a source test refuses any other module naming the decider's word.
 
 The drive never writes to the tracker itself, since the Tracker port is read-only and a Jira write goes through an MCP server a script cannot call.
@@ -222,7 +244,7 @@ A manual step in a ticket a person signed off therefore always stops the drive: 
 `relay:navigator`, fresh on every dispatch, looks across the epic with the plan, the remaining designs, the decisions ticket, each repository's epic branch head and `drive.mts signals`, and answers `continue`, `amend`, `insert` or `redirect` with its evidence; an answer with no evidence is `continue`.
 `rules/navigate.mts` decides when it runs: after a merge only when a count crossed its threshold since it last ran (a file in findings from three tickets, a theme decided twice), once when merged tickets first reach half of the epic's, and before the epic merges, after `epic-pr` has run the live lines on the head and before the review, with or without `--merge-epics`.
 Signals are derived from the records when read and never stored: each run's fix rounds, findings per file and red live lines, every decision point by the paths and theme it carries, and every refused plan, each with the tickets it touches.
-`audit` and `navigate` are legs of the `drive-nodes` workflow, drawn by `drive.mts args` and vouched for by `ingest` like the others.
+The auditor and the navigator are stages of the `drive-nodes` workflow, drawn by `drive.mts args` and taken by `ingest` like the others.
 
 A re-plan is a decision applied through the tracker: `drive.mts replan` prints each write (a ticket to create with its parent and blockers, a ticket to close as superseded with the comment linking its replacement, a description to replace), the session makes it, and `posted <write>` records it only after reading the tracker back.
 `rules/replan.mts` refuses a plan that names a repository no ticket of the roadmap touches, amends a ticket's repositories, gives a title a shell would expand, edits, supersedes or closes a ticket whose design carries `**Signed off:**`, that touches a merged ticket, or that writes a sign-off; a navigator's refused plan is a refused point that blocks nothing.
@@ -234,20 +256,29 @@ A decision to let a manual step through as accepted, or to run the navigator aft
 
 ### A run posts its status on the ticket when it closes
 
-The status is what two pipelines are compared on: each leg with its wall-clock, the fix rounds each node took, and the findings raised, refuted, fixed, dismissed and left open.
+The status is what two pipelines are compared on: each node with its wall-clock, the fix rounds each node took, and the findings raised, refuted, fixed, dismissed and left open.
 
 ## Rejected
 
 - **An agent's merge, or a squash or rebase merge into an epic branch.** The commit that lands would not be the one the gate ran on.
 - **Reading the workflow's journal for the agents' answers.** Its layout is undocumented and moves with Claude Code's version; the hooks see the same answers through documented events.
 - **Guarding a raw push by guessing its run from the command's text** — the folder it changes to, a `git -C` path, a branch it names. Every other spelling of the same act gets through.
-- **One launch for the whole run.** A workflow cannot stop for a person, so the checkpoints would move into the agents' prompts, where nothing holds them.
-- **A seal that commits what a leg left before each round, and reports a new file outside a commit as left behind.** It made a run's correctness depend on how an agent used git, and a scratch file it left out was still in the tree the steps ran on.
+- **One workflow start that waits for a person.** A workflow cannot stop for a person, so the checkpoints would move into the agents' prompts, where nothing holds them; the flow ends where a person's answer is missing instead.
+- **Legs, each a launch drawn between two checkpoints, with a rule for what remains of each.** The order was written three times, in the legs, the rule and the record's next leg, and every place they could disagree stopped a run that did nothing wrong.
+- **A description of what remains of a launch kept beside the workflow.** It is a second copy of the flow's order.
+- **A rule in the record that names the next step from the labels answered.** The second copy again, however short.
+- **The workflow reporting where it ended.** A launch that dies reports nothing.
+- **A start that acts on the gate agent's or the live checker's answer, which the record reads from a file instead.** The start and the record then take different paths, number findings differently and reuse a step's label for another round, and a run can never finish.
+- **Vouching for a launch by the script's identity and the arguments the record printed.** It refused honest launches, a checkout's line endings and a plugin upgraded mid-run among them, and the launch id alone ties an answer to its run.
+- **A Stop hook holding the session's turn while a launch is unread.** Nothing is unread once the record reads the answers whenever it is asked.
+- **A seal that commits what the agents left before each round, and reports a new file outside a commit as left behind.** It made a run's correctness depend on how an agent used git, and a scratch file it left out was still in the tree the steps ran on.
 - **A commit per step, told to the implementer, the test-author and the fixer.** Nothing read the commits but the rules that then had to reason about HEAD, and an agent that amended, squashed or forgot a file broke a run whose code was right.
 - **A pull request body written by the session.** It could state what the record does not hold.
 
 ## Left open
 
+- **Two starts of one run at once.** Nothing refuses a second start while one runs: both carry the one launch id and ask the same steps, so two agents can edit one worktree. A start's end is seen by the hooks only at the Stop that ends the session's turn after the workflow's notification, when the task has left `background_tasks`, which is later than the session's next start in that same turn, so a refusal keyed to it would refuse an honest start. Two live sessions on one run are a person's to avoid. Reopens when a hook marks a workflow's end as it happens.
+- **Handing a start its answers in a file.** The workflow reads no file, so the answers would reach the flow through an agent whose word the record would then take. Reopens when a start passes 64 KB and the Workflow runtime can read a file the record names.
 - **A run driven by an outside engine, fixing an open pull request's red build and review threads, gate extensions a repository owns with their credentials, proof pictures, performance and accessibility checks.** Each reopens when a ticket needs it.
 - **Proving a new test red on the base in the gate.** It needs a per-framework way to run one test; reopens when a contract can declare one.
 - **A mainline an agent merges into a worktree.** Its files become content like any other: the gate runs on them, the checks read them in the diff from the recorded base, and publish's one commit carries them into the pull request. Nothing refuses it today; publish refusing a worktree whose commits reach any commit not descended from the recorded base would. Reopens when a run shows an agent doing it.

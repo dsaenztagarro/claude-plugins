@@ -1,8 +1,9 @@
-// The run record and the life of a pass: what a start opens, which leg a
-// workflow runs next, where a run stops for a person, and what closing needs.
-// Contract: the record alone decides the order of a run, so a session that
-// compacted or died picks it up from `next`, and a run cannot be closed over
-// a finding nobody named or content the gate never saw.
+// The run record and the life of a pass: what a start opens, the one launch
+// every start of the workflow runs under, where a run waits for a person, and
+// what closing needs.
+// Contract: the record says what comes next by running the run's own flow, so
+// a session that compacted or died picks it up from `next`, and a run cannot
+// be closed over a finding nobody named or content the gate never saw.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import { round } from '../scripts/gate.mts';
 import { decide } from '../scripts/guard.mts';
 import { main } from '../scripts/run-record.mts';
 import { open, stillOpen } from '../scripts/run/findings.mts';
-import { Refused, args, checkpoint, checkpointDue, closeProblems, decide as decideQuestion, dismiss, namesStep, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
+import { Refused, approve, args, closeProblems, decide as decideQuestion, dismiss, namesStep, next, note, pushRefusal, state } from '../scripts/run/lifecycle.mts';
 import { contentOf } from '../scripts/run/content.mts';
 import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
 import { CHECK_NODES } from '../scripts/run/model.mts';
@@ -19,8 +20,8 @@ import { view } from '../scripts/run/view.mts';
 import { labelOf } from '../scripts/run/labels.mts';
 import { dispatches } from '../scripts/run/rules/triage.mts';
 import { gate as gatePrompt } from '../workflows/src/prompts.mts';
-import { argsFor, leg, world } from './workflow-harness.mts';
-import { FINDING, answer, buildLeg, folder, git, launched, planLeg, run, take, write } from './run-fixture.mts';
+import { inputFor, startRun, world } from './workflow-harness.mts';
+import { FINDING, answer, built, folder, git, launched, planned, run, write } from './run-fixture.mts';
 
 
 const quiet = <T,>(fn: () => T): T => {
@@ -39,9 +40,9 @@ describe('a pass', () => {
   test('a start opens a pass, and a start on a pass that finished nothing carries it on', () => {
     const base = folder();
     const first = start(base, '12', { kind: 'story' });
-    const carried = start(base, '12', { kind: 'bug', rounds: 5, straight: true });
+    const carried = start(base, '12', { kind: 'bug', rounds: 5 });
     expect(carried.passes()).toBe(1);
-    expect(carried.terms).toEqual({ kind: 'bug', rounds: 5, straight: true });
+    expect(carried.terms).toEqual({ kind: 'bug', rounds: 5 });
     first.append('cloned', { bases: { api: 'abc' } });
     expect(start(base, '12', { kind: 'bug' }).passes()).toBe(2);
   });
@@ -66,9 +67,9 @@ describe('a pass', () => {
     const base = folder();
     const record = start(base, '12', { kind: 'story' });
     const [started] = fs.readFileSync(record.paths.record, 'utf-8').split('\n');
-    expect(JSON.parse(started!).format).toBe(3);
-    fs.writeFileSync(record.paths.record, `${JSON.stringify({ at: 'then', event: 'start', format: 2, key: '12', kind: 'story', rounds: 2, straight: false })}\n`);
-    expect(() => new RunRecord(record.folder)).toThrow(/^12's record is in format 2, and this plugin reads 3: finish the run with relay 0\.2\.0, or abandon it and start again$/);
+    expect(JSON.parse(started!).format).toBe(4);
+    fs.writeFileSync(record.paths.record, `${JSON.stringify({ at: 'then', event: 'start', format: 3, key: '12', kind: 'story', rounds: 2, straight: false })}\n`);
+    expect(() => new RunRecord(record.folder)).toThrow(/^12's record is in format 3, and this plugin reads 4: finish the run with relay 0\.3\.0, or abandon it and start again$/);
     expect(start(base, '12', { kind: 'story' }).passes()).toBe(2);
   });
 
@@ -92,138 +93,110 @@ describe('a pass', () => {
   });
 });
 
-describe('the legs', () => {
-  test('the legs are the plan, then everything up to the checks, then the fix rounds', () => {
-    const r = run({ straight: true });
-    expect(nextLeg(r.record)).toBe('plan');
-    planLeg(r);
-    expect(nextLeg(r.record)).toBe('build');
-    expect(launched(r).nodes).toEqual(['implement', 'verify', 'review', 'judge', 'prove']);
-  });
-
-  test('the fix leg follows only a finding the verifier upheld', () => {
-    const upheld = run({ straight: true });
-    planLeg(upheld);
-    buildLeg(upheld, [FINDING]);
-    expect(nextLeg(upheld.record)).toBe('fix');
-    expect(launched(upheld).findings.map((f: any) => f.id)).toEqual(['F1']);
-
-    const refuted = run({ straight: true });
-    planLeg(refuted);
-    buildLeg(refuted, [FINDING], { F1: { refutedBy: 'a.rb:1 already totals' } });
-    expect(nextLeg(refuted.record)).toBeNull();
-    expect(state(refuted.record)).toBe('finished');
-  });
-
-  test('a launch is refused while the one before it is not ingested', () => {
-    const r = run();
-    launched(r);
-    expect(() => launched(r)).toThrow(/has not been ingested/);
-  });
-
-  test('a launch printed and never started is printed again, not refused', () => {
-    const r = run();
-    const printed = args(r.record, '/plugin/scripts');
-    expect(next(r.record)).toMatch(/was printed and never started/);
-    expect(args(r.record, '/plugin/scripts')).toEqual(printed);
+describe('the launch', () => {
+  test('a run has one launch, whose nodes and fix rounds its first start fixed', () => {
+    const r = run({ rounds: 3 });
+    const first = launched(r, true);
+    expect(first).toMatchObject({ nodes: ['review', 'judge', 'prove'], rounds: 3, straight: true });
+    expect(r.record.of('launch')).toHaveLength(1);
+    const again = launched(r, false);
+    expect([again.launch, again.rounds, again.straight]).toEqual([first.launch, 3, false]);
     expect(r.record.of('launch')).toHaveLength(1);
   });
 
-  test('a leg left unfinished is launched again as a new launch, drawn from the record as it stands', () => {
-    const r = run({ straight: true });
-    planLeg(r);
-    const first = launched(r);
-    expect(first.leg).toBe('build');
-    r.record.append('ingested', { launch: first.launch, took: [], refused: [] });
-    expect(next(r.record)).toMatch(/^The build leg stopped before it finished: launch it again/);
-    const again = launched(r);
-    expect(again).toMatchObject({ leg: 'build', remaining: { steps: [0], gate: true } });
-    expect(again.launch).not.toBe(first.launch);
+  test('--straight is each start\'s to say, never the record\'s', () => {
+    const cwd = folder();
+    expect(quiet(() => main(['start', 'acme/api#12', '--kind', 'story', '--straight'], cwd))).toBe(2);
+    expect(find(cwd, 'acme/api#12')).toBeNull();
+  });
+
+  test('the fix rounds follow only a finding the verifier upheld', () => {
+    const upheld = run({ straight: true });
+    planned(upheld);
+    built(upheld, [FINDING]);
+    expect(view(upheld.record).progressFor(true).next).toEqual(['fix:review:1']);
+
+    const refuted = run({ straight: true });
+    planned(refuted);
+    built(refuted, [FINDING], { F1: { refutedBy: 'a.rb:1 already totals' } });
+    expect(view(refuted.record).progress.done).toBe(true);
+    expect(state(refuted.record)).toBe('finished');
   });
 });
 
 describe('the checkpoints', () => {
-  test('a straight run has no checkpoint between legs', () => {
+  test('a straight start has no checkpoint', () => {
     const r = run({ straight: true });
-    planLeg(r);
-    expect(checkpointDue(r.record)).toBeNull();
-    buildLeg(r, [FINDING]);
-    expect(checkpointDue(r.record)).toBeNull();
+    planned(r);
+    expect(view(r.record).progressFor(true).wait).toBeNull();
+    built(r, [FINDING]);
+    expect(view(r.record).progressFor(true).wait).toBeNull();
   });
 
-  test('a launch is refused while a checkpoint is due', () => {
+  test('a start that is not straight is refused while the run waits for the person', () => {
     const r = run();
-    planLeg(r);
-    expect(checkpointDue(r.record)).toBe('plan');
-    expect(() => launched(r)).toThrow(/plan checkpoint is due/);
+    planned(r);
+    expect(view(r.record).waitingAt).toBe('plan');
+    expect(() => launched(r)).toThrow(/waits at the plan checkpoint/);
+    expect(launched(r, true).straight).toBe(true);
   });
 
-  test('a pass waits at a checkpoint until its next launch', () => {
+  test('a pass waits at a checkpoint until the person answers it', () => {
     const r = run();
-    planLeg(r);
-    checkpoint(r.record, 'plan');
+    planned(r);
     expect(state(r.record)).toBe('waiting');
     note(r.record, 'split the step in two', 'developer');
-    expect(state(r.record)).toBe('waiting');
-    const again = launched(r);
     expect(state(r.record)).toBe('open');
-    expect(again.leg).toBe('plan');
-    expect(again.nodes).toEqual(['plan']);
-    expect(again.notes.plan).toEqual(['split the step in two']);
+    expect(view(r.record).progress.next).toEqual(['plan:2']);
+    expect(view(r.record).developerNotes.plan).toEqual(['split the step in two']);
   });
 
   test('a note is refused away from a checkpoint', () => {
     const r = run();
     expect(() => note(r.record, 'faster', 'developer')).toThrow(Refused);
+    expect(() => approve(r.record)).toThrow(/waits at no checkpoint/);
   });
 
   test('a finding is dismissed only at the findings checkpoint', () => {
     const r = run();
-    planLeg(r);
-    checkpoint(r.record, 'plan');
-    buildLeg(r, [FINDING]);
+    planned(r);
+    approve(r.record);
     expect(() => dismiss(r.record, 'F1', 'out of scope', 'developer')).toThrow(/findings checkpoint only/);
-    checkpoint(r.record, 'findings');
+    built(r, [FINDING]);
+    expect(view(r.record).waitingAt).toBe('findings');
     expect(() => dismiss(r.record, 'F9', 'no such finding', 'developer')).toThrow(/not an open finding/);
     dismiss(r.record, 'F1', 'out of scope', 'developer');
     expect(open(r.record)).toEqual([]);
-    expect(nextLeg(r.record)).toBeNull();
     expect(state(r.record)).toBe('finished');
     expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
   });
 });
 
-/** A run stopped where its one finding is a question for the developer, the findings checkpoint taken. */
+/** A run stopped where its one finding is a question for the developer. */
 function questioned(terms: Parameters<typeof run>[0]) {
   const r = run({ straight: true, ...terms });
-  planLeg(r);
-  buildLeg(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+  planned(r);
+  built(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
   return r;
 }
 
 describe('the findings checkpoint and a question', () => {
-  test('under a drive an open question opens the findings checkpoint on a straight run', () => {
+  test('under a drive an open question holds the run at the findings checkpoint for the decider', () => {
     const r = questioned({ drive: 'roadmap' });
-    expect(nextLeg(r.record)).toBeNull();
-    expect(checkpointDue(r.record)).toBe('findings');
-    expect(state(r.record)).toBe('open');
-    expect(next(r.record)).toMatch(/findings checkpoint is due: `run-record\.mts checkpoint 12 findings`/);
-    checkpoint(r.record, 'findings');
+    expect(view(r.record).waitingAt).toBe('findings');
+    expect(state(r.record)).toBe('waiting');
     expect(next(r.record)).toMatch(/Waiting at the findings checkpoint of the drive roadmap[\s\S]*should an empty cart total zero\?[\s\S]*drive\.mts next roadmap/);
-    expect(checkpointDue(r.record)).toBeNull();
   });
 
-  test('a drive\'s run with no leg left and a question open ends next at the decision step', () => {
+  test('a drive\'s run with a question open ends next at the decision step', () => {
     const r = questioned({ drive: 'roadmap' });
-    expect(nextLeg(r.record)).toBeNull();
-    checkpoint(r.record, 'findings');
     expect(next(r.record)).toMatch(/`drive\.mts next roadmap` says what is due\.$/);
-    expect(next(r.record)).not.toMatch(/`(?:run-record\.mts )?(?:note|dismiss|decide|args)\b/);
+    expect(next(r.record)).not.toMatch(/`(?:run-record\.mts )?(?:note|dismiss|decide|args|approve)\b/);
   });
 
   test('a person\'s straight run publishes with its questions under Still open', () => {
     const r = questioned({});
-    expect(checkpointDue(r.record)).toBeNull();
+    expect(view(r.record).waitingAt).toBeNull();
     expect(state(r.record)).toBe('finished');
     expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
     expect(stillOpen(r.record)).toContain('needs design: should an empty cart total zero?');
@@ -231,27 +204,24 @@ describe('the findings checkpoint and a question', () => {
 
   test('a person\'s run that dismisses its last upheld finding while a question stays open is past its checkpoint', () => {
     const r = run({});
-    planLeg(r);
-    checkpoint(r.record, 'plan');
-    buildLeg(r, [FINDING, { ...FINDING, what: 'the name is wrong' }], { F1: {}, F2: { needsDesign: 'which name?' } });
-    checkpoint(r.record, 'findings');
+    planned(r);
+    approve(r.record);
+    built(r, [FINDING, { ...FINDING, what: 'the name is wrong' }], { F1: {}, F2: { needsDesign: 'which name?' } });
+    expect(view(r.record).waitingAt).toBe('findings');
     dismiss(r.record, 'F1', 'out of scope', 'developer');
-    expect(nextLeg(r.record)).toBeNull();
     expect(state(r.record)).toBe('finished');
     expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
   });
 
   test('a decided question becomes fixable and its decision reaches the fixer', async () => {
     const r = questioned({ drive: 'roadmap' });
-    expect(() => decideQuestion(r.record, 'F1', 'zero', 'relay:decider')).toThrow(/findings checkpoint only/);
-    checkpoint(r.record, 'findings');
     expect(() => decideQuestion(r.record, 'F9', 'zero', 'relay:decider')).toThrow(/not an open question/);
     decideQuestion(r.record, 'F1', 'an empty cart totals zero', 'relay:decider');
-    expect(nextLeg(r.record)).toBe('fix');
+    expect(view(r.record).progress.next).toEqual(['fix:review:1']);
     expect(r.record.events.findLast((e) => e.event === 'decided')).toMatchObject({ id: 'F1', decision: 'an empty cart totals zero', by: 'relay:decider' });
 
-    const fixing = await leg(r, world(r, { fix: () => (write(r.worktree, { 'a.rb': 'total = 0\n' }), { summary: 'fixed' }) }));
-    expect(fixing.printed.findings).toEqual([expect.objectContaining({ id: 'F1', decision: 'an empty cart totals zero' })]);
+    const fixing = await startRun(r, world(r, { fix: () => (write(r.worktree, { 'a.rb': 'total = 0\n' }), { summary: 'fixed' }) }));
+    expect(fixing.printed.handed).toContainEqual({ person: 'decided', id: 'F1', decision: 'an empty cart totals zero' });
     const fixer = fixing.calls.find((c) => c.label.startsWith('fix:'))!;
     expect(fixer.prompt).toContain('F1');
     expect(fixer.prompt).toContain('an empty cart totals zero');
@@ -260,10 +230,9 @@ describe('the findings checkpoint and a question', () => {
 
   test('a decided question with no fix round left stays under Still open', () => {
     const r = questioned({ drive: 'roadmap', rounds: 0 });
-    checkpoint(r.record, 'findings');
     decideQuestion(r.record, 'F1', 'an empty cart totals zero', 'relay:decider');
-    expect(nextLeg(r.record)).toBeNull();
-    expect(checkpointDue(r.record)).toBeNull();
+    expect(view(r.record).waitingAt).toBeNull();
+    expect(state(r.record)).toBe('finished');
     expect(open(r.record).map((f) => f.id)).toEqual(['F1']);
     expect(stillOpen(r.record)).toContain('F1');
     expect(stillOpen(r.record)).toContain('decided: an empty cart totals zero');
@@ -272,10 +241,9 @@ describe('the findings checkpoint and a question', () => {
   /** A person's run that is not straight, stopped at its findings checkpoint with one question open. */
   function questionedByPerson() {
     const r = run({});
-    planLeg(r);
-    checkpoint(r.record, 'plan');
-    buildLeg(r, [FINDING, { ...FINDING, what: 'the name is wrong' }], { F1: { needsDesign: 'should an empty cart total zero?' }, F2: {} });
-    checkpoint(r.record, 'findings');
+    planned(r);
+    approve(r.record);
+    built(r, [FINDING, { ...FINDING, what: 'the name is wrong' }], { F1: { needsDesign: 'should an empty cart total zero?' }, F2: {} });
     return r;
   }
 
@@ -291,7 +259,7 @@ describe('the findings checkpoint and a question', () => {
     const r = questionedByPerson();
     const cwd = r.record.folder;
     const before = new RunRecord(cwd).events.length;
-    for (const argv of [['note', '12', '--by', 'relay:decider', 'x'], ['dismiss', '12', 'F1', '--by=relay:decider', 'x'], ['decide', '12', 'F1', '--by', 'relay:decider', 'x']]) {
+    for (const argv of [['note', '12', '--by', 'relay:decider', 'x'], ['dismiss', '12', 'F1', '--by=relay:decider', 'x'], ['decide', '12', 'F1', '--by', 'relay:decider', 'x'], ['approve', '12', '--by', 'relay:decider']]) {
       expect(quiet(() => main(argv, cwd)), argv.join(' ')).toBe(2);
     }
     expect(new RunRecord(cwd).events).toHaveLength(before);
@@ -303,9 +271,8 @@ describe('the findings checkpoint and a question', () => {
   test('a drive\'s run takes no answer from the command line', () => {
     const r = questioned({ drive: 'roadmap' });
     const cwd = r.record.folder;
-    checkpoint(r.record, 'findings');
     const before = new RunRecord(cwd).events.length;
-    const refused = [['note', '12', 'keep to api'], ['dismiss', '12', 'F1', 'out of scope'], ['decide', '12', 'F1', 'zero'], ['approve-live', '12', 'a'.repeat(64)]];
+    const refused = [['note', '12', 'keep to api'], ['dismiss', '12', 'F1', 'out of scope'], ['decide', '12', 'F1', 'zero'], ['approve', '12'], ['approve-live', '12', 'a'.repeat(64)]];
     for (const argv of refused) {
       const err: string[] = [];
       const write = process.stderr.write;
@@ -315,7 +282,7 @@ describe('the findings checkpoint and a question', () => {
       } finally {
         process.stderr.write = write;
       }
-      expect(err.join(''), argv.join(' ')).toMatch(/drive\.mts (ingest|approve)/);
+      expect(err.join(''), argv.join(' ')).toMatch(/drive\.mts (ingest|approve)|the drive answers its checkpoints/);
     }
     expect(new RunRecord(cwd).events).toHaveLength(before);
   });
@@ -324,124 +291,90 @@ describe('the findings checkpoint and a question', () => {
 describe('closing', () => {
   test('close is refused while the pass has work left', () => {
     const r = run({ straight: true });
-    planLeg(r);
-    const launch = launched(r);
+    const launch = planned(r);
     answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
     write(r.worktree, { 'a.rb': 'total = 2\n' });
-    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
-    take(r);
-    expect(closeProblems(r.record, '', held(r.worktree))).toEqual(['the run is not finished: the build leg stopped before it finished: launch it again, starting relay:build-nodes with the arguments `run-record.mts args 12` prints.']);
+    round(r.record);
+    answer(r, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
+    expect(closeProblems(r.record, '', held(r.worktree))).toEqual([expect.stringMatching(/^the run is not finished: the run goes on from the top: start relay:build-nodes with the arguments `run-record\.mts args 12` prints\. It asks check:review:reviewer:api:1 check:review:rules:all:1/)]);
   });
 
-  test('a gate round or a check from before the plan\'s last step does not count for the change', () => {
+  test('a red round the session ran after the run\'s own sends it to the gate\'s fix round while rounds are left', () => {
     const r = run({ straight: true });
-    let launch = launched(r);
-    const step = (n: number) => ({ repo: 'api', agent: 'implementer', step: `step ${n}` });
-    answer(r, launch, 'plan', 'planner', { summary: 'two steps', steps: [step(0), step(1)] });
-    take(r);
-    launch = launched(r);
-    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer');
-    write(r.worktree, { 'a.rb': 'total = 2\n' });
-    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
-    for (const node of CHECK_NODES) for (const d of dispatches(node, ['api'])) answer(r, launch, labelOf('check', { node, ...d }), d.agent, { findings: [] });
-    take(r);
-    const again = launched(r);
-    answer(r, again, labelOf('implement', { step: 1, agent: 'implementer', repo: 'api' }), 'implementer');
-    write(r.worktree, { 'a.rb': 'total = 3\n' });
-    expect(take(r).unfinished).toEqual(['verify', ...CHECK_NODES.filter((node) => node !== 'live')]);
-    expect(state(r.record)).toBe('open');
-    expect(nextLeg(r.record)).toBe('build');
-    expect(closeProblems(r.record, '', held(r.worktree))[0]).toMatch(/^the run is not finished/);
-  });
-
-  test('a red round the session ran sends the run back to its fix leg while rounds are left', () => {
-    const r = run({ straight: true });
-    planLeg(r);
-    buildLeg(r);
+    planned(r);
+    built(r);
+    expect(state(r.record)).toBe('finished');
     write(r.worktree, { broken: '' });
     git(r.worktree, 'add', 'broken');
     round(r.record);
-    expect(nextLeg(r.record)).toBe('fix');
-    expect(closeProblems(r.record, '', held(r.worktree))[0]).toMatch(/^the run is not finished: launch the fix leg/);
+    expect(view(r.record).progress.next).toEqual(['fix:verify:1']);
+    expect(pushRefusal(r.record, held(r.worktree))).toMatch(/^the gate is red and 2 of its fix rounds are left: the run goes on from the top/);
     round(r.record);
-    expect(nextLeg(r.record)).toBe('fix');
+    expect(view(r.record).progress.next).toEqual(['fix:verify:1']);
   });
 
   test('a gate fix round that moved nothing ends the gate\'s rounds', () => {
-    const r = run({ straight: true });
-    planLeg(r);
-    buildLeg(r);
-    write(r.worktree, { broken: '' });
-    git(r.worktree, 'add', 'broken');
+    const r = run({ straight: true }, { 'relay.json': JSON.stringify({ version: 1, steps: { check: 'test ! -f broken' } }) });
+    const launch = planned(r);
+    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    write(r.worktree, { broken: '', 'a.rb': 'total = 2\n' });
     round(r.record);
-    const launch = launched(r);
+    answer(r, launch, labelOf('gate', { round: 1 }), 'gate', { green: false, moved: true, fixable: true, notNeeded: [] });
+    expect(view(r.record).progress.next).toEqual(['fix:verify:1']);
     answer(r, launch, labelOf('fix', { node: 'verify', round: 1 }), 'fixer', { summary: 'tried' });
-    answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
-    take(r);
+    round(r.record);
+    answer(r, launch, labelOf('gate', { round: 2 }), 'gate', { green: false, moved: false, fixable: true, notNeeded: [] });
     expect(view(r.record).gateToFix).toBe(false);
-    expect(nextLeg(r.record)).toBe('build');
-    expect(view(r.record).remaining.checks).toEqual(['check:prove:prover:all']);
+    expect(view(r.record).progress.next).toEqual(['check:review:reviewer:api:1', 'check:review:rules:all:1', 'check:review:security:all:1', 'check:judge:judge:all:1', 'check:prove:prover:all:1']);
   });
 
   test('a gate fix round no gate round followed is not one that moved nothing', () => {
     const r = run({ straight: true });
-    planLeg(r);
-    buildLeg(r);
-    write(r.worktree, { broken: '' });
-    git(r.worktree, 'add', 'broken');
+    const launch = planned(r);
+    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    write(r.worktree, { broken: '', 'a.rb': 'total = 2\n' });
     round(r.record);
-    const launch = launched(r);
+    answer(r, launch, labelOf('gate', { round: 1 }), 'gate', { green: false, moved: true, fixable: true, notNeeded: [] });
     fs.rmSync(`${r.worktree}/broken`);
     answer(r, launch, labelOf('fix', { node: 'verify', round: 1 }), 'fixer', { summary: 'removed it' });
-    take(r);
-    expect(nextLeg(r.record)).toBe('fix');
+    expect(view(r.record).progress.next).toEqual(['gate:2']);
+    expect(view(r.record).roundFacts('verify')).toMatchObject({ spent: 1, moved: null });
     expect(state(r.record)).toBe('open');
   });
 
   test('a gate still red with its rounds spent closes only with each red step under Still open', () => {
     const r = run({ straight: true, rounds: 0 });
-    planLeg(r);
-    buildLeg(r);
-    write(r.worktree, { broken: '' });
+    const launch = planned(r);
+    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    write(r.worktree, { broken: '', 'a.rb': 'total = 2\n' });
     git(r.worktree, 'add', 'broken');
     round(r.record);
-    const proving = launched(r);
-    for (const d of dispatches('prove', ['api'])) answer(r, proving, labelOf('check', { node: 'prove', ...d }), d.agent, { findings: [] });
-    take(r);
+    answer(r, launch, labelOf('gate', { round: 1 }), 'gate', { green: false, moved: true, fixable: true, notNeeded: [] });
+    for (const node of CHECK_NODES) for (const d of dispatches(node, ['api'])) answer(r, launch, labelOf('check', { node, ...d, pass: 1 }), d.agent, { findings: [] });
+    expect(state(r.record)).toBe('finished');
     expect(closeProblems(r.record, '', held(r.worktree))).toEqual(['the gate is red and not named under Still open: api check']);
     expect(closeProblems(r.record, '- gate: api check is red on the change', held(r.worktree))).toEqual([]);
   });
 
-  test('a proof answered on other content than the gate last ran on, or on no recorded content, is taken again', () => {
-    const r = run({ straight: true });
-    planLeg(r);
-    buildLeg(r);
-    expect(view(r.record).finished('prove')).toBe(true);
-    write(r.worktree, { 'a.rb': 'total = 3\n' });
-    round(r.record);
-    expect(view(r.record).finished('prove')).toBe(false);
-    expect(nextLeg(r.record)).toBe('build');
-
+  test('a proof recorded with no content does not stand', () => {
     const unnamed = run({ straight: true });
-    planLeg(unnamed);
-    const launch = launched(unnamed);
+    const launch = planned(unnamed);
     answer(unnamed, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer');
     write(unnamed.worktree, { 'a.rb': 'total = 2\n' });
-    answer(unnamed, launch, labelOf('gate', { round: round(unnamed.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
+    round(unnamed.record);
+    answer(unnamed, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
     for (const node of CHECK_NODES) for (const d of dispatches(node, ['api'])) {
-      const label = labelOf('check', { node, ...d });
+      const label = labelOf('check', { node, ...d, pass: 1 });
       if (node === 'prove') unnamed.record.append('answer', { agentType: `relay:${d.agent}`, output: { label, launch: launch.launch, findings: [] } });
       else answer(unnamed, launch, label, d.agent, { findings: [] });
     }
-    take(unnamed);
-    expect(view(unnamed.record).finished('review')).toBe(true);
-    expect(view(unnamed.record).finished('prove')).toBe(false);
+    expect(view(unnamed.record).progress.next).toEqual(['check:prove:prover:all:1']);
   });
 
   test('a round of an earlier pass does not close a later one', () => {
     const r = run({ straight: true });
-    planLeg(r);
-    buildLeg(r);
+    planned(r);
+    built(r);
     r.record.append('closed');
     const again = start(r.record.folder, '12', { kind: 'story' });
     again.append('cloned', { bases: { api: r.base } });
@@ -456,16 +389,16 @@ describe('closing', () => {
 
   test('close is refused while a finding is neither fixed nor named under Still open', () => {
     const r = run({ straight: true, rounds: 0 });
-    planLeg(r);
-    buildLeg(r, [FINDING]);
+    planned(r);
+    built(r, [FINDING]);
     expect(closeProblems(r.record, '', held(r.worktree))).toEqual(['still open and not named under Still open: F1']);
     expect(closeProblems(r.record, '- F1 [high] review: a.rb:1', held(r.worktree))).toEqual([]);
   });
 
   test('close is refused while the gate has not run to its end on the worktrees\' content', () => {
     const r = run({ straight: true });
-    planLeg(r);
-    buildLeg(r);
+    planned(r);
+    built(r);
     expect(closeProblems(r.record, '', held(r.worktree))).toEqual([]);
     write(r.worktree, { 'helper.rb': 'HELP = 1\n' });
     expect(closeProblems(r.record, '', held(r.worktree))).toEqual(['the gate has not run to its end on the worktrees\' content: `gate.mts round 12`']);
@@ -518,7 +451,7 @@ describe('the commands a run prints', () => {
       const commands = printed.flatMap((text) => [...text.matchAll(/`((?:run-record|gate)\.mts [^`]+)`/g)].map((m) => m[1]!));
       expect(commands.length, key).toBeGreaterThanOrEqual(3);
       for (const command of commands) expect(passed(command), command).toBe(key);
-      const gate = gatePrompt({ ...argsFor(), key }, 'gate:1', 1);
+      const gate = gatePrompt({ ...inputFor(), key }, 'gate:1');
       expect(passed(`gate.mts ${/&& node "[^"]+\/gate\.mts" (round .+)$/m.exec(gate)![1]!}`), gate).toBe(key);
     }
   });

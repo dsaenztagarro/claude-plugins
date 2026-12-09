@@ -1,23 +1,20 @@
-// What a session may do with a pass, and what it is told to do next: print a
-// launch's arguments, stop at a checkpoint, take the developer's note or
-// dismissal, and close. Every decision here reads the pass's view; nothing
-// here folds the record's events itself.
-//
-// A run is three launches: the plan; everything from implement to the checks;
-// the fix rounds. Unless it runs straight, it stops after each of the first
-// two, at a checkpoint only a new launch leaves.
+// What a session may do with a pass, and what it is told to do next: print
+// what a start of the workflow is handed, take the developer's approval, note
+// or dismissal where the run waits, and close. Every decision here reads the
+// pass's view, which runs the run's own flow; nothing here states the order
+// of a run or folds the record's events itself.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import type { Handed } from '../../workflows/src/args.mts';
 import { design } from '../resolver.mts';
 import { stillOpen } from './findings.mts';
-import { CHECK_NODES, LEG_NODES, ORDER, PLUGIN, SESSION_NODES, WORKFLOW, shellWord, type Approver, type By, type Checkpoint, type Leg } from './model.mts';
+import { PLUGIN, WORKFLOW, shellWord, type Approver, type By } from './model.mts';
 import type { RunRecord } from './record.mts';
-import { heldByDrive } from './rules/checkpoint.mts';
 import { lineDigests, liveDigest, type LiveLine } from './rules/live.mts';
 import { holds } from './rules/proof.mts';
 import { publication, type Publication } from './rules/publication.mts';
-import { GATE_LOOP, NO_ROUND, roundsLeftOf } from './rules/rounds.mts';
-import { remainingNodes, view, type Finding, type GateRound, type State } from './view.mts';
+import { GATE_LOOP, roundsLeftOf } from './rules/rounds.mts';
+import { nodesOf, view, type GateRound, type State } from './view.mts';
 
 export type { State };
 
@@ -27,16 +24,7 @@ export class Refused extends Error {}
 /** The latest gate round of the pass, as the gate wrote it, or null. */
 export const gate = (record: RunRecord): GateRound | null => view(record).latest;
 
-export const nextLeg = (record: RunRecord): Leg | null => view(record).nextLeg;
-export const checkpointDue = (record: RunRecord): Checkpoint | null => view(record).checkpointDue;
-export const waitingAt = (record: RunRecord): Checkpoint | null => view(record).waitingAt;
 export const state = (record: RunRecord): State => view(record).state;
-
-export function checkpoint(record: RunRecord, which: Checkpoint): void {
-  const due = view(record).checkpointDue;
-  if (due !== which) throw new Refused(due ? `the checkpoint due is ${due}, not ${which}` : `no ${which} checkpoint is due`);
-  record.append('checkpoint', { checkpoint: which });
-}
 
 /** A drive's run takes its answers from the drive's ingest alone: nobody is at the command line to give the developer's. */
 function drivenRefusal(record: RunRecord, by: By | Approver, instead: string): void {
@@ -49,8 +37,17 @@ function drivenRefusal(record: RunRecord, by: By | Approver, instead: string): v
 export function note(record: RunRecord, text: string, by: By): void {
   drivenRefusal(record, by, 'its answers are taken by `drive.mts ingest`');
   const at = view(record).waitingAt;
-  if (!at) throw new Refused('a note is the developer\'s answer at a checkpoint, and the run is at none');
+  if (!at) throw new Refused('a note is the developer\'s answer at a checkpoint, and the run waits at none');
   record.append('developer-note', { checkpoint: at, text, by });
+}
+
+/** The developer's word to go on from the checkpoint the run waits at: the plan as it stands, or the fix rounds. */
+export function approve(record: RunRecord): void {
+  drivenRefusal(record, 'developer', 'the drive answers its checkpoints');
+  const v = view(record);
+  if (!v.waitingAt) throw new Refused(`${record.key} waits at no checkpoint: ${lowerFirst(next(record))}`);
+  if (v.planRefusal) throw new Refused(`the plan was refused, so approving it would have it refused again: \`run-record.mts note ${shellWord(record.key)} "<what the planner should do>"\` answers it`);
+  record.append('approved', { checkpoint: v.waitingAt, by: 'developer' });
 }
 
 /** Leave a finding unfixed on the answerer's word; it stays under Still open with the reason. */
@@ -73,8 +70,6 @@ export function decide(record: RunRecord, id: string, decision: string, by: By):
   if (!v.questions.some((f) => f.id === id)) throw new Refused(`${id} is not an open question of ${record.key}`);
   record.append('decided', { id, decision, by });
 }
-
-const handed = (f: Finding) => ({ id: f.id, node: f.node, agent: f.agent, repo: f.repo, severity: f.severity, where: f.where, what: f.what, ...(f.decision === undefined ? {} : { decision: f.decision }) });
 
 /** Why the parsed live lines may not run, or null: they run only as the developer approved them, whatever the ticket says. */
 function liveRefusal(record: RunRecord, live: LiveLine[]): string | null {
@@ -103,14 +98,16 @@ export function approveLive(record: RunRecord, digest: string, by: Approver = 'd
 }
 
 /**
- * The arguments of the next launch, drawn once: the workflow is started with exactly these, and ingest refuses
- * a launch started with others. A launch printed and never started is printed again. A leg left unfinished is a
- * new launch drawn from the record as it stands, its rounds spent and its steps done, since a workflow can be
- * resumed only in the session that started it.
+ * What a start of the workflow is handed: the run's one launch id and the terms its first launch fixed, whether this
+ * start stops for a person, and the answers the run holds. Every start runs the flow from the top over them, so a run
+ * that stopped, in this session or another, is started again with whatever arguments this prints now.
  */
-export function args(record: RunRecord, scripts: string): Record<string, unknown> {
+export function args(record: RunRecord, scripts: string, straight = false): Record<string, unknown> {
   let v = view(record);
   if (v.ended) throw new Refused(`${record.key} is ${v.ended}`);
+  if (!v.repos.length) throw new Refused(`no worktree is recorded: \`run-record.mts worktrees ${shellWord(record.key)}\` first`);
+  const noBrief = missingBrief(record);
+  if (noBrief) throw new Refused(noBrief);
   if (!v.live.recorded && fs.existsSync(record.paths.brief)) {
     const { live, openPoints } = design(fs.readFileSync(record.paths.brief, 'utf-8'));
     const refusal = liveRefusal(record, live);
@@ -118,45 +115,22 @@ export function args(record: RunRecord, scripts: string): Record<string, unknown
     record.append('live-lines', { lines: live, open: openPoints });
     v = view(record);
   }
-  const last = v.launch;
-  const noBrief = missingBrief(record);
-  if (!last && noBrief) throw new Refused(noBrief);
-  if (last && !last.ingested && !last.started) return last.event.args;
-  if (last && !last.ingested) throw new Refused(`launch ${last.event.id} has not been ingested: \`run-record.mts ingest ${shellWord(record.key)}\` first`);
-  if (v.checkpointDue) throw new Refused(`the ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} ${v.checkpointDue}\`, and ${afterCheckpoint(record)}`);
-  const leg = v.nextLeg;
-  if (leg === null) throw new Refused(`nothing is left for the workflow: publish, then \`run-record.mts close ${shellWord(record.key)}\``);
-  if (!v.repos.length) throw new Refused(`no worktree is recorded: \`run-record.mts worktrees ${shellWord(record.key)}\` first`);
-  const id = crypto.randomBytes(6).toString('hex');
-  // The plan leg always plans: a replan is asked for after the first plan finished its node.
-  const remaining = leg === 'build' ? v.remaining : { steps: [], gate: false, checks: [], verify: [] };
-  const nodes = leg === 'build' ? remainingNodes(remaining).filter((node) => node !== 'verdicts') : [...LEG_NODES[leg]];
-  const built: Record<string, unknown> = {
-    key: record.key,
-    launch: id,
-    leg,
-    nodes,
-    kind: v.terms.kind,
-    rounds: v.terms.rounds,
-    folder: record.folder,
-    scripts,
-    repos: v.repos,
-    paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws },
-    plan: v.plan,
-    remaining: { steps: remaining.steps, gate: remaining.gate, checks: remaining.checks, verify: remaining.verify.map(handed) },
-    findings: v.fixable().map(handed),
-    live: v.live.lines,
-    gate: v.latest ? { round: v.latest.round, green: v.latest.green, redOnChange: v.redOnChange } : null,
-    counters: {
-      gateRound: record.roundsEver(),
-      rounds: Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((loop) => [loop, v.rounds(loop)])),
-      last: Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((loop) => [loop, v.lastRounds[loop] ?? NO_ROUND])),
-    },
-    notes: { plan: v.developerNotes.plan, fix: v.developerNotes.findings },
-    refusal: leg === 'plan' ? v.planRefusal ?? [] : [],
-  };
-  record.append('launch', { id, leg, args: built });
-  return built;
+  if (v.progress.done) throw new Refused(`nothing is left for the workflow: publish, then \`run-record.mts close ${shellWord(record.key)}\``);
+  if (!v.launch) {
+    record.append('launch', { id: crypto.randomBytes(6).toString('hex'), nodes: nodesOf(v.live.lines), rounds: v.terms.rounds });
+    v = view(record);
+  }
+  const input = v.input(scripts, straight);
+  const waiting = v.progressFor(straight).wait;
+  if (waiting) throw new Refused(`the run waits at the ${waiting.checkpoint} checkpoint for an answer: ${lowerFirst(next(record))}`);
+  return { ...input, handed: input.handed.map(projected) };
+}
+
+/** What the flow steers by in an answer, and no more: the workflow is handed it in its arguments. A low finding keeps its place, which names each finding after it. */
+function projected(h: Handed): Handed {
+  if (!('label' in h)) return h;
+  const { notes: _notes, notRun: _notRun, why: _why, summary, ...rest } = h.answer;
+  return { label: h.label, answer: h.label.startsWith('plan:') ? { ...rest, summary } : rest };
 }
 
 /** Whether the pass's latest gate round ran on the content each worktree holds now. */
@@ -170,7 +144,7 @@ export function publicationOf(record: RunRecord, contents: Record<string, string
   const v = view(record);
   const gate = v.latest && { onContent: gateOnContent(record, contents), green: v.latest.green, redOnChange: v.redOnChange };
   const live = { red: v.live.red.length + v.live.environment.length > 0, mayFix: v.nodesToFix.includes('live') };
-  return publication(gate, v.roundFacts(GATE_LOOP), v.terms.rounds, live);
+  return publication(gate, v.roundFacts(GATE_LOOP), v.terms.rounds, live, v.proofHalt === null);
 }
 
 /** Why a worktree of the run may not be published yet, or null. */
@@ -183,11 +157,10 @@ export function pushRefusal(record: RunRecord, contents: Record<string, string>)
   return `the gate is red and ${roundsLeftOf(v.rounds(GATE_LOOP), v.terms.rounds)} of its fix rounds are left: ${lowerFirst(next(record))}`;
 }
 
-/** Why a pull request may not be opened yet, or null: every node before publish has finished. */
+/** Why a pull request may not be opened yet, or null: the run's flow ran to its end. */
 export function publishRefusal(record: RunRecord): string | null {
   const v = view(record);
-  const due = ORDER.filter((node) => !SESSION_NODES.includes(node) && !v.finished(node));
-  return due.length ? `${due.join(', ')} ${due.length === 1 ? 'has' : 'have'} not finished: ${lowerFirst(next(record))}` : null;
+  return v.progress.done ? null : `the run has not finished: ${lowerFirst(next(record))}`;
 }
 
 /** Why the pass cannot close; empty when it can. `text` is the pull request's Still open. */
@@ -222,40 +195,28 @@ const missingBrief = (record: RunRecord): string | null =>
     ? null
     : `${record.key} is a ticket of the drive ${record.drive} and has no brief: \`item.mts resolve --for build --drive ${shellWord(record.drive)} ${shellWord(record.key)} --brief ${shellWord(record.paths.brief)}\` writes it, then \`drive.mts approve ${shellWord(record.drive)} ${shellWord(record.key)}\` when the drive posted live lines for the ticket`;
 
-/** What follows a taken checkpoint: a person answers it, or the drive the run belongs to. */
-const afterCheckpoint = (record: RunRecord): string =>
-  record.drive === null ? 'stop for the developer' : `follow \`drive.mts next ${shellWord(record.drive)}\`, which names who answers it`;
-
 /** What is due now, for a session that lost its place. */
 export function next(record: RunRecord): string {
   const v = view(record);
+  const named = shellWord(record.key);
   if (v.ended) return `${record.key} is ${v.ended}.`;
-  const refused = v.planRefusal && `The plan was refused: ${v.planRefusal.join('; ')}.`;
-  const held = heldByDrive({
-    drive: record.drive !== null,
-    waitingAt: v.waitingAt,
-    planRefused: v.planRefusal !== null,
-    planAnswered: v.planAnswered,
-    questions: v.questions.length > 0,
-  });
-  if (record.drive !== null && held) {
-    return `Waiting at the ${v.waitingAt} checkpoint of the drive ${record.drive}, which answers it${v.waitingAt === 'findings' ? `:\n${stillOpen(record)}\n` : '. '}\`drive.mts next ${shellWord(record.drive)}\` says what is due.`;
-  }
-  const at = record.drive !== null || v.nextLeg === null ? null : v.waitingAt;
-  if (at === 'plan' && refused) return `Waiting at the plan checkpoint. ${refused} With the developer's answer, \`run-record.mts note ${shellWord(record.key)} "<what the planner should do>"\`; then \`run-record.mts args ${shellWord(record.key)}\` and launch the plan again, as a new launch, never a resume of the refused one.`;
-  if (at === 'plan') return `Waiting at the plan checkpoint. Approved: \`run-record.mts args ${shellWord(record.key)}\` and launch. Otherwise \`run-record.mts note ${shellWord(record.key)} "<what to change>"\`, then launch the plan again.`;
-  if (at === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${shellWord(record.key)} <id> "<why>"\`, \`decide ${shellWord(record.key)} <id> "<decision>"\` for a question${v.nextLeg === null ? '.' : `, or \`note\` for the fixer, then \`run-record.mts args ${shellWord(record.key)}\` and launch.`}`;
-  const last = v.launch;
-  const call = `${PLUGIN}:${WORKFLOW}`;
-  if (last && !last.ingested && !last.started) return `Launch ${last.event.id} (${last.event.leg}) was printed and never started: \`run-record.mts args ${shellWord(record.key)}\` prints its arguments again; start ${call} with them.`;
-  if (last && !last.ingested) return `Launch ${last.event.id} (${last.event.leg}) is not ingested: \`run-record.mts ingest ${shellWord(record.key)}\`.`;
-  if (v.checkpointDue && refused) return `${refused} The plan checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} plan\`, then ${afterCheckpoint(record)}.`;
-  if (last && !v.complete(last.event.leg) && v.nextLeg === last.event.leg) return `The ${last.event.leg} leg stopped before it finished: launch it again, starting ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`;
-  if (!v.repos.length) return `No worktree is recorded: \`run-record.mts worktrees ${shellWord(record.key)}\` cuts one per repository, on branch ${record.branch}.`;
+  if (!v.repos.length) return `No worktree is recorded: \`run-record.mts worktrees ${named}\` cuts one per repository, on branch ${record.branch}.`;
   const noBrief = missingBrief(record);
-  if (!last && noBrief) return `${noBrief[0]!.toUpperCase()}${noBrief.slice(1)}.`;
-  if (v.checkpointDue) return `The ${v.checkpointDue} checkpoint is due: \`run-record.mts checkpoint ${shellWord(record.key)} ${v.checkpointDue}\`, then ${afterCheckpoint(record)}.`;
-  return v.nextLeg
-    ? `Launch the ${v.nextLeg} leg: start ${call} with the arguments \`run-record.mts args ${shellWord(record.key)}\` prints.`
-    : `Nothing is left for the workflow: publish, then \`run-record.mts close ${shellWord(record.key)} <still-open-file>\`.`;
+  if (noBrief) return `${noBrief[0]!.toUpperCase()}${noBrief.slice(1)}.`;
+  const launch = `start ${PLUGIN}:${WORKFLOW} with the arguments \`run-record.mts args ${named}\` prints`;
+  const wait = v.progress.wait;
+  const refused = v.planRefusal && `The plan was refused: ${v.planRefusal.join('; ')}.`;
+  if (wait && record.drive !== null) {
+    return `Waiting at the ${wait.checkpoint} checkpoint of the drive ${record.drive}, which answers it${wait.checkpoint === 'findings' ? `:\n${stillOpen(record)}\n` : '. '}\`drive.mts next ${shellWord(record.drive)}\` says what is due.`;
+  }
+  if (wait?.checkpoint === 'plan' && refused) return `Waiting at the plan checkpoint. ${refused} With the developer's answer, \`run-record.mts note ${named} "<what the planner should do>"\`; then ${launch}.`;
+  const straight = `; a start with \`--straight\` goes on without the developer's answer`;
+  if (wait?.checkpoint === 'plan') return `Waiting at the plan checkpoint: \`run-record.mts plan ${named}\` shows it. Approved, \`run-record.mts approve ${named}\`; otherwise \`run-record.mts note ${named} "<what to change>"\`. Then ${launch}${straight}.`;
+  if (wait?.checkpoint === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${named} <id> "<why>"\`, \`decide ${named} <id> "<decision>"\` for a question, or \`note\` for the fixer; then \`run-record.mts approve ${named}\` and ${launch}${straight}.`;
+  if (!v.progress.done) {
+    const asks = v.progress.next.length ? ` It asks ${v.progress.next.join(' ')}, and no step with an answer again.` : '';
+    const notTaken = v.refused.length ? `\nNot taken:\n${v.refused.map((r) => `- ${r}`).join('\n')}` : '';
+    return `The run goes on from the top: ${launch}.${asks}${notTaken}`;
+  }
+  return `Nothing is left for the workflow: publish, then \`run-record.mts close ${named} <still-open-file>\`.`;
 }

@@ -10,7 +10,7 @@ claude plugin marketplace add dsaenztagarro/claude-plugins
 |---|---|---|
 | [`sdlc`](plugins/sdlc/README.md) | the delivery pipeline on the issue tracker: plan, build, amend, review, close, pause, resume, release and roadmap | `claude plugin install sdlc@dsaenztagarro` |
 | [`ds`](plugins/ds/README.md) | the Claude Design handoff: design repositories, briefs, reading an export back and adopting it | `claude plugin install ds@dsaenztagarro` |
-| [`relay`](plugins/relay/README.md) | the same pipeline conducted by a workflow: a signed-off ticket to a pull request in legs, with a person's checkpoint between them | `claude plugin install relay@dsaenztagarro` |
+| [`relay`](plugins/relay/README.md) | the same pipeline conducted by a workflow: a signed-off ticket to a pull request as one flow, with a person's checkpoint where it waits | `claude plugin install relay@dsaenztagarro` |
 
 Each plugin's README lists its skills and agents.
 A plugin is installed once per machine, never copied into a project: every project on the machine reads the same copy, and `claude plugin update` moves them all.

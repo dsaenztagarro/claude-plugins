@@ -16,15 +16,13 @@ import { decide } from '../scripts/guard.mts';
 import { main } from '../scripts/run-record.mts';
 import { contentOf } from '../scripts/run/content.mts';
 import { Refused, next, state } from '../scripts/run/lifecycle.mts';
-import { PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { description, publish, type Gh } from '../scripts/run/publish.mts';
 import { find } from '../scripts/run/record.mts';
 import { view } from '../scripts/run/view.mts';
 import { status } from '../scripts/run/status.mts';
-import { FINDING, answer, buildLeg, folder, git, launched, planLeg, repository, run, take, write, type Run } from './run-fixture.mts';
-import { labelOf } from '../scripts/run/labels.mts';
-import { dispatches } from '../scripts/run/rules/triage.mts';
-import { SESSION, leg, world, type Answerer } from './workflow-harness.mts';
+import { FINDING, answer, built as buildLeg, folder, git, launched, planned as planLeg, repository, run, write, type Run } from './run-fixture.mts';
+import { agentTypeOf, parseLabel } from '../scripts/run/labels.mts';
+import { SESSION, startRun, world, type Answerer } from './workflow-harness.mts';
 
 /**
  * A fake `gh` that answers `pr list` from the pull requests it opened, keeps each body it was handed, holds each pull
@@ -59,12 +57,11 @@ function fakeGh(down = { create: false }) {
 const origin = (r: Run) => git(r.worktree, 'remote', 'get-url', 'origin');
 const pushed = (r: Run) => git(origin(r), 'for-each-ref', '--format=%(objectname)', `refs/heads/${r.record.branch}`);
 const SAID = { title: 'feat: total', summary: 'Totals the cart.' };
-/** The prover answers again on the content as it stands, as the build leg a stale proof sends the run back to does. */
+/** The prover answers again on the content as it stands, as the start that follows a round on new content asks it. */
 function proved(r: Run): void {
-  if (view(r.record).nextLeg !== 'build') return;
+  if (view(r.record).progress.done) return;
   const launch = launched(r);
-  for (const d of dispatches('prove', ['api'])) answer(r, launch, labelOf('check', { node: 'prove', ...d }), d.agent, { findings: [] });
-  take(r);
+  for (const label of view(r.record).progress.next) answer(r, launch, label, agentTypeOf(parseLabel(label)!).replace(/^relay:/, ''), { findings: [] });
 }
 const created = (calls: string[][]) => calls.filter((c) => c[1] === 'create').map((c) => c.filter((_, i) => c[i - 1] !== '--body-file'));
 
@@ -76,7 +73,7 @@ test('a run\'s branches are pushed and its pull requests opened only through the
   expect(() => publish(r.record, SAID, gh)).toThrow(/^12 may not be published yet: the gate has not run on the worktrees' content as it stands/);
   expect([pushed(r), calls]).toEqual(['', []]);
 
-  buildLeg(r, [FINDING]);
+  buildLeg(r);
   const [first] = publish(r.record, SAID, gh);
   expect(first).toEqual(expect.objectContaining({ repo: 'api', branch: 'relay/12', url: 'https://example.test/api/pull/1', opened: true }));
   expect(pushed(r)).toBe(first!.commit);
@@ -351,7 +348,7 @@ test('a remedy for a commit the hooks refuse is the sequence the record accepts'
   expect(said).toMatch(/fix what they say in the worktree, then `gate\.mts round 12`, then do what `run-record\.mts next 12` names until it says to publish, and publish again$/);
   write(r.worktree, { approved: 'yes\n' });
   round(r.record);
-  expect(next(r.record)).toMatch(/^The build leg stopped before it finished|^Launch the build leg/);
+  expect(next(r.record)).toMatch(/^The run goes on from the top: .* It asks check:prove:prover:all:\d+,/);
   proved(r);
   expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
   expect(publish(r.record, SAID, fakeGh().gh)).toEqual([expect.objectContaining({ opened: true })]);
@@ -480,16 +477,16 @@ test('publish is refused while a check before it has not finished, or its title 
   expect(calls).toEqual([]);
 });
 
-test('the status a run posts carries its legs, its rounds per node and its findings by outcome', async () => {
+test('the status a run posts carries each node\'s wall-clock, its rounds per node and its findings by outcome', async () => {
   const r = run({ straight: true });
   planLeg(r);
   const second = { severity: 'medium', where: 'a.rb:1', what: 'the name is unclear' };
   buildLeg(r, [FINDING, second], { 'review:reviewer:api:0': {}, 'review:reviewer:api:1': { refutedBy: 'a.rb:1' } });
-  await leg(r, world(r, { fix: () => (write(r.worktree, { 'a.rb': 'total = 100\n' }), { summary: 'fixed' }) }));
+  await startRun(r, world(r, { fix: () => (write(r.worktree, { 'a.rb': 'total = 100\n' }), { summary: 'fixed' }) }));
 
   const posted = status(r.record).split('\n');
   expect(posted[0]).toBe('### relay run 12: finished');
-  expect(posted.filter((line) => /^\| (plan|build|fix) \| \w+ \| \d+s \|$/.test(line)).map((line) => line.split(' | ')[0])).toEqual(['| plan', '| build', '| fix']);
+  expect(posted.filter((line) => /^\| [a-z]+ \| \d+s \|$/.test(line)).map((line) => line.split(' | ')[0])).toEqual(['| plan', '| implement', '| verify', '| review', '| judge', '| prove', '| verdict']);
   expect(posted).toContain('Fix rounds: verify 0, review 1, judge 0, prove 0.');
   expect(posted).toContain('Findings: 2 raised: 1 fixed, 1 refuted, 0 dismissed, 0 open.');
 }, 20_000);
@@ -505,15 +502,13 @@ function twoRepositories(): Run {
   const quiet = process.stdout.write;
   process.stdout.write = (() => true) as typeof process.stdout.write;
   try {
-    expect(main(['start', 'acme/api#12', '--kind', 'story', '--straight', '--source', 'api=api', '--source', 'web=web'], dir)).toBe(0);
+    expect(main(['start', 'acme/api#12', '--kind', 'story', '--source', 'api=api', '--source', 'web=web'], dir)).toBe(0);
     expect(main(['worktrees', 'acme/api#12'], dir)).toBe(0);
   } finally {
     process.stdout.write = quiet;
   }
   const record = find(dir, 'acme/api#12')!;
-  const shipped = path.join(record.folder, '..', `${WORKFLOW}.js`);
-  fs.writeFileSync(shipped, 'export const meta = {}\n');
-  return { record, worktree: path.join(record.paths.ws, 'api'), base: record.repos()[0]!.base, shipped, workflow: { name: `${PLUGIN}:${WORKFLOW}`, file: shipped } };
+  return { record, worktree: path.join(record.paths.ws, 'api'), base: record.repos()[0]!.base, straight: true };
 }
 
 /** A run on two repositories, planned and built through the workflow, finished and ready to publish. */
@@ -524,7 +519,7 @@ async function builtOnTwo(): Promise<Run> {
     plan: () => ({ summary: 'two steps', steps }),
     implement: (label) => (write(path.join(r.record.paths.ws, label.parts.repo!), { [`${label.parts.repo}.rb`]: 'total = 1\n' }), { summary: 'done' }),
   });
-  for (const _ of ['plan', 'build']) await leg(r, answerer);
+  await startRun(r, answerer);
   expect(state(r.record)).toBe('finished');
   return r;
 }
@@ -535,7 +530,7 @@ test('a repository of the run that holds no change is left out of publish, and t
     plan: () => ({ summary: 'one step', steps: [{ repo: 'api', agent: 'implementer', step: 'add the total' }] }),
     implement: () => (write(path.join(r.record.paths.ws, 'api'), { 'api.rb': 'total = 1\n' }), { summary: 'done' }),
   });
-  for (const _ of ['plan', 'build']) await leg(r, answerer);
+  await startRun(r, answerer);
   const fake = fakeGh();
   const published = publish(r.record, SAID, fake.gh);
   expect(published.map((p) => p.repo)).toEqual(['api']);
@@ -555,10 +550,8 @@ test('a run whose agents never commit publishes one commit per repository', asyn
     plan: () => ({ summary: 'two steps', steps }),
     implement: (label) => (edit(label.parts.repo!, 'total = 1\n'), { summary: 'done' }),
   });
-  for (const expected of ['plan', 'build']) {
-    const played = await leg(r, answerer);
-    expect([played.printed.leg, played.ingested.refused]).toEqual([expected, []]);
-  }
+  await startRun(r, answerer);
+  expect(view(r.record).refused).toEqual([]);
   expect(state(r.record)).toBe('finished');
   for (const repo of r.record.repos()) expect(git(repo.worktree, 'rev-parse', 'HEAD')).toBe(repo.base);
 

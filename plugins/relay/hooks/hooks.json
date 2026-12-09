@@ -1,5 +1,5 @@
 {
-  "description": "relay's hooks: record what a build-nodes launch and its agents answer, and hold a session and its agents to a run's rules. Node starts only below a folder holding .relay.",
+  "description": "relay's hooks: record a workflow's start and what its agents answer, and refuse what a run's rules refuse to a session and its agents. Node starts only below a folder holding .relay.",
   "hooks": {
     "PreToolUse": [
       {
@@ -27,17 +27,6 @@
       }
     ],
     "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "d=$PWD; while [ -n \"$d\" ]; do [ -d \"$d/.relay\" ] && exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mts\"; d=${d%/*}; done",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "Stop": [
       {
         "hooks": [
           {

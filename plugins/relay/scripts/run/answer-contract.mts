@@ -1,9 +1,9 @@
 // The answer contract: the shape of each agent's answer, per label kind, as
 // JSON Schema. The workflow hands an agent its kind's schema, so the answer
-// comes back in that shape, and ingest holds every answer to the same schema
-// before it records any of it. One table serves both ends: an answer shape
-// kept in the workflow and again in ingest would drift, and an answer the
-// agent was allowed to give would be refused, or one it was not, taken.
+// comes back in that shape, and the record hands the flow only an answer held
+// to the same schema. One table serves both ends: an answer shape kept in the
+// workflow and again in the record would drift, and an answer the agent was
+// allowed to give would be refused, or one it was not, taken.
 import { SEVERITIES } from './model.mts';
 import { type LabelKind } from './labels.mts';
 
@@ -17,7 +17,7 @@ export type Schema =
 export const text = (description: string): Schema => ({ type: 'string', description });
 const summary = text('What was done, in a sentence or two.');
 
-/** Every answer carries the label it answers and the launch it belongs to; ingest takes no other. */
+/** Every answer carries the label it answers and the launch it belongs to; the record takes no other. */
 export const answer = (properties: Record<string, Schema> = {}, required: readonly string[] = []): Schema => ({
   type: 'object',
   properties: { label: text('The label this answer was asked for, verbatim.'), launch: text('The launch id this answer was asked for, verbatim.'), ...properties },
@@ -52,15 +52,15 @@ const plan = answer({
 
 export const SCHEMAS: Record<LabelKind, Schema> = {
   plan,
-  replan: plan,
   implement: answer({ summary }),
   gate: answer({
     summary,
+    round: { type: 'integer', description: 'The round the gate printed: the record reads its result from the gate\'s own file.' },
     green: { type: 'boolean', description: 'Whether the round the gate printed is green.' },
     moved: { type: 'boolean', description: 'Whether the round the gate printed moved any worktree\'s content.' },
     fixable: { type: 'boolean', description: 'Whether a step of the round is red on the change and green on its base: one a fixer can mend.' },
     notNeeded: { type: 'array', items: { type: 'string' }, description: 'The checking agents the round printed as not needed for the change.' },
-  }, ['green', 'moved', 'fixable', 'notNeeded']),
+  }, ['round', 'green', 'moved', 'fixable', 'notNeeded']),
   fix: answer({ summary }),
   check: answer({
     findings: {

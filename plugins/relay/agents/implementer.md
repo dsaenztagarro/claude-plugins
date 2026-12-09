@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: "Implements one plan step in one repository's worktree, to the signed-off design, until the step's tests pass. Dispatched by relay's build-nodes workflow in its build leg."
+description: "Implements one plan step in one repository's worktree, to the signed-off design, until the step's tests pass. Dispatched by relay's build-nodes workflow."
 tools: Read, Grep, Glob, Edit, Write, Bash, Skill
 model: sonnet
 ---

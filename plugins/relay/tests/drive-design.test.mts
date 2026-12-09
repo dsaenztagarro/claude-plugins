@@ -15,12 +15,12 @@ import { design } from '../scripts/resolver.mts';
 import { nextStep } from '../scripts/run/drive.mts';
 import { decisionsBody, designBlock } from '../scripts/run/drive-render.mts';
 import { driveView } from '../scripts/run/drive-view.mts';
-import { args as runArgs, checkpoint, next as runNext } from '../scripts/run/lifecycle.mts';
+import { next as runNext } from '../scripts/run/lifecycle.mts';
 import { shellWord } from '../scripts/run/model.mts';
 import { find, findDrive } from '../scripts/run/record.mts';
 import { liveDigest } from '../scripts/run/rules/live.mts';
 import { view } from '../scripts/run/view.mts';
-import { FINDING, STEP, answer, buildLeg, launched, planLeg, run, take } from './run-fixture.mts';
+import { FINDING, STEP, answer, built as buildLeg, launched, planned as planLeg, run } from './run-fixture.mts';
 import { DESIGNED, ROADMAP, audited, call, drive, fakeGh, scene, type Spec } from './drive-fixture.mts';
 
 const [E1, A, B, DECISIONS] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#9'];
@@ -39,11 +39,12 @@ async function begin(spec: Spec, flags: string[] = []) {
   expect((await call(['start', ROADMAP, ...flags], s.session, deps)).code).toBe(0);
   expect((await call(['sync', ROADMAP], s.session, deps)).code).toBe(0);
   const record = () => findDrive(s.session, ROADMAP)!;
-  /** Print the leg's arguments, start the workflow through the hook, let each agent answer through the hook, and ingest. */
-  async function launch(leg: string, subject: string | undefined, answers: (printed: any) => { label: string; agent: string; output: Record<string, unknown> }[]) {
-    const printed = await call(['args', ROADMAP, leg, ...(subject ? [subject] : [])], s.session, deps);
+  /** Print what the drive's agents are handed for `stage`, start the workflow through the hook, let each agent answer through the hook, and ingest. */
+  async function launch(stage: string, subject: string | undefined, answers: (printed: any) => { label: string; agent: string; output: Record<string, unknown> }[]) {
+    const printed = await call(['args', ROADMAP], s.session, deps);
     expect(printed.code, printed.err).toBe(0);
     const given = JSON.parse(printed.out);
+    expect(findDrive(s.session, ROADMAP)!.events.findLast((e) => e.event === 'launch')).toMatchObject({ id: given.launch, stage });
     decide({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', session_id: SESSION, cwd: s.session, tool_input: { name: 'relay:drive-nodes', args: given, script: 'x' }, tool_response: { runId: 'wf' } });
     answers(given).forEach((a, i) => decide({
       hook_event_name: 'PostToolUse', tool_name: 'StructuredOutput', session_id: SESSION, cwd: s.session, agent_id: `a${i}`, agent_type: `relay:${a.agent}`,
@@ -209,7 +210,6 @@ describe('points and decisions', () => {
     const r = run({ drive: ROADMAP, straight: true }, {}, A, b.s.session);
     planLeg(r);
     buildLeg(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
-    checkpoint(r.record, 'findings');
     b.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
     expect(nextStep(driveView(b.record()))).toMatchObject({ do: 'clarify', count: 1 });
 
@@ -232,7 +232,6 @@ describe('points and decisions', () => {
     const r2 = run({ drive: ROADMAP, straight: true }, {}, A, second.s.session);
     planLeg(r2);
     buildLeg(r2, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
-    checkpoint(r2.record, 'findings');
     second.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
     await second.launch('clarify', undefined, (given) => [point(given)]);
     const decided = await second.launch('decide', undefined, () => [{ label: 'decide:D1', agent: 'decider', output: { decision: 'zero', rationale: 'a total of nothing is zero', sources: source } }]);
@@ -255,7 +254,7 @@ describe('points and decisions', () => {
     expect(quiet(['decide', A, 'F1', 'x'])).toBe(1);
   });
 
-  test('a drive\'s run whose point the decider answered is no longer held at the drive: its next names the leg to launch, on the plan and on the findings', async () => {
+  test('a drive\'s run whose point the decider answered is no longer held at the drive: its next names the start to make, on the plan and on the findings', async () => {
     const source = ['docs/adr/workflow-runs.md:40'];
     const decider = (decision: string) => () => [{ label: 'decide:D1', agent: 'decider', output: { decision, rationale: 'the repository is acme/api', sources: source } }];
     const clarify = (given: any) => ({ label: 'clarify', agent: 'clarifier', output: { points: [{ question: 'which repository?', from: given.raw.map((x: any) => x.id), tickets: [A], paths: [], theme: 'none' }] } });
@@ -263,11 +262,9 @@ describe('points and decisions', () => {
 
     const plan = await begin(spec);
     const r = run({ drive: ROADMAP, straight: true }, {}, A, plan.s.session);
-    answer(r, launched(r), 'plan', 'planner', { summary: 'one step', steps: [{ ...STEP, repo: 'ghost' }] });
-    take(r);
+    const launch = launched(r);
+    for (const attempt of [1, 2]) answer(r, launch, `plan:${attempt}`, 'planner', { summary: 'one step', steps: [{ ...STEP, repo: 'ghost' }] });
     plan.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
-    expect(runNext(r.record)).toContain(`run-record.mts checkpoint ${shellWord(A)} plan`);
-    checkpoint(r.record, 'plan');
     expect(runNext(r.record)).toContain('drive.mts next');
     expect(runNext(r.record)).not.toContain('run-record.mts args');
     expect(nextStep(driveView(plan.record()))).toMatchObject({ do: 'clarify', count: 1 });
@@ -275,23 +272,22 @@ describe('points and decisions', () => {
     await plan.launch('decide', undefined, decider('plan it in api'));
     expect(runNext(find(plan.s.session, A)!)).toContain(`run-record.mts args ${shellWord(A)}`);
     expect(runNext(find(plan.s.session, A)!)).not.toContain('drive.mts next');
-    expect(runArgs(find(plan.s.session, A)!, '/plugin/scripts')).toMatchObject({ leg: 'plan' });
+    expect(view(find(plan.s.session, A)!).progress.next).toEqual(['plan:3']);
 
     const findings = await begin(spec);
     const f = run({ drive: ROADMAP, straight: true }, {}, A, findings.s.session);
     planLeg(f);
     buildLeg(f, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
-    checkpoint(f.record, 'findings');
     findings.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
     expect(runNext(f.record)).toContain('drive.mts next');
     await findings.launch('clarify', undefined, (given) => [clarify(given)]);
     await findings.launch('decide', undefined, decider('zero'));
     expect(runNext(find(findings.s.session, A)!)).toContain(`run-record.mts args ${shellWord(A)}`);
     expect(runNext(find(findings.s.session, A)!)).not.toContain('drive.mts next');
-    expect(runArgs(find(findings.s.session, A)!, '/plugin/scripts')).toMatchObject({ leg: 'fix' });
+    expect(view(find(findings.s.session, A)!).progress.next).toEqual(['fix:review:1']);
   });
 
-  test('ingest takes no answer from a launch nobody started as printed: no workflow, other arguments, or another script', async () => {
+  test('a drive\'s launch whose script or arguments differ from what the drive printed is not refused', async () => {
     const source = ['docs/adr/workflow-runs.md:40'];
     const answer = { decision: 'zero', rationale: 'a total of nothing is zero', sources: source };
     const attempt = async (start: ((given: any, b: Awaited<ReturnType<typeof begin>>) => void) | null) => {
@@ -299,10 +295,9 @@ describe('points and decisions', () => {
       const r = run({ drive: ROADMAP, straight: true }, {}, A, b.s.session);
       planLeg(r);
       buildLeg(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
-      checkpoint(r.record, 'findings');
-      b.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
+        b.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
       await b.launch('clarify', undefined, (given) => [{ label: 'clarify', agent: 'clarifier', output: { points: [{ question: 'zero or an error?', from: given.raw.map((x: any) => x.id), tickets: [A], paths: ['a.rb:1'], theme: 'none' }] } }]);
-      const printed = await call(['args', ROADMAP, 'decide'], b.s.session, b.deps);
+      const printed = await call(['args', ROADMAP], b.s.session, b.deps);
       const given = JSON.parse(printed.out);
       start?.(given, b);
       decide({
@@ -310,18 +305,16 @@ describe('points and decisions', () => {
         tool_input: { label: 'decide:D1', launch: given.launch, ...answer },
       });
       const ingested = await call(['ingest', ROADMAP], b.s.session, b.deps);
-      expect(ingested.code).not.toBe(0);
-      const events = b.record().events;
-      expect(events.filter((e) => ['designed', 'decided'].includes(e.event))).toEqual([]);
-      expect(driveView(b.record()).points).toEqual([expect.objectContaining({ id: 'D1', state: 'open' })]);
-      expect(find(b.s.session, A)!.events.filter((e) => e.by === 'relay:decider')).toEqual([]);
-      return ingested.err;
+      expect(ingested.code, ingested.err).toBe(0);
+      expect(driveView(b.record()).points).toEqual([expect.objectContaining({ id: 'D1', state: 'decided' })]);
+      expect(find(b.s.session, A)!.events.filter((e) => e.by === 'relay:decider')).toEqual([expect.objectContaining({ id: 'F1' })]);
+      return ingested.out;
     };
     const hook = (b: Awaited<ReturnType<typeof begin>>, name: string, args: unknown, script: string) => decide({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', session_id: SESSION, cwd: b.s.session, tool_input: { name, args, script }, tool_response: { runId: 'wf' } });
 
-    expect(await attempt(null)).toMatch(/no workflow was started/);
-    expect(await attempt((given, b) => hook(b, 'relay:drive-nodes', { ...given, points: [] }, 'x'))).toMatch(/arguments other than/);
-    expect(await attempt((given, b) => hook(b, 'other:drive-nodes', given, 'x'))).toMatch(/not the relay:drive-nodes this plugin ships/);
+    expect(await attempt(null)).toContain('took 1: decide:D1');
+    expect(await attempt((given, b) => hook(b, 'relay:drive-nodes', { ...given, points: [] }, 'x'))).toContain('took 1: decide:D1');
+    expect(await attempt((given, b) => hook(b, 'other:drive-nodes', given, 'x'))).toContain('took 1: decide:D1');
   });
 
   test('a point names the paths and the decision-record theme it touches, through the clarifier\'s answer', async () => {
@@ -353,7 +346,7 @@ describe('an epic review covers the heads it diffed', () => {
 
   async function reviewed(diffed: { repository: string; head: string }[]) {
     const b = await begin(bare());
-    b.record().append('launch', { id: 'L-review', leg: 'review', args: { launch: 'L-review', leg: 'review', roadmap: ROADMAP, folder: b.record().folder, scripts: 'x', tickets: [], raw: [], known: [], points: [], epic: epicArgs } });
+    b.record().append('launch', { id: 'L-review', stage: 'review', args: { launch: 'L-review', roadmap: ROADMAP, folder: b.record().folder, scripts: 'x', tickets: [], raw: [], known: [], points: [], epic: epicArgs, audit: null, navigate: null, handed: [] } });
     const { ingested } = await b.launch('review', E1, () => [{ label: `review:${E1}`, agent: 'epic-reviewer', output: { approved: true, summary: 'every line is met', diffed } }]);
     return { b, ingested, events: () => b.record().events.filter((e) => e.event === 'epic-review') };
   }

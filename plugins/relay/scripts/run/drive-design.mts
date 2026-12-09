@@ -1,11 +1,13 @@
-// The drive's autonomous design: the arguments of a drive-nodes launch, the
-// vouching for its answers, and what the drive writes to the tracker for them.
+// The drive's autonomous design: what a start of the drive-nodes workflow is
+// handed, the taking of its answers, and what the drive writes to the tracker
+// for them.
 //
 // The designer, the clarifier, the decider and the epic-reviewer answer through
-// the workflow; hooks write each answer to the drive's record, and nothing
-// counts until `ingest` has vouched for the launch and held each answer to the
-// contract. This is the only module that passes `relay:decider` to a run's
-// checkpoint, so that word is only ever the decider's, vouched for.
+// the workflow; hooks write each answer to the drive's record under the
+// launch's id, and nothing counts until `ingest` has held each answer to the
+// contract and to what the launch was handed. This is the only module that
+// passes `relay:decider` to a run's checkpoint, so that word is only ever the
+// decider's.
 //
 // The drive prints each tracker write, the session makes it, and `posted`
 // records it, with the live lines' digest taken from the designer's answer and
@@ -18,7 +20,6 @@ import { DRIVE_SCHEMAS, parseDriveLabel, driveAgentOf } from './drive-contract.m
 import { decisionsBody as renderDecisions, designBlock, spliceDesign } from './drive-render.mts';
 import { driveView, rawOrigin, type DriveView } from './drive-view.mts';
 import { liveBody, next, nextStep, trackerOf, type Deps } from './drive.mts';
-import { vouchLaunch, type Workflow } from './ingest.mts';
 import { Refused, decide, dismiss, note } from './lifecycle.mts';
 import { cloneDir, decisionsBodyFile, designBodyFile, driveLayout, type DriveRecord } from './record.mts';
 import { auditArgs, brief, navigateArgs, neverBuilt, takeAudit, takeNavigate, takeReplan } from './drive-audit.mts';
@@ -29,21 +30,32 @@ import { shellWord } from './model.mts';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+const STAGES = ['design', 'clarify', 'decide', 'review', 'audit', 'navigate'] as const;
+
+/** The labels the launch holds an answer for that stands: from the agent type its label names, in its kind's shape. */
+function answered(drive: DriveRecord, launch: string): { label: string }[] {
+  const from = drive.events.findLastIndex((e) => e.event === 'ingested' && e.launch === launch);
+  return [...new Set(drive.events.flatMap((e, index) => {
+    if (e.event !== 'answer' || index <= from || e.output?.launch !== launch) return [];
+    const label = parseDriveLabel(String(e.output?.label ?? ''));
+    return label && e.agentType === driveAgentOf(label) && !conforms(DRIVE_SCHEMAS[label.kind], e.output) ? [e.output.label as string] : [];
+  }))].map((label) => ({ label }));
+}
+
 /**
- * The next launch's arguments, drawn once for the leg the drive is at. A launch printed and never started is printed
- * again; one started and not ingested is refused.
+ * What a start of the drive's flow is handed: what the drive has for the agents it is at, drawn once, and the answers
+ * the launch already holds. A launch not yet ingested is handed again, with what it holds, so a start that stopped is
+ * started again and asks only the steps with no answer.
  */
-export async function args(drive: DriveRecord, leg: string, subject: string | undefined, scripts: string, deps: Deps): Promise<Record<string, unknown>> {
+export async function args(drive: DriveRecord, scripts: string, deps: Deps): Promise<Record<string, unknown>> {
   const v = driveView(drive);
   const last = v.launch;
-  if (last && !last.ingested && !last.started) return last.args;
-  if (last && !last.ingested) throw new Refused(`launch ${last.id} has not been ingested: \`drive.mts ingest ${shellWord(drive.roadmap)}\` first`);
+  if (last && !last.ingested) return { ...last.args, handed: answered(drive, last.id) };
   const step = nextStep(v);
-  if (step.do !== leg) throw new Refused(`${leg} is not what the drive is at: ${next(v)}`);
+  if (!(STAGES as readonly string[]).includes(step.do)) throw new Refused(`no agent is due: ${next(v)}`);
   const id = crypto.randomBytes(6).toString('hex');
-  const built: Record<string, unknown> = { launch: id, leg, roadmap: drive.roadmap, folder: drive.folder, scripts, tickets: [], raw: [], known: v.tickets.map((t) => t.id), points: [], epic: null, audit: null, navigate: null };
+  const built: Record<string, unknown> = { launch: id, roadmap: drive.roadmap, folder: drive.folder, scripts, tickets: [], raw: [], known: v.tickets.map((t) => t.id), points: [], epic: null, audit: null, navigate: null, handed: [] };
   if (step.do === 'design') {
-    if (subject !== undefined && subject !== step.epic.id) throw new Refused(`${subject} is not the epic the drive is at: ${step.epic.id}`);
     built.tickets = await Promise.all(step.tickets.map(async (t) => {
       return { id: t.id, brief: brief(drive, t.id, await liveBody(drive, t.id, deps)) };
     }));
@@ -61,15 +73,11 @@ export async function args(drive: DriveRecord, leg: string, subject: string | un
       })),
     };
   } else if (step.do === 'audit') {
-    if (subject !== undefined && subject !== step.epic.id) throw new Refused(`${subject} is not the epic the drive is at: ${step.epic.id}`);
     built.audit = await auditArgs(drive, step.epic, deps);
   } else if (step.do === 'navigate') {
-    if (subject !== undefined && subject !== step.epic.id) throw new Refused(`${subject} is not the epic the drive is at: ${step.epic.id}`);
     built.navigate = await navigateArgs(drive, v, step.epic, step.reason, step.crossed, deps);
-  } else {
-    throw new Refused(`no launch is drawn for ${leg}: ${next(v)}`);
   }
-  drive.append('launch', { id, leg, args: built });
+  drive.append('launch', { id, stage: step.do, args: built });
   return built;
 }
 
@@ -120,12 +128,10 @@ function toRun(drive: DriveRecord, v: DriveView, from: string[], out: { decision
 
 export interface Ingested { took: string[]; refused: string[] }
 
-/** Take a launch's answers into the drive's record, after vouching for the launch. */
-export function ingest(drive: DriveRecord, workflow: Workflow): Ingested {
-  const v0 = driveView(drive);
-  const refusal = vouchLaunch(v0.launch && { event: { id: v0.launch.id, args: v0.launch.args } as any, started: v0.launch.started }, workflow, 'drive.mts args');
-  if (refusal) throw new Refused(refusal);
-  const launch = v0.launch!;
+/** Take a launch's answers into the drive's record, each held to the contract and to what the launch was handed. */
+export function ingest(drive: DriveRecord): Ingested {
+  const launch = driveView(drive).launch;
+  if (!launch) throw new Refused(`no launch is recorded: \`drive.mts args ${shellWord(drive.roadmap)}\` prints one`);
   const took: string[] = [];
   const refused: string[] = [];
   for (const a of answersOf(drive, launch.id, refused)) {

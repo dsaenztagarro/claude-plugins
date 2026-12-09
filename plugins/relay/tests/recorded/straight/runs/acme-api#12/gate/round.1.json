@@ -1,0 +1,38 @@
+{
+  "round": 1,
+  "contents": {
+    "api": "be34b0249e7b995c59ef255aec616e93cef918f3"
+  },
+  "green": false,
+  "problems": [
+    {
+      "repo": "api",
+      "step": "check",
+      "command": "test ! -f broken",
+      "exit": 1,
+      "seconds": 0,
+      "log": "/tmp/folder-1/.relay/runs/acme-api#12/gate/round.1.api.0-check.log"
+    }
+  ],
+  "environment": [],
+  "steps": [
+    {
+      "repo": "api",
+      "step": "check",
+      "command": "test ! -f broken",
+      "exit": 1,
+      "seconds": 0,
+      "log": "/tmp/folder-1/.relay/runs/acme-api#12/gate/round.1.api.0-check.log"
+    }
+  ],
+  "moved": true,
+  "changed": {
+    "api": [
+      "a.rb",
+      "broken"
+    ]
+  },
+  "tests": {
+    "api": []
+  }
+}
