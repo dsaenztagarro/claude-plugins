@@ -28,6 +28,7 @@ The repository is the plugins alone, renamed `claude-plugins`, with the marketpl
 - **A turn that ends while an agent or a workflow the session started is still running is no longer held by an open ledger;** the one hold is kept for a turn that ends with nothing running. (#93)
 - **BREAKING: the marketplace is `dsaenztagarro`, served from `dsaenztagarro/claude-plugins`.** Installs read `sdlc@dsaenztagarro` and `ds@dsaenztagarro`. On each machine, `claude plugin marketplace remove agent-sdlc`, then `claude plugin marketplace add dsaenztagarro/claude-plugins` and install both plugins again.
 - **`/sdlc:template-feedback` files its items on `dsaenztagarro/claude-plugins`**, where the pipeline is maintained.
+- **BREAKING: a `relay` run proves the content of its worktrees against the base recorded when each was cut, and only publish commits.** The agents are told nothing about commits: whatever one commits, amends or merges in moves the run only as far as it moved the files, and the gate no longer seals a round or reports a file left outside a commit. `run-record.mts publish <key> --title <title> --summary <summary>` writes one commit per repository of the content the gate proved, under the hooks and to the origin the cut recorded, and opens each pull request with a description it renders from the record; it takes no body file. A drive merges the commit publish wrote. A run started with relay 0.2.0 is finished with that version: 0.3.0 refuses its record. (#132)
 
 ### Removed
 

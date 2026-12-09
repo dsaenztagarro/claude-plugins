@@ -203,7 +203,7 @@ function runFacts(run: RunRecord): RunFacts {
   return {
     abandoned: v.ended === 'abandoned',
     closed: v.ended === 'closed',
-    published: v.repos.length > 0 && v.published.length === v.repos.length,
+    published: v.published.length > 0 && v.published.length + v.noChange.length === v.repos.length,
     draft: v.published.some((p) => p.draft),
     redOnChange: v.redOnChange || v.live.red.length > 0,
     blocking: v.findings.filter((f) => f.open && blocking(f)).length,
@@ -373,7 +373,7 @@ export function driveView(drive: DriveRecord): DriveView {
     const latest = (ticket: string, line: string) => lived.findLast((e) => e.ticket === ticket && e.line === line);
     const stateOfLine = (l: { ticket: string; line: LiveLine }, heads: Record<string, string> | null) => {
       const ran = latest(l.ticket, l.line.id);
-      return ran ? lineState(l.line, result(ran.n), heads ?? ran.heads) : 'none';
+      return ran ? lineState(l.line, result(ran.n), ran.heads, heads ?? ran.heads) : 'none';
     };
     return {
       id: epic.id, title: epic.title, index, tickets: mine, branches, pulls, merged,

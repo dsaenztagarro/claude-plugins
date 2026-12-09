@@ -2,7 +2,8 @@
 // beside a checkout or the checkout itself, and the life of the worktree cut
 // from it. Contract: `run-record.mts worktrees` fetches the source, reads its
 // default branch from git, cuts each repository's worktree on the pass's branch
-// and records `cloned`, so the build skill spells no git command for it; a
+// and records `cloned` with the base, origin and hooks publish hands the work on
+// with, so the build skill spells no git command for it; a
 // worktree an earlier pass left is never removed over uncommitted changes
 // unless the developer's word was passed as --force. Without the seam, the
 // drive's bare clones and the build's checkouts would each cut worktrees their
@@ -11,6 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { main } from '../scripts/run-record.mts';
+import { execSync } from 'node:child_process';
+import { contentOf } from '../scripts/run/content.mts';
 import { find } from '../scripts/run/record.mts';
 import { cut, ensureClone } from '../scripts/run/workspace.mts';
 import { folder, git, repository, write } from './run-fixture.mts';
@@ -56,6 +59,7 @@ test('a run\'s worktree is cut from its recorded source on its branch', () => {
   expect(git(worktree, 'symbolic-ref', '--short', 'HEAD')).toBe(record.branch);
   expect(git(worktree, 'rev-parse', 'HEAD')).toBe(newest);
   expect(record.repos()).toEqual([{ name: 'api', base: newest, worktree }]);
+  expect(record.cuts()).toEqual({ api: { origin: { fetch: origin, push: origin }, hooks: path.join(fs.realpathSync(checkout), '.git', 'hooks') } });
   expect(git(checkout, 'rev-parse', `origin/${branch}`)).toBe(newest);
   expect(git(checkout, 'status', '--porcelain')).toBe('');
 
@@ -94,7 +98,7 @@ test('a worktree of this pass left by a dead session is adopted, and one of an e
   expect(git(checkout, 'branch', '--list', 'relay/12')).toContain('relay/12');
 });
 
-test('an earlier pass\'s worktree holding uncommitted changes is removed only with --force', () => {
+test('an earlier pass\'s worktree holding work beyond its base is removed only with --force', () => {
   const err = captured();
   const { checkout } = remote();
   const cwd = folder();
@@ -108,7 +112,7 @@ test('an earlier pass\'s worktree holding uncommitted changes is removed only wi
   expect(find(cwd, 'acme/api#12')!.branch).toBe('relay/acme-api-12-2');
   err.length = 0;
   expect(main(['worktrees', 'acme/api#12'], cwd)).toBe(1);
-  expect(err.join('')).toMatch(/uncommitted changes[\s\S]*M a\.rb[\s\S]*\?\? new\.rb[\s\S]*--force/);
+  expect(err.join('')).toMatch(/an earlier pass's work beyond its base[\s\S]*M a\.rb[\s\S]*\?\? new\.rb[\s\S]*--force/);
   expect(git(worktree, 'symbolic-ref', '--short', 'HEAD')).toBe('relay/acme-api-12');
   expect(fs.readFileSync(path.join(worktree, 'a.rb'), 'utf-8')).toBe('total = 99\n');
 
@@ -117,7 +121,85 @@ test('an earlier pass\'s worktree holding uncommitted changes is removed only wi
   expect(fs.readFileSync(path.join(worktree, 'a.rb'), 'utf-8')).toBe('total = 1\n');
 });
 
-test('a repository name that is not one plain folder name is refused at start and at cloned', () => {
+/** A run cut on `checkout`, its worktree left by `leave`, and its next pass started: what the next cut meets. */
+function leftByAPass(leave: (worktree: string) => void) {
+  const err = captured();
+  const out: string[] = [];
+  (process.stdout.write as any).mockImplementation((text: unknown) => (out.push(String(text)), true));
+  const { checkout } = remote();
+  const cwd = folder();
+  expect(begin(cwd, checkout)).toBe(0);
+  expect(main(['worktrees', 'acme/api#12'], cwd)).toBe(0);
+  const worktree = path.join(find(cwd, 'acme/api#12')!.paths.ws, 'api');
+  leave(worktree);
+  const content = contentOf(worktree);
+  expect(begin(cwd, checkout)).toBe(0);
+  return { err, out, checkout, cwd, worktree, content, kept: () => find(cwd, 'acme/api#12')!.events.filter((e) => e.event === 'kept') };
+}
+
+/** The one restore command a text names, run with the folder given: it fails loudly when the kept work is gone. */
+const restoreFrom = (text: string, into: string) => {
+  const command = /`(git -C \S+ worktree add --detach <folder> refs\/relay\/kept\/\S+)`/.exec(text)?.[1];
+  expect(command, text).toBeDefined();
+  execSync(command!.replace('<folder>', into), { stdio: 'pipe' });
+};
+
+test('an earlier pass\'s commits on a detached HEAD are kept before its worktree is removed', () => {
+  const pass = leftByAPass((worktree) => {
+    git(worktree, 'checkout', '-q', '--detach');
+    commit(worktree, 'work.rb');
+  });
+  expect(main(['worktrees', 'acme/api#12'], pass.cwd)).toBe(1);
+  expect(pass.kept()).toEqual([expect.objectContaining({ repo: 'api', content: pass.content, ref: expect.stringMatching(/^refs\/relay\/kept\//) })]);
+  const back = path.join(folder(), 'back');
+  restoreFrom(pass.err.join(''), back);
+  expect(fs.readFileSync(path.join(back, 'work.rb'), 'utf-8')).toBe('work.rb\n');
+});
+
+test('the kept work survives git gc --prune=now, and the command the cut and --force name restores its files', () => {
+  const pass = leftByAPass((worktree) => write(worktree, { 'a.rb': 'total = 99\n', 'new.rb': 'x\n' }));
+  expect(main(['worktrees', 'acme/api#12'], pass.cwd)).toBe(1);
+  expect(main(['worktrees', 'acme/api#12', '--force'], pass.cwd)).toBe(0);
+  git(pass.checkout, 'gc', '-q', '--prune=now');
+  const back = path.join(folder(), 'back');
+  restoreFrom(pass.out.join(''), back);
+  expect([fs.readFileSync(path.join(back, 'a.rb'), 'utf-8'), fs.readFileSync(path.join(back, 'new.rb'), 'utf-8')]).toEqual(['total = 99\n', 'x\n']);
+  git(pass.checkout, 'update-ref', '-d', pass.kept()[0]!.ref);
+  expect(() => restoreFrom(pass.out.join(''), path.join(folder(), 'gone'))).toThrow();
+});
+
+test('a pass abandoned before its cut does not hide the work of the pass before it from the next cut', () => {
+  const pass = leftByAPass((worktree) => write(worktree, { 'a.rb': 'total = 99\n', 'new.rb': 'x\n' }));
+  expect(main(['abandon', 'acme/api#12', 'not now'], pass.cwd)).toBe(0);
+  expect(begin(pass.cwd, pass.checkout)).toBe(0);
+  expect(main(['worktrees', 'acme/api#12'], pass.cwd)).toBe(1);
+  expect(pass.err.join('')).toMatch(/holds an earlier pass's work beyond its base/);
+  expect(main(['worktrees', 'acme/api#12', '--force'], pass.cwd)).toBe(0);
+  const back = path.join(folder(), 'back');
+  restoreFrom(pass.out.join(''), back);
+  expect(fs.readFileSync(path.join(back, 'new.rb'), 'utf-8')).toBe('x\n');
+});
+
+test('a cut refused, then more work, then another pass keeps the later work', () => {
+  const pass = leftByAPass((worktree) => write(worktree, { 'a.rb': 'total = 99\n' }));
+  expect(main(['worktrees', 'acme/api#12'], pass.cwd)).toBe(1);
+  write(pass.worktree, { 'later.rb': 'more\n' });
+  expect(begin(pass.cwd, pass.checkout)).toBe(0);
+  pass.out.length = 0;
+  expect(main(['worktrees', 'acme/api#12', '--force'], pass.cwd)).toBe(0);
+  const back = path.join(folder(), 'back');
+  restoreFrom(pass.out.join(''), back);
+  expect([fs.readFileSync(path.join(back, 'a.rb'), 'utf-8'), fs.readFileSync(path.join(back, 'later.rb'), 'utf-8')]).toEqual(['total = 99\n', 'more\n']);
+});
+
+test('an earlier pass\'s worktree holding nothing beyond its base is removed with nothing kept', () => {
+  const pass = leftByAPass(() => {});
+  expect(main(['worktrees', 'acme/api#12'], pass.cwd)).toBe(0);
+  expect(pass.kept()).toEqual([]);
+  expect(git(pass.worktree, 'symbolic-ref', '--short', 'HEAD')).toBe('relay/acme-api-12-2');
+});
+
+test('a repository name that is not one plain folder name is refused at start', () => {
   const err = captured();
   const { checkout } = remote();
   const cwd = folder();
@@ -125,8 +207,6 @@ test('a repository name that is not one plain folder name is refused at start an
     expect(main(['start', 'acme/api#12', '--kind', 'story', '--source', `${name}=${checkout}`], cwd), name).not.toBe(0);
   }
   expect(find(cwd, 'acme/api#12')).toBeNull();
-  expect(begin(cwd, checkout)).toBe(0);
-  expect(main(['cloned', 'acme/api#12', '../x=abc'], cwd)).not.toBe(0);
   expect(err.join('')).toContain('a repository name');
 });
 

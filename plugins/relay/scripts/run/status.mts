@@ -34,6 +34,7 @@ export function status(record: RunRecord): string {
     '|---|---|---|',
     ...(legs.length ? legs : ['| none | | |']),
     '',
+    ...v.unchanged.map((repo) => `No change in ${repo}.`),
     `Fix rounds: ${rounds}.`,
     ...(stopped.length ? [`Stopped with something open: ${stopped.join('; ')}.`] : []),
     `Findings: ${v.findings.length} raised: ${['fixed', 'refuted', 'dismissed', 'open'].map((w) => `${count(w)} ${w}`).join(', ')}.`,

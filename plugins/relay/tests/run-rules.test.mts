@@ -16,7 +16,7 @@ import { describe, expect, test } from 'vitest';
 import { blocking, fixable, awaitsVerdict } from '../scripts/run/rules/blocking.mts';
 import { neededFor, dispatches, isNeeded, kindOf, triageOf } from '../scripts/run/rules/triage.mts';
 import { complete, remainingNodes, remainingOf, triageFor } from '../scripts/run/rules/remaining.mts';
-import { proofStale } from '../scripts/run/rules/proof.mts';
+import { holds } from '../scripts/run/rules/proof.mts';
 import { publication } from '../scripts/run/rules/publication.mts';
 import { redOnChange, sideOf } from '../scripts/run/rules/fault.mts';
 import { afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type RoundFacts } from '../scripts/run/rules/rounds.mts';
@@ -76,6 +76,10 @@ describe('fault.mts', () => {
   test('a step red on the base too is the environment\'s, and any other red step is a problem of the change', () => {
     expect(sideOf({ contract: true, onBase: () => true })).toBe('environment');
     expect(sideOf({ contract: true, onBase: () => false })).toBe('problems');
+  });
+
+  test('a file the change\'s own steps wrote and the repository does not ignore is a problem of the change', () => {
+    expect(sideOf({ wrote: true })).toBe('problems');
   });
 
   test('a round is red on the change only by a problem of the change\'s own', () => {
@@ -149,14 +153,16 @@ describe('triage.mts', () => {
 });
 
 describe('proof.mts', () => {
-  test('the proof is taken again once a fix round moved the code after the prover was last asked', () => {
-    expect(proofStale(3, [2, 5])).toBe(true);
-    expect(proofStale(3, [1, 2])).toBe(false);
-    expect(proofStale(3, [])).toBe(false);
+  test('a recorded proof holds only for the content it ran on, in every repository', () => {
+    expect(holds({ api: 't1', web: 'w1' }, { web: 'w1', api: 't1' })).toBe(true);
+    expect(holds({ api: 't1' }, { api: 't2' })).toBe(false);
+    expect(holds({ api: 't1' }, { api: 't1', web: 'w1' })).toBe(false);
   });
 
-  test('a prover never asked needs no proof taken again', () => {
-    expect(proofStale(null, [1, 2])).toBe(false);
+  test('a check recorded with no content is never taken as current', () => {
+    expect(holds(null, { api: 't1' })).toBe(false);
+    expect(holds(undefined, { api: 't1' })).toBe(false);
+    expect(holds({ api: 't1' }, null)).toBe(false);
   });
 });
 
@@ -196,15 +202,15 @@ describe('remaining.mts', () => {
 });
 
 describe('publication.mts', () => {
-  const gate = (over: Partial<{ onHead: boolean; green: boolean; redOnChange: boolean }> = {}) => ({ onHead: true, green: false, redOnChange: true, ...over });
+  const gate = (over: Partial<{ onContent: boolean; green: boolean; redOnChange: boolean }> = {}) => ({ onContent: true, green: false, redOnChange: true, ...over });
 
-  test('a gate green on HEAD publishes', () => {
+  test('a gate green on the worktrees\' content publishes', () => {
     expect(publication(gate({ green: true, redOnChange: false }), facts(), 2)).toEqual({ publish: 'ready' });
   });
 
-  test('a gate that has not run on HEAD waits for a round, whatever its rounds', () => {
-    expect(publication(null, facts(), 2)).toEqual({ publish: 'wait', why: 'not-on-head' });
-    expect(publication(gate({ onHead: false, green: true }), facts({ spent: 2 }), 2)).toEqual({ publish: 'wait', why: 'not-on-head' });
+  test('a gate that has not run on the worktrees\' content waits for a round, whatever its rounds', () => {
+    expect(publication(null, facts(), 2)).toEqual({ publish: 'wait', why: 'not-on-content' });
+    expect(publication(gate({ onContent: false, green: true }), facts({ spent: 2 }), 2)).toEqual({ publish: 'wait', why: 'not-on-content' });
   });
 
   test('a gate red on the change waits while it has a fix round left, and publishes as a draft once it has none', () => {
@@ -291,13 +297,20 @@ describe('each rule has one module', () => {
     expect(outside('stop.mts', /\bmax(?:Failures|Tickets)\b\s*[<>]|[<>]=?\s*[\w.]*\bmax(?:Failures|Tickets)\b|\bconsecutiveFailures\(/)).toEqual([]);
   });
 
+  test('only the proof rule decides whether a recorded gate round, proof or live run holds for a content', () => {
+    expect(outside('proof.mts', /\.contents(?:\?\.)?(?:\[[^\]]*\])?\s*[!=]==|[!=]==\s*[\w.?]*\.contents\b|\bsameContent\b|\bproofStale\b/)).toEqual([]);
+    for (const file of [path.join('scripts', 'gate.mts'), path.join('scripts', 'run', 'lifecycle.mts'), path.join('scripts', 'run', 'view.mts'), path.join('scripts', 'run', 'rules', 'live.mts')]) {
+      expect(read(file), file).toMatch(/\bholds\(/);
+    }
+  });
+
   test('the record and the workflow ask the same rules whether a loop gets a round and whether the proof is taken again', () => {
     const workflow = sources.filter((file) => file.startsWith(path.join('workflows', 'src'))).map(read).join('\n');
     const sides = { record: read(path.join('scripts', 'run', 'view.mts')), workflow };
     for (const [side, text] of Object.entries(sides)) {
       expect(text, side).toMatch(/\bgateMayFix\(/);
       expect(text, side).toMatch(/\bnodeMayFix\(/);
-      expect(text, side).toMatch(/\bproofStale\(/);
+      expect(text, side).toMatch(/\bholds\(/);
       expect(text, side).toMatch(/\bafterMoved\(/);
     }
   });

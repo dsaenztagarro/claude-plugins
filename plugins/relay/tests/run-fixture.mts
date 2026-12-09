@@ -9,6 +9,8 @@ import { ingest, type Ingested, type Workflow } from '../scripts/run/ingest.mts'
 import { args } from '../scripts/run/lifecycle.mts';
 import { CHECK_NODES, PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { labelOf, placeOf } from '../scripts/run/labels.mts';
+import { contents } from '../scripts/run/content.mts';
+import { hooksOf, originOf } from '../scripts/run/git.mts';
 import { start, type RunRecord, type Start } from '../scripts/run/record.mts';
 import { dispatches, notNeeded, triageOf } from '../scripts/run/rules/triage.mts';
 
@@ -39,12 +41,22 @@ export function write(dir: string, files: Record<string, string>): void {
 
 export interface Run { record: RunRecord; worktree: string; base: string; shipped: string; workflow: Workflow }
 
-/** A started run with one repository, `api`, cloned and recorded; `dir` is the folder the session runs in, which a drive's runs share. */
+/** A bare repository beside the run, as the worktree's origin, and the worktree on the pass's branch, recorded as `worktrees` records a cut. */
+function cutAs(record: RunRecord, worktree: string): string {
+  const origin = path.join(record.folder, 'origin.api.git');
+  git(record.folder, 'init', '-q', '--bare', origin);
+  git(worktree, 'remote', 'add', 'origin', origin);
+  git(worktree, 'checkout', '-qb', record.branch);
+  const base = git(worktree, 'rev-parse', 'HEAD');
+  record.append('cloned', { bases: { api: base }, cuts: { api: { origin: originOf(worktree), hooks: hooksOf(worktree) } } });
+  return base;
+}
+
+/** A started run with one repository, `api`, cut and recorded; `dir` is the folder the session runs in, which a drive's runs share. */
 export function run(terms: Partial<Start> = {}, files: Record<string, string> = {}, key = '12', dir = folder()): Run {
   const record = start(dir, key, { kind: 'story', ...terms });
   const worktree = repository(path.join(record.paths.ws, 'api'), files);
-  const base = git(worktree, 'rev-parse', 'HEAD');
-  record.append('cloned', { bases: { api: base } });
+  const base = cutAs(record, worktree);
   const shipped = path.join(record.folder, '..', `${WORKFLOW}.js`);
   fs.writeFileSync(shipped, 'export const meta = {}\n');
   if (record.drive !== null) fs.writeFileSync(record.paths.brief, '## Design\n\n**Signed off:** dev, today\n');
@@ -58,9 +70,10 @@ export function launched(r: Run): Record<string, any> {
   return printed;
 }
 
-/** An agent's answer as the hook records it. */
+/** An agent's answer as the hook records it: a check's with the content its worktrees hold as it arrives. */
 export function answer(r: Run, launch: Record<string, any>, label: string, agent: string, output: Record<string, unknown> = {}): void {
-  r.record.append('answer', { agentType: `${PLUGIN}:${agent}`, output: { label, launch: launch.launch, ...output } });
+  const content = label.startsWith('check:') ? { content: contents(r.record.repos()) } : {};
+  r.record.append('answer', { agentType: `${PLUGIN}:${agent}`, output: { label, launch: launch.launch, ...output }, ...content });
 }
 
 export const take = (r: Run): Ingested => ingest(r.record, r.workflow);

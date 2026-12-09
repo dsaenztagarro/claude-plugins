@@ -1,11 +1,25 @@
-// When the proof is taken again: a fix round moved the code after the prover
-// was last asked, so the pull request would publish a HEAD nobody proved.
+// What a proof stands on: the content it ran on, by repository. A gate round,
+// a live line's run and a check's answer each name it, and whether a recorded
+// proof still holds for a content is decided here and nowhere else:
 //
-// Each side passes the fix rounds it knows moved the code. The record passes
-// those the first gate round after them found moved; the workflow those of
-// its own launch whose gate said they moved, with the prover asked before the
-// launch, since a fix leg starts only once the build leg's proof answered.
+//   a gate round   taken again for the content it ran on, when it was green;
+//                  a round moved when the round before does not hold for it
+//   the proof      stale once the gate last ran on content the prover did not
+//                  answer on, so the pull request would publish content
+//                  nobody proved
+//   a live line    counts only for a run on the content the gate last ran on
+//
+// A record that names no content holds for none: a check whose content could
+// not be read is never taken as current.
+//
+// The record passes content ids. The workflow reads no file, so it names the
+// content by how many of its own gate rounds found it moved.
 
-/** Positions are on the caller's own timeline; `askedAt` is null when the prover was never asked. */
-export const proofStale = (askedAt: number | null, movedAt: Iterable<number>): boolean =>
-  askedAt !== null && [...movedAt].some((at) => at > askedAt);
+type Content = Record<string, string> | null | undefined;
+
+/** Whether a record that ran on `ranOn` holds for `now`: both are named, and every repository holds the same content. */
+export function holds(ranOn: Content, now: Content): boolean {
+  if (!ranOn || !now) return false;
+  const repos = Object.keys(ranOn);
+  return repos.length === Object.keys(now).length && repos.every((repo) => ranOn[repo] === now[repo]);
+}

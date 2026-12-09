@@ -1,12 +1,13 @@
 // When work joins an epic branch, and when an epic joins the default branch.
 //
 // A ticket merges into the epic branch, by a fast-forward push of the commit
-// it was published at, only when
+// publish wrote, only when
 //   - its run is the drive's: started for the drive, on the repositories the
 //     drive started it on, each on the drive's clone and the epic's branch;
-//   - its run is closed and every repository was published, not as a draft;
-//   - the gate ran green on the published commit, and the worktree is still
-//     at it;
+//   - its run is closed and every repository was published, not as a draft,
+//     but one publish recorded as holding no change, which needs nothing;
+//   - the gate's latest round ran green on the content of that commit, so
+//     what merges is what the gate proved;
 //   - every live line is green on it, no blocking finding is open, and when
 //     the drive posted live lines for it, the run holds the drive's approval
 //     of exactly that digest;
@@ -37,12 +38,13 @@ export const reviewCovers = (review: Review | null, heads: Record<string, string
 
 export interface RepoFacts {
   name: string;
-  /** The commit the run published, or null when it never did. */
+  /** Publish recorded the repository as holding no change: it needs no commit, push or merge. */
+  noChange: boolean;
+  /** The commit publish wrote, and the content it holds, or null when it never published. */
   published: string | null;
+  content: string | null;
   draft: boolean;
-  /** Where the worktree is now. */
-  current: string;
-  /** The commit the gate's latest round ran on, and whether it was green. */
+  /** The content the gate's latest round ran on, and whether it was green. */
   gate: string | null;
   gateGreen: boolean;
   /** The commit the run was cut from. */
@@ -64,7 +66,7 @@ export interface TicketFacts {
   roadmap: string;
   posted: string | null;
   approval: { digest: string; by: string } | null;
-  /** Every live line has a green run on the commits the gate last ran on. */
+  /** Every live line has a green run on the content the gate last ran on. */
   liveGreen: boolean;
   /** The blocking findings still open. */
   blocking: string[];
@@ -83,22 +85,24 @@ export function ticketMerge(f: TicketFacts): TicketMerge {
   if (!f.closed) reasons.push('its run is not closed');
   for (const r of f.repos) {
     if (!r.placed) reasons.push(`${r.name} is not on the epic branch and clone the drive prepared`);
+    if (r.noChange) continue;
     if (r.published === null) reasons.push(`${r.name} was never published`);
     else if (r.draft) reasons.push(`${r.name} was published as a draft`);
-    else if (r.current !== r.published) reasons.push(`${r.name} moved after it was published`);
-    else if (r.gate !== r.published || !r.gateGreen) reasons.push(`the gate is not green on ${r.name}'s published commit`);
+    else if (r.content === null || r.gate !== r.content || !r.gateGreen) reasons.push(`the gate did not prove green the content of the commit ${r.name} published`);
   }
   if (f.posted !== null && (f.approval?.digest !== f.posted || f.approval.by !== `relay:drive ${f.roadmap}`)) reasons.push('the live lines the drive posted are not approved on its run');
-  if (!f.liveGreen) reasons.push('a live line is not green on the published commits');
+  if (!f.liveGreen) reasons.push('a live line is not green on the published content');
   if (f.blocking.length) reasons.push(`a blocking finding is open: ${f.blocking.join(' ')}`);
   if (reasons.length) return { verdict: 'refuse', reasons };
 
-  const conflicts = f.repos.filter((r) => r.tip !== r.published && r.tip !== r.base).map((r) => `${r.name}: the epic branch is at ${r.tip ?? 'nothing'}, not at ${r.base} the run was cut from`);
+  const changed = f.repos.filter((r) => !r.noChange);
+  if (!changed.length) return { verdict: 'refuse', reasons: ['no repository of its run holds a change'] };
+  const conflicts = changed.filter((r) => r.tip !== r.published && r.tip !== r.base).map((r) => `${r.name}: the epic branch is at ${r.tip ?? 'nothing'}, not at ${r.base} the run was cut from`);
   if (conflicts.length) return { verdict: 'conflict', reasons: conflicts };
   return {
     verdict: 'merge',
-    push: f.repos.filter((r) => r.tip !== r.published).map((r) => r.name),
-    merged: f.repos.filter((r) => r.tip === r.published).map((r) => r.name),
+    push: changed.filter((r) => r.tip !== r.published).map((r) => r.name),
+    merged: changed.filter((r) => r.tip === r.published).map((r) => r.name),
   };
 }
 

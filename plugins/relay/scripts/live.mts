@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 // The live seam: it runs one live line of a ticket's design against the target
-// its role names, and records its exit codes and output against HEAD as the
-// gate records a round. Nothing else makes a live run, so a line counts only
-// through here.
+// its role names, and records its exit codes and output against the content
+// of the worktrees it ran in, as the gate records a round. Nothing else makes
+// a live run, so a line counts only through here.
 //
 //   node live.mts run <key> <line>       run a line, record the run, print where it stands
 //
@@ -19,7 +19,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CONTRACT_FILE, read, type LiveContract, type LiveRole } from './gate/contract.mts';
-import { GitFailure, git, head } from './run/git.mts';
+import { contents } from './run/content.mts';
+import { GitFailure, git } from './run/git.mts';
 import { Refused } from './run/lifecycle.mts';
 import { cutDetached, remove } from './run/workspace.mts';
 import { design } from './resolver.mts';
@@ -102,7 +103,7 @@ export interface Executing { run: LiveRun; steps: Executed[] }
  * are read from: a run of a drive names none, so its targets come from the roles' variables alone. A run that could
  * not be made comes back as a fault.
  */
-export function execution(line: LiveLine, sites: Site[], heads: Record<string, string>, targets: (repo: string) => string | undefined, env: NodeJS.ProcessEnv): Executing {
+export function execution(line: LiveLine, sites: Site[], targets: (repo: string) => string | undefined, env: NodeJS.ProcessEnv): Executing {
   const steps: Executed[] = [];
   let fault: Fault | undefined;
   const fail = (kind: Fault['kind'], detail: string) => void (fault ??= { kind, detail });
@@ -146,24 +147,24 @@ export function execution(line: LiveLine, sites: Site[], heads: Record<string, s
   }
 
   const ran = steps.filter((s) => !/^(setup|teardown): /.test(s.command));
-  return { run: { heads, exits: ran.map((s) => s.exit), stdout: ran.at(-1)?.stdout ?? '', ...(fault ? { fault } : {}) }, steps };
+  return { run: { exits: ran.map((s) => s.exit), stdout: ran.at(-1)?.stdout ?? '', ...(fault ? { fault } : {}) }, steps };
 }
 
 /** The sites of a run: its worktrees, each contract read from its own worktree at the run's base. */
 const sitesOf = (repos: Repo[]): Site[] => repos.map((repo) => ({ name: repo.name, dir: repo.worktree, base: repo.base, contractFrom: repo.worktree }));
 
-/** Run a line, record the run, and say where it stands. A run that could not be made is recorded too, as a fault. */
+/** Run a line, record the run on the content it ran on, and say where it stands. A run that could not be made is recorded too, as a fault. */
 export function runLine(record: RunRecord, id: string, env: NodeJS.ProcessEnv = process.env): Made {
   const v = view(record);
   const line = v.live.lines.find((l) => l.id === id);
   if (!line) throw new Refused(`${record.key} has no live line ${id}: ${v.live.lines.map((l) => l.id).join(', ') || 'its design states none'}`);
-  const heads = Object.fromEntries(v.repos.map((r) => [r.name, head(r.worktree)]));
+  const on = contents(v.repos);
   const n = record.liveRunsEver() + 1;
-  const { run, steps } = execution(line, sitesOf(v.repos), heads, (repo) => (record.drive === null ? record.sources[repo] : undefined), env);
+  const { run, steps } = execution(line, sitesOf(v.repos), (repo) => (record.drive === null ? record.sources[repo] : undefined), env);
   fs.mkdirSync(record.paths.gate, { recursive: true });
-  fs.writeFileSync(liveFile(record.folder, n), `${JSON.stringify({ n, line: line.id, ...run, steps }, null, 2)}\n`);
-  record.append('live-ran', { n, line: line.id, heads });
-  return { n, line: line.id, state: lineState(line, run, heads), exit: run.exits.at(-1) ?? null, ...(run.fault ? { fault: run.fault } : {}) };
+  fs.writeFileSync(liveFile(record.folder, n), `${JSON.stringify({ n, line: line.id, contents: on, ...run, steps }, null, 2)}\n`);
+  record.append('live-ran', { n, line: line.id, contents: on });
+  return { n, line: line.id, state: lineState(line, run, on, on), exit: run.exits.at(-1) ?? null, ...(run.fault ? { fault: run.fault } : {}) };
 }
 
 /**

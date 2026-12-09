@@ -283,8 +283,6 @@ describe('across launches', () => {
     await leg(r, world(r, { check: reviewed }));
     const cut = await leg(r, world(r, { recheck: () => null }));
     expect(cut.result.stopped).toBe('the rechecks did not all finish');
-    expect(view(r.record).nextLeg).toBe('build');
-    await leg(r, world(r));
     expect(view(r.record).nextLeg).toBe('fix');
     const resumed = await leg(r, world(r));
     expect(labels(resumed.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:review:2']);
@@ -480,4 +478,16 @@ describe('the agents', () => {
     const naming = shipped.filter((file) => /\b(?:opus|sonnet|haiku|fable)\b|\bmodel\s*:/i.test(fs.readFileSync(path.join(plugin, file), 'utf-8')));
     expect(naming).toEqual([]);
   });
+});
+
+describe('a gate step that writes a file', () => {
+  test('a run whose gate step writes a file the repository does not ignore ends, its prover asked once', async () => {
+    for (const rounds of [0, 2]) {
+      const r = started({ straight: true, rounds }, { 'relay.json': JSON.stringify({ version: 1, steps: { check: 'echo ran > report.txt' } }) });
+      const asked: string[] = [];
+      for (let launch = 0; launch < 4 && state(r.record) !== 'finished'; launch++) asked.push(...labels((await leg(r, world(r))).calls).filter((l) => l.startsWith('check:prove')));
+      expect(state(r.record), `rounds ${rounds}`).toBe('finished');
+      expect(asked, `rounds ${rounds}`).toEqual(['check:prove:prover:all']);
+    }
+  }, 60_000);
 });

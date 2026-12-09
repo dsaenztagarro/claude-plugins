@@ -2,8 +2,16 @@
 
 // The gate: it runs what each repository's contract declares, at the blast
 // radius of the change, and writes the result of every round against the
-// commit it ran on. A step that is red is run again on the base: red there
-// too, it is the environment's problem, and no fixer is sent after it.
+// content it ran on. A step that is red is run again on the base: red there
+// too, it is the environment's problem, and no fixer is sent after it. A
+// round on the content a green round before it ran on runs nothing again: it
+// is that round's result, which moved nothing. A red one runs again, since
+// its environment may have been mended.
+//
+// The round's content is taken again after its steps: a file a step wrote
+// that the repository does not ignore moved it, and is a problem naming that
+// file, on the content the round leaves, so a proof taken after the round
+// holds for it.
 //
 // The contract is read at the base, so a change cannot edit its own gate.
 import fs from 'node:fs';
@@ -14,16 +22,19 @@ import { CONTRACT_FILE, STARTER, matches, plan, read, type Contract, type Planne
 import { probe } from './live.mts';
 import { design } from './resolver.mts';
 import { GitFailure, git } from './run/git.mts';
+import { changedFiles, contentAt, contents as contentsOf, diffOf } from './run/content.mts';
 import { FormatRefused, baseWorktree, find, roundFile, stepLog, type Repo, type RunRecord } from './run/record.mts';
+import { holds } from './run/rules/proof.mts';
 import { byConvention, notNeeded, triageOf } from './run/rules/triage.mts';
 import { sideOf } from './run/rules/fault.mts';
-import { seal, tree } from './run/seal.mts';
+import { gateResult } from './run/view.mts';
 import { cutDetached, remove } from './run/workspace.mts';
 
 export interface StepResult { repo: string; step: string; subsystem?: string; command: string; exit: number; seconds: number; log: string }
 export interface Round {
   round: number;
-  heads: Record<string, string>;
+  /** Per repository, the content id the round ran on. */
+  contents: Record<string, string>;
   /** No step is red, on the change or on its base. */
   green: boolean;
   /** Red on the change and green on the base: the change's to fix. */
@@ -31,9 +42,10 @@ export interface Round {
   /** Red on the base too: nothing a fixer of this change can mend. */
   environment: StepResult[];
   steps: StepResult[];
-  /** Whether any worktree's content differs from the round before. */
+  /** Whether any worktree's content differs from the round before's, or from its base before the first round. */
   moved: boolean;
-  left: string[];
+  /** The earlier round whose run this one is, when it found the content that round ran on. */
+  same?: number;
   /** Per repository, the files the change touches, which decide the checks needed. */
   changed: Record<string, string[]>;
   /** Per repository, the changed files that are tests: those its contract's subsystems name, else by their name. */
@@ -90,17 +102,28 @@ function testsOf(contract: Contract | null, changed: string[]): string[] {
   return changed.filter((file) => (globs.length ? globs.some((glob) => matches(glob, file)) : byConvention(file)));
 }
 
-/** One gate round over every repository of the run: seal, run, classify, and write the result. */
+/** The result of a round, written where the record reads it, and the fact that it ran. */
+function written(record: RunRecord, result: Round): Round {
+  fs.mkdirSync(record.paths.gate, { recursive: true });
+  fs.writeFileSync(roundFile(record.folder, result.round), `${JSON.stringify(result, null, 2)}\n`);
+  record.append('gate-ran', { round: result.round, green: result.green, contents: result.contents });
+  return result;
+}
+
+/** One gate round over every repository of the run, on each worktree's content as it stands: run, classify, and write the result. */
 export function round(record: RunRecord): Round {
-  const sealed = seal(record);
   const number = record.roundsEver() + 1;
-  // Measured from the round before, or the base: a seal run between two rounds must not make the second look still.
-  const before: Record<string, string> | undefined = record.last('gate-ran')?.trees;
-  const moved = record.repos().some((repo) => (before?.[repo.name] ?? tree(repo.worktree, repo.base)) !== sealed.trees[repo.name]);
-  const result: Round = { round: number, heads: sealed.heads, green: true, problems: [], environment: [], steps: [], moved, left: sealed.left, changed: {}, tests: {} };
+  const contents = contentsOf(record.repos());
+  const before = record.last('gate-ran');
+  const ran = before && gateResult(record, before.round);
+  if (ran?.green && holds(ran.contents, contents)) {
+    return written(record, { ...(ran as Round), round: number, moved: false, same: ran.same ?? ran.round });
+  }
+  const moved = !holds(ran?.contents ?? Object.fromEntries(record.repos().map((repo) => [repo.name, contentAt(repo.worktree, repo.base)])), contents);
+  const result: Round = { round: number, contents, green: true, problems: [], environment: [], steps: [], moved, changed: {}, tests: {} };
   for (const repo of record.repos()) {
     const { contract, problems } = contractAt(repo);
-    const changed = git(repo.worktree, ['diff', '--name-only', repo.base, 'HEAD']).split('\n').filter(Boolean);
+    const changed = changedFiles(repo.worktree, repo.base, contents[repo.name]!);
     result.changed[repo.name] = changed;
     result.tests[repo.name] = testsOf(contract, changed);
     if (!contract) {
@@ -114,11 +137,18 @@ export function round(record: RunRecord): Round {
     if (!red || red.exit === 0) continue;
     result[sideOf({ contract: true, onBase: () => redOnBase(record, number, repo, steps.slice(0, ran.length)) })].push(red);
   }
+  result.contents = contentsOf(record.repos());
+  for (const repo of record.repos()) {
+    if (holds({ [repo.name]: contents[repo.name]! }, { [repo.name]: result.contents[repo.name]! })) continue;
+    const files = diffOf(repo.worktree, contents[repo.name]!, result.contents[repo.name]!, true).split('\n').filter(Boolean);
+    const log = stepLog(record.folder, number, `${repo.name}.wrote`);
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(log, `The gate's steps wrote files ${repo.name} does not ignore, so its content moved under the round:\n${files.map((f) => `- ${f}`).join('\n')}\n`
+      + 'Ignore each in the repository\'s .gitignore, or make it part of the change, then run the round again.\n');
+    result[sideOf({ wrote: true })].push({ repo: repo.name, step: 'wrote', command: files.join(' '), exit: 1, seconds: 0, log });
+  }
   result.green = !result.problems.length && !result.environment.length;
-  fs.mkdirSync(record.paths.gate, { recursive: true });
-  fs.writeFileSync(roundFile(record.folder, number), `${JSON.stringify(result, null, 2)}\n`);
-  record.append('gate-ran', { round: number, green: result.green, trees: sealed.trees });
-  return result;
+  return written(record, result);
 }
 
 /** Every problem of each checkout's contract, as it stands in the checkout. */
@@ -166,8 +196,8 @@ export function main(argv: string[], cwd = process.cwd()): number {
         return 2;
       }
       const result = round(record);
-      const { round: number, green, problems, environment, moved, left } = result;
-      out(JSON.stringify({ round: number, green, moved, left, notNeeded: notNeeded(triageOf(result)), problems: problems.map(brief), environment: environment.map(brief) }));
+      const { round: number, green, problems, environment, moved } = result;
+      out(JSON.stringify({ round: number, green, moved, notNeeded: notNeeded(triageOf(result)), problems: problems.map(brief), environment: environment.map(brief) }));
       return 0;
     } catch (error) {
       if (!(error instanceof GitFailure) && !(error instanceof FormatRefused)) throw error;

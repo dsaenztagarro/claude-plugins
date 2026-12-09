@@ -22,7 +22,7 @@ The run's record decides what comes next; the session asks it, and never decides
 | `build` | `relay:test-author` and `relay:implementer`, step by step; `relay:gate`'s rounds; the checks — `relay:reviewer` per repository, `relay:rules`, `relay:security`, `relay:judge`, `relay:prover`; `relay:verifier` on every blocking finding | `findings` |
 | `fix` | the fix rounds the gate and each check still have, each a fixer the workflow alone dispatches, rechecked by id; the proof made again when a fix moved the code | — |
 
-When the design has `### Live checks`, the build leg also runs the `live` node: `relay:live-checker` runs each line through `live.mts`, which records the run against HEAD. A red line is a finding the fix rounds take and recheck by running it again, and a line red by its environment goes to no fixer; either publishes as a draft, named under Still open, once no round is left.
+When the design has `### Live checks`, the build leg also runs the `live` node: `relay:live-checker` runs each line through `live.mts`, which records the run against the content of the worktrees. A red line is a finding the fix rounds take and recheck by running it again, and a line red by its environment goes to no fixer; either publishes as a draft, named under Still open, once no round is left.
 Targets are named by the variables `relay.json`'s `live` roles declare, or by the uncommitted `relay.local.json`, which supplies targets only.
 
 The session dispatches none of these: the workflow does, and the hooks record each answer.
@@ -55,11 +55,11 @@ Say what the run costs before it starts: a planner, a test-author or implementer
 ## 3. The worktrees
 
 `run-record.mts worktrees <key>` cuts one worktree per repository, from the source `start` recorded, on the branch `start` printed.
-It fetches each checkout, reads the default branch from git, cuts the worktree into `<run folder>/ws/<name>`, and records `cloned` with each worktree's `HEAD`; the session spells no git command for it.
+It fetches each checkout, reads the default branch from git, cuts the worktree into `<run folder>/ws/<name>`, and records `cloned` with the commit each worktree stands on, its origin's fetch and push URLs and its hooks path: the base every reader measures from and what publish hands the work on with. The session spells no git command for it.
 A worktree already at `ws/<name>` is one of two things:
 
-- **This pass's**, on the branch `start` printed, when `next` said no worktree is recorded: a session died after cutting it and before `cloned`. It is kept, and its `HEAD` is recorded as the base.
-- **An earlier pass's**, on another branch: its commits stay on that branch, so the folder alone goes. One holding uncommitted changes is refused with its `git status`: show it to the developer, and run `run-record.mts worktrees <key> --force` only on their word.
+- **This pass's**, on the branch `start` printed, when `next` said no worktree is recorded: a session died after cutting it and before `cloned`. It is kept, and the commit it stands on is recorded as the base.
+- **An earlier pass's**, on another branch. Whatever it holds beyond its recorded base and the commits its publish wrote — uncommitted, committed on its branch or on a detached HEAD — is kept first, as a commit under a ref of relay's own (`refs/relay/kept/...`) that git never prunes, and the cut is refused naming that ref and the one command that restores its files into a new folder, which fails when the ref is gone. Show both to the developer, and run `run-record.mts worktrees <key> --force` only on their word; it removes the worktree, and the same command still restores the work. A worktree holding nothing beyond its base is removed with nothing kept.
 
 ## 4. Each leg
 
@@ -77,18 +77,16 @@ Repeat until `next` says nothing is left for the workflow. A refusal from a scri
 
 ## 5. Publish
 
-Write one pull request body per repository, in the run's folder and outside every worktree:
-
-- `## Sequence` first: the ticket, the previous pull request and the next, and the run's pull request in each other repository, named by repository when it is not open yet.
-- What the change does, compared with the base branch; the gate's last round; `## Still open` from `run-record.mts still-open <key>`, which names every open finding and every red step; `## Notes` from `run-record.mts notes <key>`.
-- `Closes <id>` in the last repository's body, with the `id` `item.mts` printed: on GitHub `owner/repo#N`, which closes the ticket from any repository's pull request, where a bare `#N` would close that repository's own issue N.
-
-Then `run-record.mts publish <key> --title "<Conventional Commit title>" <name>=<body file>...`.
-It pushes every worktree's branch and opens each pull request, once the gate ran on HEAD and every check finished. A raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused while the run is open.
+`run-record.mts publish <key> --title "<Conventional Commit title>" --summary "<what the change does, compared with the base branch>"`.
+The summary is the one part of the description the record cannot know; the session writes nothing else of it.
+Once the gate ran on the worktrees' content as it stands and every check finished, publish writes one commit per repository of that content over the commit the worktree was cut from, with the title as its message, under the hooks recorded at the cut; it pushes each to the origin recorded at the cut, and opens each pull request with the description it renders from the record: `## Sequence` with the ticket and the run's pull request in each other repository, the summary, the gate's last round, `## Still open`, `## Notes`, the run's status, and `Closes <id>` in the last repository's.
+A commit the repository's hooks refuse stops it with their output, and nothing is pushed: fix what they say in the worktree, then `gate.mts round <key>`, then do what `run-record.mts next <key>` names until it says to publish — the round on the fixed content makes the proof stale, so a build leg proves it again — and publish again.
+Publish records each commit it writes before it pushes it, so a publish cut short — a push refused, a pull request that failed to open — is taken up by publishing again.
+A raw `git push`, `gh pr create` or `gh api` call that opens a pull request is refused while the run is open.
 
 ## 6. Close
 
-- `run-record.mts close <key> <still-open file>`, with the file holding the bodies' `## Still open`.
+- `run-record.mts close <key> <still-open file>`, with the file holding `run-record.mts still-open <key>`.
 - Post `run-record.mts status <key>` on the ticket as one comment: its legs and their wall-clock, the fix rounds per node and the findings by outcome. **GitHub:** `gh issue comment <N> --repo <owner/repo> --body-file <file>`, from the `id` `item.mts` printed. **Jira:** through the Atlassian MCP server or `acli`.
 - A run stopped by the developer, or blocked on them, ends with `run-record.mts abandon <key> "<why>"` instead.
 
@@ -105,4 +103,4 @@ A ticket the drive runs (`/relay:drive`) is built by this skill's legs, and ever
 - **Intake, `start`, the live approval and every checkpoint are the drive's.** §0 to §3 are not run here: the drive skill takes `drive.mts run`'s `start` line, `run-record.mts worktrees`, the brief written by `item.mts resolve --for build --drive <roadmap>` and `drive.mts approve`, in that order. The drive's run is straight, takes no answer from the command line, and its design may be autonomous, which this skill's plain intake refuses.
 - **A checkpoint is taken, and then the drive answers it.** At a due checkpoint the run's `next` names `run-record.mts checkpoint <key> <stage>` and then `drive.mts next`: take the checkpoint, never stop for a person, and follow `drive.mts next`. A question the verifier sent back, a refused plan and every other decision belong to the drive's clarify and decide legs, and `drive.mts next` says when each is due. `note`, `dismiss` and `decide` are refused on a drive's run.
 - **§4's legs, §5's publish and §6's close run as written.** Publish opens each pull request against the base branch the run's record holds, which is the epic's branch, and the ticket's `Closes` line closes nothing until the epic's own pull request, which carries its own, merges.
-- **Merging is `drive.mts merge`, never a person's or the session's.** It joins the published commit to the epic's branch only when the record's merge rule allows it, and the guard refuses every other spelling of a merge while the drive is open.
+- **Merging is `drive.mts merge`, never a person's or the session's.** It joins the commit publish wrote to the epic's branch only when the record's merge rule allows it, and the guard refuses every other spelling of a merge while the drive is open.

@@ -2,7 +2,7 @@
 // workflow runs next, where a run stops for a person, and what closing needs.
 // Contract: the record alone decides the order of a run, so a session that
 // compacted or died picks it up from `next`, and a run cannot be closed over
-// a finding nobody named or a commit the gate never saw.
+// a finding nobody named or content the gate never saw.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,8 +12,10 @@ import { decide } from '../scripts/guard.mts';
 import { main } from '../scripts/run-record.mts';
 import { open, stillOpen } from '../scripts/run/findings.mts';
 import { Refused, args, checkpoint, checkpointDue, closeProblems, decide as decideQuestion, dismiss, namesStep, next, nextLeg, note, state } from '../scripts/run/lifecycle.mts';
+import { contentOf } from '../scripts/run/content.mts';
 import { FormatRefused, RunRecord, find, start } from '../scripts/run/record.mts';
 import { CHECK_NODES } from '../scripts/run/model.mts';
+import { view } from '../scripts/run/view.mts';
 import { labelOf } from '../scripts/run/labels.mts';
 import { dispatches } from '../scripts/run/rules/triage.mts';
 import { gate as gatePrompt } from '../workflows/src/prompts.mts';
@@ -31,7 +33,7 @@ const quiet = <T,>(fn: () => T): T => {
   }
 };
 
-const heads = (worktree: string) => ({ api: git(worktree, 'rev-parse', 'HEAD') });
+const held = (worktree: string) => ({ api: contentOf(worktree) });
 
 describe('a pass', () => {
   test('a start opens a pass, and a start on a pass that finished nothing carries it on', () => {
@@ -60,13 +62,13 @@ describe('a pass', () => {
     expect(start(base, '12', { kind: 'story' }).passes()).toBe(2);
   });
 
-  test('a record in format 1 is refused by format 2', () => {
+  test('a pass in the old format is refused naming the version that finishes it', () => {
     const base = folder();
     const record = start(base, '12', { kind: 'story' });
     const [started] = fs.readFileSync(record.paths.record, 'utf-8').split('\n');
-    expect(JSON.parse(started!).format).toBe(2);
-    fs.writeFileSync(record.paths.record, `${JSON.stringify({ at: 'then', event: 'start', format: 1, key: '12', kind: 'story', rounds: 2, straight: false })}\n`);
-    expect(() => new RunRecord(record.folder)).toThrow(/in format 1, and this plugin reads 2/);
+    expect(JSON.parse(started!).format).toBe(3);
+    fs.writeFileSync(record.paths.record, `${JSON.stringify({ at: 'then', event: 'start', format: 2, key: '12', kind: 'story', rounds: 2, straight: false })}\n`);
+    expect(() => new RunRecord(record.folder)).toThrow(/^12's record is in format 2, and this plugin reads 3: finish the run with relay 0\.2\.0, or abandon it and start again$/);
     expect(start(base, '12', { kind: 'story' }).passes()).toBe(2);
   });
 
@@ -328,7 +330,7 @@ describe('closing', () => {
     write(r.worktree, { 'a.rb': 'total = 2\n' });
     answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
     take(r);
-    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the run is not finished: the build leg stopped before it finished: launch it again, starting relay:build-nodes with the arguments `run-record.mts args 12` prints.']);
+    expect(closeProblems(r.record, '', held(r.worktree))).toEqual(['the run is not finished: the build leg stopped before it finished: launch it again, starting relay:build-nodes with the arguments `run-record.mts args 12` prints.']);
   });
 
   test('a gate round or a check from before the plan\'s last step does not count for the change', () => {
@@ -349,7 +351,7 @@ describe('closing', () => {
     expect(take(r).unfinished).toEqual(['verify', ...CHECK_NODES.filter((node) => node !== 'live')]);
     expect(state(r.record)).toBe('open');
     expect(nextLeg(r.record)).toBe('build');
-    expect(closeProblems(r.record, '', heads(r.worktree))[0]).toMatch(/^the run is not finished/);
+    expect(closeProblems(r.record, '', held(r.worktree))[0]).toMatch(/^the run is not finished/);
   });
 
   test('a red round the session ran sends the run back to its fix leg while rounds are left', () => {
@@ -360,7 +362,7 @@ describe('closing', () => {
     git(r.worktree, 'add', 'broken');
     round(r.record);
     expect(nextLeg(r.record)).toBe('fix');
-    expect(closeProblems(r.record, '', heads(r.worktree))[0]).toMatch(/^the run is not finished: launch the fix leg/);
+    expect(closeProblems(r.record, '', held(r.worktree))[0]).toMatch(/^the run is not finished: launch the fix leg/);
     round(r.record);
     expect(nextLeg(r.record)).toBe('fix');
   });
@@ -376,7 +378,9 @@ describe('closing', () => {
     answer(r, launch, labelOf('fix', { node: 'verify', round: 1 }), 'fixer', { summary: 'tried' });
     answer(r, launch, labelOf('gate', { round: round(r.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
     take(r);
-    expect(nextLeg(r.record)).toBeNull();
+    expect(view(r.record).gateToFix).toBe(false);
+    expect(nextLeg(r.record)).toBe('build');
+    expect(view(r.record).remaining.checks).toEqual(['check:prove:prover:all']);
   });
 
   test('a gate fix round no gate round followed is not one that moved nothing', () => {
@@ -401,8 +405,37 @@ describe('closing', () => {
     write(r.worktree, { broken: '' });
     git(r.worktree, 'add', 'broken');
     round(r.record);
-    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the gate is red and not named under Still open: api check']);
-    expect(closeProblems(r.record, '- gate: api check is red on the change', heads(r.worktree))).toEqual([]);
+    const proving = launched(r);
+    for (const d of dispatches('prove', ['api'])) answer(r, proving, labelOf('check', { node: 'prove', ...d }), d.agent, { findings: [] });
+    take(r);
+    expect(closeProblems(r.record, '', held(r.worktree))).toEqual(['the gate is red and not named under Still open: api check']);
+    expect(closeProblems(r.record, '- gate: api check is red on the change', held(r.worktree))).toEqual([]);
+  });
+
+  test('a proof answered on other content than the gate last ran on, or on no recorded content, is taken again', () => {
+    const r = run({ straight: true });
+    planLeg(r);
+    buildLeg(r);
+    expect(view(r.record).finished('prove')).toBe(true);
+    write(r.worktree, { 'a.rb': 'total = 3\n' });
+    round(r.record);
+    expect(view(r.record).finished('prove')).toBe(false);
+    expect(nextLeg(r.record)).toBe('build');
+
+    const unnamed = run({ straight: true });
+    planLeg(unnamed);
+    const launch = launched(unnamed);
+    answer(unnamed, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer');
+    write(unnamed.worktree, { 'a.rb': 'total = 2\n' });
+    answer(unnamed, launch, labelOf('gate', { round: round(unnamed.record).round }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
+    for (const node of CHECK_NODES) for (const d of dispatches(node, ['api'])) {
+      const label = labelOf('check', { node, ...d });
+      if (node === 'prove') unnamed.record.append('answer', { agentType: `relay:${d.agent}`, output: { label, launch: launch.launch, findings: [] } });
+      else answer(unnamed, launch, label, d.agent, { findings: [] });
+    }
+    take(unnamed);
+    expect(view(unnamed.record).finished('review')).toBe(true);
+    expect(view(unnamed.record).finished('prove')).toBe(false);
   });
 
   test('a round of an earlier pass does not close a later one', () => {
@@ -412,7 +445,7 @@ describe('closing', () => {
     r.record.append('closed');
     const again = start(r.record.folder, '12', { kind: 'story' });
     again.append('cloned', { bases: { api: r.base } });
-    expect(closeProblems(again, '', heads(r.worktree))).toEqual(expect.arrayContaining(['the gate has not run to its end on HEAD: `gate.mts round 12`']));
+    expect(closeProblems(again, '', held(r.worktree))).toEqual(expect.arrayContaining(['the gate has not run to its end on the worktrees\' content: `gate.mts round 12`']));
   });
 
   test('a red step is named under Still open whatever its repository\'s name starts with', () => {
@@ -425,32 +458,19 @@ describe('closing', () => {
     const r = run({ straight: true, rounds: 0 });
     planLeg(r);
     buildLeg(r, [FINDING]);
-    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['still open and not named under Still open: F1']);
-    expect(closeProblems(r.record, '- F1 [high] review: a.rb:1', heads(r.worktree))).toEqual([]);
+    expect(closeProblems(r.record, '', held(r.worktree))).toEqual(['still open and not named under Still open: F1']);
+    expect(closeProblems(r.record, '- F1 [high] review: a.rb:1', held(r.worktree))).toEqual([]);
   });
 
-  test('close is refused while the gate has not run to its end on HEAD', () => {
+  test('close is refused while the gate has not run to its end on the worktrees\' content', () => {
     const r = run({ straight: true });
     planLeg(r);
     buildLeg(r);
-    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual([]);
-    write(r.worktree, { 'a.rb': 'total = 3\n' });
-    git(r.worktree, 'commit', '-qam', 'after the gate');
-    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the gate has not run to its end on HEAD: `gate.mts round 12`']);
-    round(r.record);
-    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual([]);
-  });
-
-  test('close is refused while a new file the gate ran with is in no commit', () => {
-    const r = run({ straight: true });
-    planLeg(r);
-    buildLeg(r);
+    expect(closeProblems(r.record, '', held(r.worktree))).toEqual([]);
     write(r.worktree, { 'helper.rb': 'HELP = 1\n' });
-    expect(round(r.record).left).toEqual(['api/helper.rb']);
-    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual(['the gate ran with new files that are in no commit: api/helper.rb. Commit or delete each, then `gate.mts round 12`']);
+    expect(closeProblems(r.record, '', held(r.worktree))).toEqual(['the gate has not run to its end on the worktrees\' content: `gate.mts round 12`']);
     fs.rmSync(`${r.worktree}/helper.rb`);
-    round(r.record);
-    expect(closeProblems(r.record, '', heads(r.worktree))).toEqual([]);
+    expect(closeProblems(r.record, '', held(r.worktree))).toEqual([]);
   });
 
   test('abandon needs a reason', () => {

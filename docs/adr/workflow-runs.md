@@ -16,10 +16,11 @@ Its agents are not dispatched through the Agent tool, and its journal's layout i
 ### A run is a record, and every judgement is read from it
 
 A run's record is one append-only `record.jsonl` in `.relay/runs/<ticket>/`, below the folder the session started in, beside the run's worktrees.
-It holds facts only: a launch printed and started, each agent's answer, each seal, each gate round, each checkpoint and note.
+It holds facts only: a launch printed and started, each agent's answer, each gate round, each live run, each checkpoint and note.
 Where the run stands — the next leg, a checkpoint due, the open findings, whether a fix moved anything — is derived from those facts each time it is read, by one view that every reader asks; nothing writes a judgement down, so a later fact never leaves one stale.
-A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it.
+A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it, naming the relay version that finishes it.
 Format 2 adds what a drive needs of a start — the drive it belongs to, the repositories' sources and the base branch each pull request opens against — and who answered at a checkpoint.
+Format 3 names content in place of commits: each gate round, live run and check's answer records the content it ran on, a cut records its origin and hooks, and a publish records each commit it writes before pushing it.
 Only the plugin's scripts write the record and the gate's results; the hooks refuse an edit of either.
 
 ### Every rule of a run has one module, which the record and the workflow both ask
@@ -30,6 +31,29 @@ Two copies of a rule drift: the record then sends a leg the workflow would not r
 
 A round that moved the worktrees gives the gate new code, whichever loop's round it was, so it ends a gate loop's "changed nothing".
 A round that changed nothing showed no progress, whether or not a recheck answered; a round no recheck answered has otherwise not shown it fixed none.
+
+### A run proves content against a recorded base, and a commit belongs to publish
+
+A change is its content: a worktree's content id is the tree git gives its files as they stand, committed or not, taken over a copy of the worktree's index so its own is never touched, and `run/content.mts` alone spells the git commands that take it.
+Every record of a proof names the content it ran on — a gate round, a live line's run, a check's answer, taken by the hook as the answer arrives — and whether such a record holds for a content is answered by one function, `holds` in `rules/proof.mts`, for a gate round taken again, a round that moved, the proof and a live line alike; a record that names no content holds for none.
+A gate round on the content a green round before it ran on runs nothing again: it is that round's result, which moved nothing. A red one runs again, since its environment may have been mended.
+A build leg that lacks only a proof taken on other content waits for a fix leg that is due, which ends by proving again.
+The workflow reads no file, so it names the content by how many of its own gate rounds found it moved, and asks the same rule.
+
+The base is recorded once, when `worktrees` cuts the worktree: the commit it stands on, its origin's fetch and push URLs as git expands them, and its hooks path.
+No reader asks git for the base again, and every reader of the change reads from that base to a content, tree to tree — the gate's changed files, and the diff a check is handed through `run-record.mts diff` — so the base a run is measured from never moves, whatever an agent merges into the worktree.
+A file a gate step writes and the repository does not ignore moves the content under the round: the round takes the content again after its steps, records the content it leaves, and carries a problem naming each such file and the remedy, to ignore it or make it part of the change. A file a live command writes is content too.
+
+The agents are told nothing about commits, and a plugin agent's git is refused only a push and a write to the stash: its commit, amend, reset or merge is its own business.
+Publish is the only writer of a commit.
+It refuses while the gate has not proved the worktrees' content as it stands, then writes exactly one commit per repository of that content over the recorded base, with the pull request's Conventional Commit title as its message, under the recorded hooks path.
+It makes that commit with `git commit` in the agents' worktree, where the repository's hooks find what they need, such as dependencies the repository ignores, and its own settings, signing included, apply. Whatever git state an agent left there — commits, an index, an unconcluded merge, another branch or none — it sets aside by plumbing that touches no file: an operation in progress forgotten with its `--quit`, HEAD pointed at the run's branch and the branch at the recorded commit with `symbolic-ref` and `update-ref`, the index set to the content id with `read-tree` and no `-u`. It checks the files are the proven content before the commit and the commit's tree after it; a commit the hooks refuse, or one whose files the hooks change, stops it with nothing pushed and the work left in the worktree.
+A commit in a scratch worktree of the base was rejected: it holds only tracked files, so a hook that needs anything else could never pass.
+A repository the gate's latest round found holding no change gets no commit, push or pull request, and an `unchanged` fact says so; the others' descriptions, the status, the drive's view and its merge rule read it, so such a ticket is published and merges on the repositories it changed. A run in which none holds a change is refused.
+Every refusal of publish and of the cut states a remedy a test runs as written, or says the session cannot act and names who does.
+It records each commit it writes, with its content and branch, before it pushes it, and that fact alone says whether a commit is publish's: a commit is reused only when publish wrote it for this content, and any other, an agent's included, is folded into one publish writes under the recorded hooks.
+It pushes only to an origin that still fetches and pushes where the cut recorded, and only while origin's branch is absent or at a commit publish wrote, which it replaces under a lease; a branch at any other commit is someone else's and is refused. A publish cut short — a push refused, a pull request that failed to open — continues from those facts on the next. It renders each pull request's description from the record as it runs, and a later publish replaces an open pull request's description and sets its draft state either way: the session supplies a summary, the one part the record cannot know, and nothing else.
+The ticket's previous and next pull requests are not in the description, since the record holds neither: the ticket the Sequence names carries them.
 
 ### Three legs, with a person's checkpoint between them
 
@@ -54,10 +78,10 @@ A pull request opens against the base branch its run recorded, the repository's 
 
 ### A live check runs inside the run, against declared targets
 
-A design may list live checks — commands run against a target, each with an exit code and a pattern over stdout — and an unattended run is only worth trusting if every one has run, on the head it publishes, before anything merges.
+A design may list live checks — commands run against a target, each with an exit code and a pattern over stdout — and an unattended run is only worth trusting if every one has run, on the content it publishes, before anything merges.
 `live` is a check node beside review, judge and prove, due only when the design has live lines.
 The record takes the parsed lines from the brief once, as a `live-lines` fact before the first launch, and the view reads whether the node is due from it; a check with no oracle, command, role or access is an open point, never a line.
-`live.mts` is the only seam that runs a line: it records exit codes and output against HEAD as the gate records a round, and a line passes only on a recorded run on the commit the gate last ran whose output matches its oracle.
+`live.mts` is the only seam that runs a line: it records exit codes and output against the content it ran on as the gate records a round, and a line passes only on a recorded run on the content the gate last ran on whose output matches its oracle.
 An agent runs the lines but is trusted for nothing about them: the record raises a finding for each line red by its change, and a recheck's answer is the recorded run's.
 
 Targets are read at the base, as the gate's contract is.
@@ -83,8 +107,8 @@ What an agent could misreport, the record recomputes: whether content moved from
 ### Each repository declares its gate in `relay.json`
 
 A repository the run changes declares, at its root, the steps that prove a change — install, build, check, test — and its subsystems with their paths, test files and the command that runs only their tests.
-The gate runs what is declared, at the change's blast radius, reads the contract at the base so a change cannot edit its own gate, and writes each round's result against the commit it ran on; a step red on the base too is the environment's, and no fixer is sent after it.
-A gate that records its result against HEAD is what lets the record refuse a push before the gate ran on it.
+The gate runs what is declared, at the change's blast radius, reads the contract at the base so a change cannot edit its own gate, and writes each round's result against the content it ran on; a step red on the base too is the environment's, and no fixer is sent after it.
+A gate that records its result against the content is what lets publish refuse content the gate never ran on.
 The contract is JSON, not YAML: Node parses it with nothing installed, and an install of the plugin carries no package.
 
 A round also records the files the change touches and which of them are tests — those its subsystems name, else those named and placed like tests — and the checks a change calls for are read from that: the security check is not needed for a change to tests, docs or styles alone.
@@ -93,12 +117,12 @@ The gate's agent hands the workflow the checks that are not needed, since the wo
 ### A run's worktrees are cut by one seam from the source its start recorded
 
 `run-record.mts start --source <repo>=<checkout>` records each repository's source, and `worktrees` fetches it, reads the default branch with `git ls-remote --symref`, cuts the worktree on the pass's branch and records `cloned`; the build skill spells no worktree command.
-A worktree an earlier pass left holding uncommitted changes is refused with its status, and removed only by `worktrees --force`, which the skill passes on the developer's word alone.
+Whatever a worktree an earlier pass left holds beyond the latest base any pass recorded for its folder and the commits publish wrote there — uncommitted, committed on its branch or on a detached HEAD, decided by its content id and HEAD and never by `git status` — is kept before the worktree is removed, as a commit of its content over that base, made without hooks since it is no publish, under `refs/relay/kept/<key>/<repo>/<commit>`, and recorded in a `kept` fact; with no base recorded at all, anything the worktree holds is work. Every cut answers whether the worktree holds work before it removes it, and a later keep never overwrites an earlier one. It is the one thing relay keeps under a ref of its own: it is work on no branch, and anything else that references it — a tree id, a reflog entry — git prunes. The cut is refused while such work is kept; the refusal and `worktrees --force`, which the skill passes on the developer's word alone, both name the ref and one restore command, which fails loudly when the ref is gone.
 One module owns each kind of IO: `run/workspace.mts` every worktree command, `run/forge-write.mts` opening and finding a pull request, `run/git.mts` the push of a branch; a source test refuses any other file that spells them, the guard excepted, since it names them to refuse them.
 
 ### A run's work leaves the machine through the record
 
-`run-record.mts publish` pushes each worktree's branch and opens one pull request per repository, once the gate ran on HEAD and every check before publishing finished.
+`run-record.mts publish` commits, pushes each worktree's branch and opens one pull request per repository, once the gate ran on the worktrees' content and every check before publishing finished.
 A gate red with a fix round left for it holds the push; one red once its rounds are spent, or red only by steps red on the base too, publishes as a draft, each red step named under Still open.
 While a run below the session is open, the hooks refuse a raw push or pull request from the session, whatever it names, and point to `publish`.
 The same hooks refuse the session's `gh pr merge`, the REST merge endpoint, `gh pr ready` and a `gh api graphql` call carrying `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` or `markPullRequestReadyForReview`, and the repository's `merges` endpoint: a person merges the published pull request.
@@ -118,7 +142,7 @@ A run's outcome is read through the run's own view, never by folding its events,
 Readiness, both merges and stopping are one rule each, in `rules/queue.mts`, `rules/merge.mts` and `rules/stop.mts`, and a source test refuses any other file that decides them.
 
 The drive owns one bare clone per repository and cuts each ticket's worktree from it, so the person's checkouts are never written; `run-record.mts worktrees` cuts from the base branch the run recorded, which is the epic's branch, made lazily from the default branch.
-A ticket joins its epic branch by a fast-forward push of the commit its run published, only when the run is closed, published and not a draft, the gate and every live line are green on that commit, no blocking finding is open, and the epic branch's tip is the commit the run was cut from.
+A ticket joins its epic branch by a fast-forward push of the commit publish wrote, only when the run is closed, published and not a draft, the gate's latest round and every live line are green on the content that commit holds, no blocking finding is open, and the epic branch's tip is the commit the run was cut from.
 Every repository's conditions are checked before any push; a tip that already is the published commit counts as merged there, so a retry finishes a merge a crash cut short, and a tip anywhere else is an order conflict that blocks the ticket and stops the drive, never a rebuild on a guess.
 The ticket's worktree is removed once it has merged.
 The push goes through the git seam as a plain push of a given commit: no upstream, never forced, so a branch that moved is refused by the remote.
@@ -128,7 +152,7 @@ An outcome is `failed` for an abandoned run, a draft red on its change, or a run
 
 An epic merges into the default branch through one pull request per repository, only with `--merge-epics`, with every ticket merged, each ticket's live lines run again on the epic head by the drive itself in a detached worktree (each as its run approved it, its `relay.json` read at its own run's base, its targets from the roles' variables alone), the reviewer's approval of that head, and the forge reporting the pull request clean with its required checks green.
 The merge is a merge commit pinned to the approved head with `--match-head-commit`, never `--admin`, `--auto`, `--squash` or `--rebase`, and its state is read back: a pull request the forge left unmerged (queued, auto-merge enabled, merge commits not allowed) stops the drive at the epic boundary for a person.
-A merge commit keeps each ticket's gated commit on the default branch; a squash or a rebase would write commits no gate ran on.
+A merge commit keeps each ticket's published commit, whose content the gate proved, on the default branch; a squash or a rebase would write commits no gate ran on.
 A drive's live approval is pinned from what the drive posted, never from the session: `drive.mts approve` appends it to the run's record after the brief is written, and a ticket whose design has live lines nobody posted is blocked.
 A ticket's run under a drive therefore takes its steps in one order, `worktrees`, the brief, then `approve`, and a launch the run refuses for want of an approval names `drive.mts approve`, never `run-record.mts approve-live`, which a drive's run refuses.
 
@@ -218,11 +242,16 @@ The status is what two pipelines are compared on: each leg with its wall-clock, 
 - **Reading the workflow's journal for the agents' answers.** Its layout is undocumented and moves with Claude Code's version; the hooks see the same answers through documented events.
 - **Guarding a raw push by guessing its run from the command's text** — the folder it changes to, a `git -C` path, a branch it names. Every other spelling of the same act gets through.
 - **One launch for the whole run.** A workflow cannot stop for a person, so the checkpoints would move into the agents' prompts, where nothing holds them.
+- **A seal that commits what a leg left before each round, and reports a new file outside a commit as left behind.** It made a run's correctness depend on how an agent used git, and a scratch file it left out was still in the tree the steps ran on.
+- **A commit per step, told to the implementer, the test-author and the fixer.** Nothing read the commits but the rules that then had to reason about HEAD, and an agent that amended, squashed or forgot a file broke a run whose code was right.
+- **A pull request body written by the session.** It could state what the record does not hold.
 
 ## Left open
 
 - **A run driven by an outside engine, fixing an open pull request's red build and review threads, gate extensions a repository owns with their credentials, proof pictures, performance and accessibility checks.** Each reopens when a ticket needs it.
 - **Proving a new test red on the base in the gate.** It needs a per-framework way to run one test; reopens when a contract can declare one.
+- **A mainline an agent merges into a worktree.** Its files become content like any other: the gate runs on them, the checks read them in the diff from the recorded base, and publish's one commit carries them into the pull request. Nothing refuses it today; publish refusing a worktree whose commits reach any commit not descended from the recorded base would. Reopens when a run shows an agent doing it.
+- **What only a sandbox around the agents would stop.** An agent can still change the origin or the hooks of the checkout its worktree belongs to, edit a hooks folder that lives in the repository, or write outside its worktree; publish refuses a changed origin and runs the hooks recorded at the cut, but the hooks' own files and anything outside the worktrees are not held. Reopens when the agents run in a sandbox that confines them to their worktree.
 
 ## References
 

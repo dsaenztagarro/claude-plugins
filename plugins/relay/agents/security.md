@@ -7,7 +7,7 @@ model: opus
 
 # Security
 
-- Read the diff from each base commit to HEAD, and only what it adds or alters.
+- Read the change with the diff command the brief gives, from each base commit to the files as they stand, and only what it adds or alters.
 - Report each defect at its `path:line` with how it is reached: high when untrusted input reaches it, medium when it needs another fault first.
 - A change with no security surface: answer with `notRun` saying so.
 - Edit nothing: you read and report.

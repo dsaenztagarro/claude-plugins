@@ -2,8 +2,8 @@
 // change, and what its result says.
 // Contract: a round runs only the steps the change's blast radius calls for,
 // tells a step broken on the base from one the change broke, and names the
-// commit it ran on. Without the last, nothing can tell a gate that passed on
-// this commit from one that passed before the last fix.
+// content it ran on. Without the last, nothing can tell a gate that passed on
+// this content from one that passed before the last fix.
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -11,7 +11,7 @@ import { main, preflight, round } from '../scripts/gate.mts';
 import { main as recordMain } from '../scripts/run-record.mts';
 import { STARTER, matches, plan, read, type Contract } from '../scripts/gate/contract.mts';
 import { baseWorktree, roundFile, start } from '../scripts/run/record.mts';
-import { seal } from '../scripts/run/seal.mts';
+import { contentOf } from '../scripts/run/content.mts';
 import { folder, git, repository, run, write } from './run-fixture.mts';
 
 const SPLIT: Contract = {
@@ -107,22 +107,43 @@ describe('a round', () => {
     expect(git(r.worktree, 'worktree', 'list').split('\n')).toHaveLength(1);
   });
 
-  test('a round\'s result names the HEAD it ran on', () => {
-    const r = run();
+  test('a gate round names the content it ran on, and a round on the same content is not run again', () => {
+    const r = run({}, { 'relay.json': JSON.stringify({ version: 1, steps: { check: 'echo ran >> ../../runs.log' } }) });
+    const ran = () => (fs.existsSync(path.join(r.record.folder, 'runs.log')) ? fs.readFileSync(path.join(r.record.folder, 'runs.log'), 'utf-8').split('\n').filter(Boolean).length : 0);
     write(r.worktree, { 'a.rb': 'total = 2\n' });
     const first = round(r.record);
-    expect(first).toMatchObject({ round: 1, green: true, moved: true, heads: { api: git(r.worktree, 'rev-parse', 'HEAD') } });
+    expect(first).toMatchObject({ round: 1, green: true, moved: true, contents: { api: contentOf(r.worktree) } });
     expect(JSON.parse(fs.readFileSync(roundFile(r.record.folder, 1), 'utf-8'))).toEqual(first);
-    expect(round(r.record)).toMatchObject({ round: 2, moved: false });
-    expect(round(start(path.dirname(path.dirname(path.dirname(r.record.folder))), '12', { kind: 'story' }))).toMatchObject({ round: 3 });
+    expect(ran()).toBe(1);
+
+    git(r.worktree, 'add', '-A');
+    git(r.worktree, 'commit', '-qm', 'the same content, committed');
+    expect(round(r.record)).toMatchObject({ round: 2, moved: false, same: 1, contents: first.contents, green: true });
+    expect(ran()).toBe(1);
+
+    write(r.worktree, { 'a.rb': 'total = 3\n' });
+    expect(round(r.record)).toMatchObject({ round: 3, moved: true, contents: { api: contentOf(r.worktree) } });
+    expect(ran()).toBe(2);
+    expect(round(start(path.dirname(path.dirname(path.dirname(r.record.folder))), '12', { kind: 'story' }))).toMatchObject({ round: 4 });
   });
 
-  test('a seal between rounds does not hide what a round moved', () => {
-    const r = run();
+  test('only a green round is taken again for its content: a red one runs its steps again', () => {
+    const r = run({}, { 'relay.json': JSON.stringify({ version: 1, steps: { check: 'test -f ../../db-up' } }) });
     write(r.worktree, { 'a.rb': 'total = 2\n' });
-    seal(r.record);
-    expect(round(r.record).moved).toBe(true);
-    expect(round(r.record).moved).toBe(false);
+    expect(round(r.record)).toMatchObject({ round: 1, green: false, environment: [{ step: 'check' }] });
+    fs.writeFileSync(path.join(r.record.folder, 'db-up'), '');
+    const again = round(r.record);
+    expect(again).toMatchObject({ round: 2, green: true, moved: false, environment: [] });
+    expect(again.same).toBeUndefined();
+  });
+
+  test('a gate step that writes a file the repository does not ignore is a problem naming it, on the content the round leaves', () => {
+    const r = run({}, { 'relay.json': JSON.stringify({ version: 1, steps: { check: 'echo ran > report.txt' } }) });
+    write(r.worktree, { 'a.rb': 'total = 2\n' });
+    const first = round(r.record);
+    expect(first).toMatchObject({ green: false, contents: { api: contentOf(r.worktree) }, problems: [{ repo: 'api', step: 'wrote' }] });
+    expect(fs.readFileSync(first.problems[0]!.log, 'utf-8')).toMatch(/report\.txt[\s\S]*\.gitignore/);
+    expect(round(r.record)).toMatchObject({ green: true, moved: false, problems: [] });
   });
 
   test('a step after a red one does not run', () => {

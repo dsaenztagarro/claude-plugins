@@ -148,16 +148,17 @@ export function ticketRun(d: { dir: string; record: DriveRecord }, ticket: strin
   return r;
 }
 
-/** The run closed, its gate green on its worktree's HEAD, and each repository published. */
+/** The run closed, its gate green on its worktree's content, and each repository published at the commit that holds it. */
 export function publishedAt(r: Run, draft = false): string {
-  const head = git(r.worktree, 'rev-parse', 'HEAD');
+  const commit = git(r.worktree, 'rev-parse', 'HEAD');
+  const content = git(r.worktree, 'rev-parse', 'HEAD^{tree}');
   const record = r.record;
   fs.mkdirSync(record.paths.gate, { recursive: true });
   record.append('gate-ran', { round: 1 });
-  fs.writeFileSync(roundFile(record.folder, 1), JSON.stringify({ round: 1, green: true, problems: [], environment: [], heads: { api: head }, moved: true, left: [] }));
-  record.append('published', { repo: 'api', branch: record.branch, url: 'https://example.test/pr', head, ...(draft ? { draft: true } : {}) });
+  fs.writeFileSync(roundFile(record.folder, 1), JSON.stringify({ round: 1, green: true, problems: [], environment: [], contents: { api: content }, moved: true }));
+  record.append('published', { repo: 'api', branch: record.branch, url: 'https://example.test/pr', commit, content, ...(draft ? { draft: true } : {}) });
   record.append('closed');
-  return head;
+  return commit;
 }
 
 /** An origin repository, a checkout of it to borrow objects from, and the folder a session runs in. */

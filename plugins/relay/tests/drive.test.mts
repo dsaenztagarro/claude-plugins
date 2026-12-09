@@ -20,12 +20,12 @@ import { findEpicPull, pullState, type Gh } from '../scripts/run/forge-write.mts
 import { GitFailure, pushTo, remoteTip } from '../scripts/run/git.mts';
 import { args, checkpoint, next as runNext } from '../scripts/run/lifecycle.mts';
 import { shellWord } from '../scripts/run/model.mts';
-import { FormatRefused, drives, find, findDrive } from '../scripts/run/record.mts';
+import { FormatRefused, drives, find, findDrive, roundFile } from '../scripts/run/record.mts';
 import { liveDigest } from '../scripts/run/rules/live.mts';
 import { ticketMerge, epicMerge, type RepoFacts, type TicketFacts, type EpicFacts } from '../scripts/run/rules/merge.mts';
 import { readiness } from '../scripts/run/rules/queue.mts';
 import { consecutiveFailures, outcomeOf, type RunFacts } from '../scripts/run/rules/stop.mts';
-import { view } from '../scripts/run/view.mts';
+import { view, view as runView } from '../scripts/run/view.mts';
 import { FINDING, buildLeg, folder, planLeg, repository, write } from './run-fixture.mts';
 import { DESIGNED, ENV, LIVE_CONTRACT, ROADMAP, audited, call, drive, fakeGh, forge, git, liveBody, publishedAt, scene, ticketRun, tracker, type Spec } from './drive-fixture.mts';
 
@@ -109,18 +109,17 @@ describe('what is next', () => {
 });
 
 const pull = (name = 'api'): EpicFacts['pulls'][number] => ({ repo: name, head: 'h1', clean: true, checksGreen: true, crossRepository: false, base: 'main', defaultBranch: 'main' });
-const green = (name = 'api'): RepoFacts => ({ name, published: 'p1', draft: false, current: 'p1', gate: 'p1', gateGreen: true, base: 'b0', tip: 'b0', placed: true });
+const green = (name = 'api'): RepoFacts => ({ name, noChange: false, published: 'p1', content: 'c1', draft: false, gate: 'c1', gateGreen: true, base: 'b0', tip: 'b0', placed: true });
 const ready = (over: Partial<TicketFacts> = {}): TicketFacts => ({ closed: true, driven: true, started: ['api'], roadmap: ROADMAP, posted: null, approval: null, repos: [green()], liveGreen: true, blocking: [], ...over });
 
 describe('the merge rule', () => {
-  test('a ticket merges only green on HEAD with its live checks, no blocking finding, not a draft, and the epic tip at its base', () => {
+  test('a ticket merges only with its gate and live checks green, no blocking finding, not a draft, and the epic tip at its base', () => {
     expect(ticketMerge(ready())).toEqual({ verdict: 'merge', push: ['api'], merged: [] });
     const refused = (over: Partial<TicketFacts>) => ticketMerge(ready(over));
     expect(refused({ closed: false })).toMatchObject({ verdict: 'refuse' });
     expect(refused({ repos: [{ ...green(), published: null }] })).toMatchObject({ verdict: 'refuse' });
     expect(refused({ repos: [{ ...green(), draft: true }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/draft/)] });
-    expect(refused({ repos: [{ ...green(), current: 'p2' }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/moved/)] });
-    expect(refused({ repos: [{ ...green(), gate: 'p0' }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/gate/)] });
+    expect(refused({ repos: [{ ...green(), gate: 'c0' }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/gate/)] });
     expect(refused({ repos: [{ ...green(), gateGreen: false }] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/gate/)] });
     expect(refused({ driven: false })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/not a run of this drive/)] });
     expect(refused({ started: ['api', 'web'] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/repositories/)] });
@@ -134,6 +133,15 @@ describe('the merge rule', () => {
     expect(refused({ blocking: ['F2'] })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/F2/)] });
     expect(refused({ repos: [{ ...green(), tip: 'elsewhere' }] })).toMatchObject({ verdict: 'conflict', reasons: [expect.stringMatching(/api: the epic branch is at elsewhere/)] });
     expect(refused({ repos: [{ ...green(), tip: null }] })).toMatchObject({ verdict: 'conflict' });
+  });
+
+  test('a drive merges a pull request only at the commit publish wrote from the proven content', () => {
+    const at = (over: Partial<RepoFacts>) => ticketMerge(ready({ repos: [{ ...green(), ...over }] }));
+    expect(at({})).toEqual({ verdict: 'merge', push: ['api'], merged: [] });
+    expect(at({ tip: 'p1' })).toEqual({ verdict: 'merge', push: [], merged: ['api'] });
+    expect(at({ gate: 'c2' })).toEqual({ verdict: 'refuse', reasons: ['the gate did not prove green the content of the commit api published'] });
+    expect(at({ content: null })).toMatchObject({ verdict: 'refuse', reasons: [expect.stringMatching(/did not prove/)] });
+    expect(at({ published: null, content: null })).toEqual({ verdict: 'refuse', reasons: ['api was never published'] });
   });
 
   test('an epic merges only on an approval of its current head, clean, with checks and live checks green', async () => {
@@ -396,6 +404,99 @@ describe('merging a ticket', () => {
     expect(git(t.clone, 'worktree', 'list')).not.toContain(t.worktree);
     expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('merged');
     expect(merged.out).toMatch(/epic-pr/);
+  });
+
+  /** A ticket on api and web, its run cut by the drive; each round of `rounds` is written as the gate and publish would leave it. */
+  async function onTwo(rounds: { api: boolean; web: boolean }[]) {
+    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body: `${DESIGNED}\n### Repositories\n- acme/api\n- acme/web\n` }] }] });
+    const webOrigin = repository(path.join(folder(), 'web'));
+    const locate = b.deps.locate;
+    b.deps.locate = (repo) => (repo.endsWith('/web') ? { url: webOrigin } : locate(repo));
+    const t = await startTicket(b, A);
+    const heads: Record<string, string> = {};
+    rounds.forEach((changed, i) => {
+      const contents: Record<string, string> = {};
+      for (const repo of t.record.repos()) {
+        const changes = changed[repo.name as 'api' | 'web'];
+        git(repo.worktree, 'reset', '-q', '--hard', repo.base);
+        if (changes) heads[repo.name] = commit(repo.worktree, `${repo.name}-${i}.txt`);
+        contents[repo.name] = git(repo.worktree, 'rev-parse', 'HEAD^{tree}');
+      }
+      fs.mkdirSync(t.record.paths.gate, { recursive: true });
+      t.record.append('gate-ran', { round: i + 1 });
+      fs.writeFileSync(roundFile(t.record.folder, i + 1), JSON.stringify({ round: i + 1, green: true, problems: [], environment: [], contents, moved: true, changed: { api: changed.api ? ['x'] : [], web: changed.web ? ['x'] : [] }, tests: { api: [], web: [] } }));
+      for (const repo of t.record.repos()) {
+        if (changed[repo.name as 'api' | 'web']) t.record.append('published', { repo: repo.name, branch: t.record.branch, url: `https://example.test/${repo.name}`, commit: heads[repo.name], content: contents[repo.name] });
+        else t.record.append('unchanged', { repo: repo.name });
+      }
+    });
+    t.record.append('closed');
+    return { b, t, heads, origins: { api: b.s.origin, web: webOrigin } };
+  }
+
+  test('a repository unchanged at one publish and changed at the next merges its commit with the others', async () => {
+    const { b, t, heads, origins } = await onTwo([{ api: true, web: false }, { api: true, web: true }]);
+    expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('published');
+    const merged = await call(['merge', ROADMAP, A], b.s.session, b.deps);
+    expect(merged.code, merged.err).toBe(0);
+    expect(git(origins.api, 'rev-parse', t.record.baseBranches.api!)).toBe(heads.api);
+    expect(git(origins.web, 'rev-parse', t.record.baseBranches.web!)).toBe(heads.web);
+  });
+
+  test('a repository published and then back to its base is not counted as published content', async () => {
+    const { b, t, heads, origins } = await onTwo([{ api: true, web: true }, { api: true, web: false }]);
+    const view = runView(find(b.s.session, A)!);
+    expect(view.published.map((p) => p.repo)).toEqual(['api']);
+    expect(view.noChange).toEqual(['web']);
+    expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('published');
+    const tip = git(origins.web, 'rev-parse', t.record.baseBranches.web!);
+    expect((await call(['merge', ROADMAP, A], b.s.session, b.deps)).code).toBe(0);
+    expect(git(origins.api, 'rev-parse', t.record.baseBranches.api!)).toBe(heads.api);
+    expect(git(origins.web, 'rev-parse', t.record.baseBranches.web!)).toBe(tip);
+  });
+
+  test('a ticket whose run leaves a repository unchanged is published, and merges on the repositories it changed', async () => {
+    const b = await begin({ epics: [{ id: E1, tickets: [{ id: A, body: `${DESIGNED}\n### Repositories\n- acme/api\n- acme/web\n` }] }] });
+    const t = await startTicket(b, A);
+    expect(t.record.repos().map((r) => r.name)).toEqual(['api', 'web']);
+    const web = t.record.repos().find((r) => r.name === 'web')!;
+    const head = commit(t.worktree, 'a.txt');
+    const contents = { api: git(t.worktree, 'rev-parse', 'HEAD^{tree}'), web: git(web.worktree, 'rev-parse', `${web.base}^{tree}`) };
+    fs.mkdirSync(t.record.paths.gate, { recursive: true });
+    t.record.append('gate-ran', { round: 1 });
+    fs.writeFileSync(roundFile(t.record.folder, 1), JSON.stringify({ round: 1, green: true, problems: [], environment: [], contents, moved: true, changed: { api: ['a.txt'], web: [] }, tests: { api: [], web: [] } }));
+    t.record.append('published', { repo: 'api', branch: t.record.branch, url: 'https://example.test/pr', commit: head, content: contents.api });
+    t.record.append('unchanged', { repo: 'web' });
+    t.record.append('closed');
+    expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('published');
+
+    const merged = await call(['merge', ROADMAP, A], b.s.session, b.deps);
+    expect(merged.code, merged.err).toBe(0);
+    expect(git(b.s.origin, 'rev-parse', t.record.baseBranches.api!)).toBe(head);
+    expect(driveView(findDrive(b.s.session, ROADMAP)!).tickets[0]!.state).toBe('merged');
+  });
+
+  test('a merged ticket\'s worktree holding more than its published content is left in place', async () => {
+    const more = await begin(one);
+    const m = await published(more, A);
+    write(m.worktree, { 'later.rb': 'x\n' });
+    const merged = await call(['merge', ROADMAP, A], more.s.session, more.deps);
+    expect(merged.code).toBe(0);
+    expect(merged.out).toMatch(/is left in place/);
+    expect(fs.existsSync(path.join(m.worktree, 'later.rb'))).toBe(true);
+  });
+
+  test('a drive reads the commit publish wrote and the content under it, and merges nothing whose content the gate\'s latest round did not prove', async () => {
+    const b = await begin(one);
+    const t = await published(b, A);
+    const record = find(b.s.session, A)!;
+    const tip = git(b.s.origin, 'rev-parse', t.branch);
+    record.append('gate-ran', { round: 2 });
+    fs.writeFileSync(roundFile(record.folder, 2), JSON.stringify({ round: 2, green: true, problems: [], environment: [], contents: { api: git(t.worktree, 'rev-parse', `${record.repos()[0]!.base}^{tree}`) }, moved: true }));
+    const refused = await call(['merge', ROADMAP, A], b.s.session, b.deps);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toMatch(/the gate did not prove green the content of the commit api published/);
+    expect(git(b.s.origin, 'rev-parse', t.branch)).toBe(tip);
   });
 
   test('a merge that finds its own head at the epic tip finishes, and any other tip stops the drive', async () => {

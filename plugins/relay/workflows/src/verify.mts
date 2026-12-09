@@ -1,4 +1,4 @@
-// Verify: the gate on the worktrees' HEAD, and the gate's own fix rounds, each
+// Verify: the gate on the worktrees' content, and the gate's own fix rounds, each
 // the fixer then the gate, while the rules give it one. Whether a round is red
 // on the change, and which checks it finds needed, is the gate's answer.
 import { GATE_LOOP, gateMayFix } from '../../scripts/run/rules/rounds.mts';
