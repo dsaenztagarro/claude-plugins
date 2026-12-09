@@ -69,6 +69,7 @@ The workflow reads no file, so a start learns of a live line red by its change o
 A gate round no gate step took, which a session ran, is handed to the flow at its place in the record and taken once the flow's rounds before it are done, as the gate's word on the content as it stands.
 
 A place the run waits for a person is an input the flow reads, not a state: the plan checkpoint after a plan, unless the start is straight, and the findings checkpoint once the checks are verified and a fix round is due.
+The record reads where a run waits as a start that stops for a person would, whatever the last start was, and every verb that answers or starts asks that one reading.
 The flow ends there while the record holds no answer of the person's: an approval or a note at the plan, an approval at the findings after any dismissals, decisions and notes.
 A checkpoint the run already went past, which the record shows by holding an answer recorded after it, is none.
 A plan that breaks the run's rules twice in a row waits for a note, on a straight start too, since asked again unchanged it would break them again.

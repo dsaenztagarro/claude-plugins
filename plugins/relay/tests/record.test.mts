@@ -114,7 +114,7 @@ describe('the launch', () => {
     const upheld = run({ straight: true });
     planned(upheld);
     built(upheld, [FINDING]);
-    expect(view(upheld.record).progress.next).toEqual(['fix:review:1']);
+    expect(view(upheld.record).progressFor(true).next).toEqual(['fix:review:1']);
 
     const refuted = run({ straight: true });
     planned(refuted);
@@ -128,9 +128,9 @@ describe('the checkpoints', () => {
   test('a straight start has no checkpoint', () => {
     const r = run({ straight: true });
     planned(r);
-    expect(view(r.record).waitingAt).toBeNull();
+    expect(view(r.record).progressFor(true).wait).toBeNull();
     built(r, [FINDING]);
-    expect(view(r.record).waitingAt).toBeNull();
+    expect(view(r.record).progressFor(true).wait).toBeNull();
   });
 
   test('a start that is not straight is refused while the run waits for the person', () => {

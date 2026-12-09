@@ -210,8 +210,9 @@ export function next(record: RunRecord): string {
     return `Waiting at the ${wait.checkpoint} checkpoint of the drive ${record.drive}, which answers it${wait.checkpoint === 'findings' ? `:\n${stillOpen(record)}\n` : '. '}\`drive.mts next ${shellWord(record.drive)}\` says what is due.`;
   }
   if (wait?.checkpoint === 'plan' && refused) return `Waiting at the plan checkpoint. ${refused} With the developer's answer, \`run-record.mts note ${named} "<what the planner should do>"\`; then ${launch}.`;
-  if (wait?.checkpoint === 'plan') return `Waiting at the plan checkpoint: \`run-record.mts plan ${named}\` shows it. Approved, \`run-record.mts approve ${named}\`; otherwise \`run-record.mts note ${named} "<what to change>"\`. Then ${launch}.`;
-  if (wait?.checkpoint === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${named} <id> "<why>"\`, \`decide ${named} <id> "<decision>"\` for a question, or \`note\` for the fixer; then \`run-record.mts approve ${named}\` and ${launch}.`;
+  const straight = `; a start with \`--straight\` goes on without the developer's answer`;
+  if (wait?.checkpoint === 'plan') return `Waiting at the plan checkpoint: \`run-record.mts plan ${named}\` shows it. Approved, \`run-record.mts approve ${named}\`; otherwise \`run-record.mts note ${named} "<what to change>"\`. Then ${launch}${straight}.`;
+  if (wait?.checkpoint === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${named} <id> "<why>"\`, \`decide ${named} <id> "<decision>"\` for a question, or \`note\` for the fixer; then \`run-record.mts approve ${named}\` and ${launch}${straight}.`;
   if (!v.progress.done) {
     const asks = v.progress.next.length ? ` It asks ${v.progress.next.join(' ')}, and no step with an answer again.` : '';
     const notTaken = v.refused.length ? `\nNot taken:\n${v.refused.map((r) => `- ${r}`).join('\n')}` : '';
