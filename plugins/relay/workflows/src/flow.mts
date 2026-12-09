@@ -199,6 +199,11 @@ class Run {
     return [...this.answers.values()].some((list) => list.some((h) => h.at > this.cursor));
   }
 
+  /** Whether a live answer holds a run of the line on the content the gate last ran on, the flow's. */
+  ranOn(answer: Record<string, any>, line: string): boolean {
+    return holds(answer.runs?.[line]?.contents, this.content);
+  }
+
   /** The gate's word on a content: the latest round the record holds on it, whoever ran it. */
   wordOn(content: Record<string, string> | null | undefined): GateResult | null {
     return this.input.gate.findLast((round) => holds(round.contents, content)) ?? null;
@@ -271,7 +276,8 @@ class Run {
   raise(d: { node: CheckNode; agent: string; repo: string }, answer: Record<string, any>): Fresh[] {
     if (d.node === 'live') {
       // A live finding is what the record's own runs show, one per line red by its change with none open: the agent's account raises none.
-      for (const red of (answer.red ?? []) as { line: string; what: string }[]) {
+      const reds = Object.entries((answer.runs ?? {}) as Record<string, { state: string; what?: string }>).filter(([, run]) => run.state === 'red').map(([line, run]) => ({ line, what: run.what! }));
+      for (const red of reds) {
         if (this.kept.some((f) => isOpen(f) && f.line === red.line)) continue;
         const index = this.kept.filter((f) => f.node === 'live').length;
         this.kept.push({ id: `F${this.kept.length + 1}`, place: placeOf({ ...d, index }), ...d, severity: 'high', where: `live line ${red.line}`, what: red.what, line: red.line, raw: 'holds', fixed: false });
@@ -376,7 +382,9 @@ function* gateRounds(r: Run, line: Line): Flow<void> {
 function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number): Flow<Fresh[]> {
   const dispatched = nodes.flatMap((node) => dispatches(node, r.repos, r.triage, r.liveDue).map((d) => ({ node, ...d })));
   // A proof stands only on a content the gate has a word on: the one its last round in the flow ran on, or another a round the record holds ran on.
-  const stands = (node: CheckNode) => (answer: Record<string, any>) => node !== 'prove' || holds(answer.content, r.content) || r.wordOn(answer.content) !== null;
+  // A live check stands only once every line has a run on the content the gate last ran on before it.
+  const stands = (node: CheckNode) => (answer: Record<string, any>) => (node === 'prove' ? holds(answer.content, r.content) || r.wordOn(answer.content) !== null
+    : node === 'live' ? r.input.live.every((l) => r.ranOn(answer, l.id)) : true);
   const answers = yield* r.all(line, dispatched.map((d) => (sub: Line) =>
     r.ask(sub, 'check', { ...d, pass }, (label) => brief.check(r.input, label, d.node, d.repo, r.plan), 'Check', stands(d.node))), 'the checks');
   const proof = answers[dispatched.findIndex((d) => d.node === 'prove')];
@@ -412,7 +420,7 @@ function* recheck(r: Run, line: Line, node: string, round: number, handed: reado
   return new Set(answers.flatMap((a) => ((a.answers ?? []) as { id: string; status: string }[]).filter((x) => {
     if (!ids.has(x.id)) return false;
     const lineOf = r.byId(x.id)?.line;
-    return a.lines && lineOf !== undefined ? a.lines[lineOf] === 'green' : x.status === 'fixed';
+    return a.runs && lineOf !== undefined ? r.ranOn(a, lineOf) && a.runs[lineOf].state === 'green' : x.status === 'fixed';
   }).map((x) => x.id)));
 }
 

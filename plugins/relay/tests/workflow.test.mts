@@ -296,7 +296,7 @@ describe('a step whose result the record reads from a file', () => {
   const checked = (red: { line: string; what: string }[]): Handed[] => [
     ...builtTo(),
     ...['check:review:reviewer:api:1', 'check:review:rules:all:1', 'check:review:security:all:1', 'check:judge:judge:all:1', 'check:prove:prover:all:1'].map((label) => ({ label, answer: { findings: [], content: ON } })),
-    { label: 'check:live:live-checker:all:1', answer: { red, content: ON } },
+    { label: 'check:live:live-checker:all:1', answer: { runs: Object.fromEntries(red.map((x) => [x.line, { contents: ON, state: 'red', what: x.what }])), content: ON } },
   ];
 
   test('a step whose result the record reads from a file ends the start once an agent answered it', async () => {

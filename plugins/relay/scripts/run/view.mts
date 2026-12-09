@@ -162,16 +162,17 @@ export function view(record: RunRecord): View {
 
   const liveFact = last('live-lines');
   const liveLines: LiveLine[] = liveFact?.lines ?? [];
-  /**
-   * Each line's latest run before `at`, and where it stands: on the content the gate last ran on, or, for an answer,
-   * on any content the gate has a word on, a round the record holds having run on it.
-   */
-  const liveAt = (at: number, gateOn: (ranOn: Record<string, string> | null) => Record<string, string> | null) => Object.fromEntries(liveLines.map((l) => {
+  /** Each line's latest run before `at`, and where it stands on the content `now`: the gate's latest round's, or, for an answer, the run's own, which the flow holds to the content the gate last ran on before the step. */
+  const liveAt = (at: number, now: (ranOn: Record<string, string> | null) => Record<string, string> | null) => Object.fromEntries(liveLines.map((l) => {
     const made = pass.findLast((e, index) => index < at && e.event === 'live-ran' && e.line === l.id);
     const result = made ? liveResult(record, made.n) : null;
-    return [l.id, { made, result, state: lineState(l, result, made?.contents ?? null, gateOn(made?.contents ?? null)) }];
+    return [l.id, { made, result, state: lineState(l, result, made?.contents ?? null, now(made?.contents ?? null)) }];
   }));
-  const worded = (ranOn: Record<string, string> | null) => (rounds.some((r) => holds(r.contents, ranOn)) ? ranOn : null);
+  /** Each line's latest run before an answer, by the content it ran on and what its oracle says of it. */
+  const runsAt = (at: number) => {
+    const states = liveAt(at, (ranOn) => ranOn);
+    return Object.fromEntries(liveLines.map((l) => [l.id, { contents: states[l.id]!.made?.contents ?? null, state: states[l.id]!.state, ...(states[l.id]!.state === 'red' ? { what: describeRed(l, states[l.id]!.result!, states[l.id]!.made!.n) } : {}) }]));
+  };
   const now = liveAt(pass.length, () => latest?.contents ?? null);
   const liveState = Object.fromEntries(liveLines.map((l) => [l.id, now[l.id]!.state]));
   const approved = last('live-approved');
@@ -227,17 +228,11 @@ export function view(record: RunRecord): View {
         if (!named) return void refused.push(`${text}: names round ${e.output.round}, which the record does not hold`);
         return take({ label: text, answer: named }, at);
       }
-      case 'check': {
-        // A live finding is what a recorded run shows, never what the agent says of it; it stands once every line has a run on the content the gate last ran on.
-        const states = liveAt(at, worded);
-        if (liveLines.some((l) => states[l.id]!.state === 'none')) return void refused.push(`${text}: a live line has no run on the content the gate last ran on`);
-        const red = liveLines.filter((l) => states[l.id]!.state === 'red').map((l) => ({ line: l.id, what: describeRed(l, states[l.id]!.result!, states[l.id]!.made!.n) }));
-        return take({ label: text, answer: { red, ...(e.content ? { content: e.content } : {}) } }, at);
-      }
-      default: {
-        const states = liveAt(at, worded);
-        return take({ label: text, answer: { answers: answer.answers, lines: Object.fromEntries(liveLines.map((l) => [l.id, states[l.id]!.state])) } }, at);
-      }
+      case 'check':
+        // A live finding is what a recorded run shows, never what the agent says of it: the flow holds each run to the content the gate last ran on.
+        return take({ label: text, answer: { runs: runsAt(at), ...(e.content ? { content: e.content } : {}) } }, at);
+      default:
+        return take({ label: text, answer: { answers: answer.answers, runs: runsAt(at) } }, at);
     }
   });
 
