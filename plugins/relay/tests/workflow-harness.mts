@@ -104,7 +104,7 @@ export function inputFor(overrides: Partial<Input> = {}): Input {
     folder: '/runs/12', scripts: '/plugin/scripts',
     repos: [{ name: 'api', worktree: '/runs/12/ws/api', base: 'b0' }],
     paths: { brief: '/runs/12/brief', plan: '/runs/12/plan', gate: '/runs/12/gate', ws: '/runs/12/ws' },
-    live: [], handed: [], outside: null,
+    live: [], handed: [],
     ...overrides,
   };
 }

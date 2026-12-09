@@ -31,7 +31,7 @@ import { waits } from '../../scripts/run/rules/checkpoint.mts';
 import { holds } from '../../scripts/run/rules/proof.mts';
 import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, type LastRound, type RoundFacts } from '../../scripts/run/rules/rounds.mts';
 import { dispatches, triageFrom, type Triage } from '../../scripts/run/rules/triage.mts';
-import type { Handed, Input, Person } from './args.mts';
+import type { GateResult, Handed, Input, Person } from './args.mts';
 import * as brief from './prompts.mts';
 import type { Fresh, Plan } from './prompts.mts';
 import { Stopped, type Flow } from './runtime.mts';
@@ -95,6 +95,7 @@ class Run {
   readonly input: Input;
   private readonly answers = new Map<string, { answer: Record<string, any>; at: number }[]>();
   private readonly people: { entry: Person; at: number }[] = [];
+  private readonly rounds: { result: GateResult; at: number }[] = [];
   private readonly used = new Set<number>();
   /** The furthest record index of an answer the flow has taken: a checkpoint is passed by an answer after it. */
   private cursor = -1;
@@ -126,6 +127,7 @@ class Run {
     this.input = input;
     input.handed.forEach((h: Handed, at) => {
       if ('label' in h) this.answers.set(h.label, [...(this.answers.get(h.label) ?? []), { answer: h.answer, at }]);
+      else if ('round' in h) this.rounds.push({ result: h.round, at });
       else this.people.push({ entry: h, at });
     });
   }
@@ -189,6 +191,15 @@ class Run {
   /** Whether the run holds an agent's answer recorded after the furthest one taken: the checkpoint was gone past. */
   private passed(): boolean {
     return [...this.answers.values()].some((list) => list.some((h) => h.at > this.cursor));
+  }
+
+  /** The latest gate round a session ran after the furthest answer taken, taken once; none when this start asked a gate step itself, whose round is newer. */
+  takeRound(): GateResult | null {
+    if (this.gatedLive) return null;
+    const latest = this.rounds.filter((o) => o.at > this.cursor).at(-1);
+    if (!latest) return null;
+    this.cursor = latest.at;
+    return latest.result;
   }
 
   private stop(checkpoint: Checkpoint, refusal: string[] | null = null, plan: string | null = null): never {
@@ -428,7 +439,6 @@ function* again(r: Run, line: Line, pass: number): Flow<boolean> {
 
 function* order(r: Run): Flow<void> {
   const line: Line = { at: null };
-  let outside = r.input.outside;
   yield* plan(r, line);
   yield* implement(r, line);
   yield* gate(r, line);
@@ -441,9 +451,9 @@ function* order(r: Run): Flow<void> {
     yield* gateRounds(r, line);
     if (yield* again(r, line, pass)) continue;
     // A round the session ran after the flow's own is the gate's word on the content as it stands.
-    if (outside && !r.gatedLive) {
+    const outside = r.takeRound();
+    if (outside) {
       taken(r, { ...outside, moved: !holds(outside.contents, r.content) });
-      outside = null;
       continue;
     }
     if (!r.input.drive) return;
