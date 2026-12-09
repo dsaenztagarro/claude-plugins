@@ -201,11 +201,12 @@ export async function beginDrive(spec: Spec, flags: string[] = [], over: { files
   expect((await call(['start', ROADMAP, ...flags], s.session, deps)).code).toBe(0);
   expect((await call(['sync', ROADMAP], s.session, deps)).code).toBe(0);
   const record = () => findDrive(s.session, ROADMAP)!;
-  /** Print the leg's arguments, start the workflow through the hook, let each agent answer through the hook, and ingest. */
-  async function launch(leg: string, subject: string | undefined, answers: (printed: any) => { label: string; agent: string; output: Record<string, unknown> }[]) {
-    const printed = await call(['args', ROADMAP, leg, ...(subject ? [subject] : [])], s.session, deps);
+  /** Print what the drive's agents are handed for `stage`, start the workflow through the hook, let each agent answer through the hook, and ingest. */
+  async function launch(stage: string, subject: string | undefined, answers: (printed: any) => { label: string; agent: string; output: Record<string, unknown> }[]) {
+    const printed = await call(['args', ROADMAP], s.session, deps);
     expect(printed.code, printed.err).toBe(0);
     const given = JSON.parse(printed.out);
+    expect(findDrive(s.session, ROADMAP)!.events.findLast((e) => e.event === 'launch')).toMatchObject({ id: given.launch, stage });
     hook({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', session_id: SESSION, cwd: s.session, tool_input: { name: 'relay:drive-nodes', args: given, script: 'x' }, tool_response: { runId: 'wf' } });
     answers(given).forEach((a, i) => hook({
       hook_event_name: 'PostToolUse', tool_name: 'StructuredOutput', session_id: SESSION, cwd: s.session, agent_id: `a${i}`, agent_type: `relay:${a.agent}`,

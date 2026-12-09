@@ -1,9 +1,9 @@
 // The answer contract: the shape of each agent's answer, per label kind, as
 // JSON Schema. The workflow hands an agent its kind's schema, so the answer
-// comes back in that shape, and ingest holds every answer to the same schema
-// before it records any of it. One table serves both ends: an answer shape
-// kept in the workflow and again in ingest would drift, and an answer the
-// agent was allowed to give would be refused, or one it was not, taken.
+// comes back in that shape, and the record hands the flow only an answer held
+// to the same schema. One table serves both ends: an answer shape kept in the
+// workflow and again in the record would drift, and an answer the agent was
+// allowed to give would be refused, or one it was not, taken.
 import { SEVERITIES } from './model.mts';
 import { type LabelKind } from './labels.mts';
 
@@ -17,7 +17,7 @@ export type Schema =
 export const text = (description: string): Schema => ({ type: 'string', description });
 const summary = text('What was done, in a sentence or two.');
 
-/** Every answer carries the label it answers and the launch it belongs to; ingest takes no other. */
+/** Every answer carries the label it answers and the launch it belongs to; the record takes no other. */
 export const answer = (properties: Record<string, Schema> = {}, required: readonly string[] = []): Schema => ({
   type: 'object',
   properties: { label: text('The label this answer was asked for, verbatim.'), launch: text('The launch id this answer was asked for, verbatim.'), ...properties },
@@ -52,7 +52,6 @@ const plan = answer({
 
 export const SCHEMAS: Record<LabelKind, Schema> = {
   plan,
-  replan: plan,
   implement: answer({ summary }),
   gate: answer({
     summary,

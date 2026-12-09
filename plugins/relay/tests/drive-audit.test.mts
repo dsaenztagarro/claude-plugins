@@ -20,6 +20,7 @@ import { audit, type AuditFacts } from '../scripts/run/rules/verifiable.mts';
 import { crossed, navigateDue, verdictOf } from '../scripts/run/rules/navigate.mts';
 import { auditPlanProblems, replanProblems, type PlanTicket, type Replan } from '../scripts/run/rules/replan.mts';
 import { DESIGNED, ENV, LIVE_CONTRACT, MANUAL, ROADMAP, audited, beginDrive, call, drive, liveBody, liveDigest, ticketRun, type Spec } from './drive-fixture.mts';
+import { raised } from './run-fixture.mts';
 
 const [E1, A, B, C, D, E, F, G, H, N] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#6', 'acme/api#7', 'acme/api#8', 'acme/api#9', 'acme/api#11', 'acme/api#12', 'acme/api#20'];
 const SOURCE = ['docs/adr/workflow-runs.md:40'];
@@ -47,7 +48,7 @@ describe('the verification audit', () => {
 
     expect(step()).toMatchObject({ do: 'probe', epic: expect.objectContaining({ id: E1 }) });
     expect((await start()).err).toMatch(/is not what the drive is at/);
-    expect((await call(['args', ROADMAP, 'audit', E1], b.s.session, b.deps)).err).toMatch(/is not what the drive is at/);
+    expect((await call(['args', ROADMAP], b.s.session, b.deps)).err).toMatch(/no agent is due/);
 
     const probed = await call(['probe', ROADMAP, E1], b.s.session, b.deps);
     expect(probed.code, probed.err).toBe(0);
@@ -183,7 +184,7 @@ describe('the verification audit', () => {
 describe('the navigator', () => {
   const many = (n: number): Spec => ({ epics: [{ id: E1, tickets: [A, B, C, D, E, F, G, H, N].slice(0, n).map((id) => ({ id })) }] });
   const finding = (d: ReturnType<typeof drive>, ticket: string, id: string) => {
-    ticketRun(d, ticket, E1, 'published')!.record.append('finding', { id, place: 'p', node: 'review', agent: 'reviewer', repo: 'api', severity: 'high', where: 'a.rb:1', what: 'x' });
+    raised(ticketRun(d, ticket, E1, 'published')!, 'a.rb:1', id);
     d.record.append('merged', { ticket, epic: E1, heads: {} });
   };
   const step = (d: ReturnType<typeof drive>) => nextStep(driveView(d.record));
@@ -257,7 +258,7 @@ describe('the navigator', () => {
     const at = { dir: b.s.session, record: b.record() };
     b.record().append('posted', { ticket: D, digest: 'x', lines: {} });
     for (const [i, t] of [A, B, C].entries()) {
-      ticketRun(at, t, E1, 'published')!.record.append('finding', { id: `F${i}`, place: 'p', node: 'review', agent: 'reviewer', repo: 'api', severity: 'high', where: 'a.rb:1', what: 'the same fix' });
+      raised(ticketRun(at, t, E1, 'published')!, 'a.rb:1', 'the same fix');
       b.record().append('merged', { ticket: t, epic: E1, heads: {} });
       if (i < 2) expect(nextStep(driveView(b.record())), `${i + 1} tickets`).not.toMatchObject({ do: 'navigate', reason: 'crossing' });
     }
@@ -500,7 +501,7 @@ describe('a re-plan', () => {
 describe('signals', () => {
   test('signals are derived from the records and never stored', async () => {
     const d = drive({ epics: [{ id: E1, tickets: [{ id: A }, { id: B }] }] });
-    ticketRun(d, A, E1, 'building')!.record.append('finding', { id: 'F1', place: 'p', node: 'review', agent: 'reviewer', repo: 'api', severity: 'high', where: 'a.rb:1', what: 'x' });
+    raised(ticketRun(d, A, E1, 'building')!, 'a.rb:1', 'x');
     d.record.append('point', { id: 'D1', from: [], question: 'q', tickets: [A], paths: ['a.rb:1'], theme: 'cart.md', launch: 'L1' });
     const before = fs.readFileSync(d.record.paths.record, 'utf-8');
     const first = signals(d.record);

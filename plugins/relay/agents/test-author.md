@@ -1,6 +1,6 @@
 ---
 name: test-author
-description: "Writes the tests one plan step names, in one repository's worktree, and shows each fails before the change exists. Dispatched by relay's build-nodes workflow in its build leg."
+description: "Writes the tests one plan step names, in one repository's worktree, and shows each fails before the change exists. Dispatched by relay's build-nodes workflow."
 tools: Read, Grep, Glob, Edit, Write, Bash, Skill
 model: sonnet
 ---

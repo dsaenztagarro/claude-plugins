@@ -5,9 +5,6 @@ import { view, type Finding } from './view.mts';
 
 export type { Finding };
 
-/** A path and a line: a name with an extension, or a path with a folder, never a time, a port or a URL. */
-export const LOCATION = /(?<![\w/:.-])\/?(?:(?:[\w.-]+\/)+[\w.-]+|[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w*):\d+/;
-
 export const findings = (record: RunRecord): Finding[] => view(record).findings;
 export const open = (record: RunRecord, node?: string): Finding[] => view(record).open(node);
 export const fixable = (record: RunRecord, node?: string): Finding[] => view(record).fixable(node);

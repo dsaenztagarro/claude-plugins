@@ -14,8 +14,10 @@
 //   epic-branch  {epic, repo, branch}: an epic's branch in a repository
 //   posted       {ticket, digest, lines}: the live lines a drive's designer
 //                posted, by digest
-//   launch       {id, leg, args}: the drive-nodes workflow's arguments, printed
-//   workflow-started, answer, ingested   as a run's: the hooks and ingest write them
+//   launch       {id, stage, args}: what a start of the drive-nodes workflow is
+//                handed, drawn once for the agents the drive is at
+//   workflow-started, answer   as a run's: the hooks write them
+//   ingested     {launch, took, refused}: the drive took the launch's answers
 //   designed     {ticket, launch, answer, digest}: the designer's answer, and
 //                the digest of the live lines its rendered design states
 //   point        {id, from, question, tickets, paths, theme, launch}: a
@@ -99,7 +101,7 @@ export interface Signals {
 /** What a raw point's id says of where it came from: a run's refused plan or a run's question, or neither. */
 export const rawId = {
   open: (ticket: string, index: number) => `${ticket}:open:${index}`,
-  plan: (ticket: string, launch: string) => `${ticket}:plan:${launch}`,
+  plan: (ticket: string, attempt: string) => `${ticket}:plan:${attempt}`,
   question: (ticket: string, finding: string) => `${ticket}:${finding}`,
 };
 export function rawOrigin(id: string): { ticket: string; plan: boolean; finding: string | null } | null {
@@ -184,7 +186,7 @@ export interface DriveView {
   /** The raw points still to be clarified. */
   raw: RawView[];
   /** The latest launch of the drive-nodes workflow. */
-  launch: { id: string; leg: string; args: Record<string, any>; started: Event | null; ingested: boolean } | null;
+  launch: { id: string; stage: string; args: Record<string, any>; started: Event | null; ingested: boolean } | null;
   /** What the runs and points show across the roadmap, derived here and never stored. */
   signals: Signals;
   /** Every re-plan the drive asked for, and the writes of them the session has yet to make. */
@@ -393,14 +395,14 @@ export function driveView(drive: DriveRecord): DriveView {
     const run = drive.run(t.runKey!);
     if (!run) continue;
     const rv = runView(run);
-    if (rv.waitingAt === 'plan' && rv.planRefusal) rawAll.push({ id: rawId.plan(t.id, rv.launch?.event.id ?? '0'), ticket: t.id, source: 'plan', what: `The plan was refused: ${rv.planRefusal.join('; ')}`, paths: [] });
+    if (rv.waitingAt === 'plan' && rv.planRefusal) rawAll.push({ id: rawId.plan(t.id, rv.progress.wait?.plan?.split(':')[1] ?? '0'), ticket: t.id, source: 'plan', what: `The plan was refused: ${rv.planRefusal.join('; ')}`, paths: [] });
     if (rv.waitingAt === 'findings') for (const f of rv.questions) rawAll.push({ id: rawId.question(t.id, f.id), ticket: t.id, source: 'question', what: f.question ?? f.what, paths: [f.where] });
   }
   const raw = rawAll.filter((r) => !covered.has(r.id));
   const lastLaunch = events.findLast((e) => e.event === 'launch');
   const launch: DriveView['launch'] = lastLaunch
     ? {
-      id: lastLaunch.id, leg: lastLaunch.leg, args: lastLaunch.args,
+      id: lastLaunch.id, stage: lastLaunch.stage, args: lastLaunch.args,
       started: events.slice(events.lastIndexOf(lastLaunch) + 1).findLast((e) => e.event === 'workflow-started' && e.args?.launch === lastLaunch.id) ?? null,
       ingested: events.slice(events.lastIndexOf(lastLaunch) + 1).some((e) => e.event === 'ingested' && e.launch === lastLaunch.id),
     }
