@@ -456,6 +456,10 @@ var Run = class {
   passed() {
     return [...this.answers.values()].some((list2) => list2.some((h) => h.at > this.cursor));
   }
+  /** Whether a live answer holds a run of the line on the content the gate last ran on, the flow's. */
+  ranOn(answer2, line) {
+    return holds(answer2.runs?.[line]?.contents, this.content);
+  }
   /** The gate's word on a content: the latest round the record holds on it, whoever ran it. */
   wordOn(content) {
     return this.input.gate.findLast((round) => holds(round.contents, content)) ?? null;
@@ -517,7 +521,8 @@ var Run = class {
   /** The findings a check's answer raises: the blocking ones, which await the verifier, and the rest kept as notes. */
   raise(d, answer2) {
     if (d.node === "live") {
-      for (const red of answer2.red ?? []) {
+      const reds = Object.entries(answer2.runs ?? {}).filter(([, run]) => run.state === "red").map(([line, run]) => ({ line, what: run.what }));
+      for (const red of reds) {
         if (this.kept.some((f) => isOpen(f) && f.line === red.line)) continue;
         const index = this.kept.filter((f) => f.node === "live").length;
         this.kept.push({ id: `F${this.kept.length + 1}`, place: placeOf({ ...d, index }), ...d, severity: "high", where: `live line ${red.line}`, what: red.what, line: red.line, raw: "holds", fixed: false });
@@ -614,7 +619,7 @@ function* gateRounds(r, line) {
 }
 function* checks(r, line, nodes, pass) {
   const dispatched = nodes.flatMap((node) => dispatches(node, r.repos, r.triage, r.liveDue).map((d) => ({ node, ...d })));
-  const stands = (node) => (answer2) => node !== "prove" || holds(answer2.content, r.content) || r.wordOn(answer2.content) !== null;
+  const stands = (node) => (answer2) => node === "prove" ? holds(answer2.content, r.content) || r.wordOn(answer2.content) !== null : node === "live" ? r.input.live.every((l) => r.ranOn(answer2, l.id)) : true;
   const answers = yield* r.all(line, dispatched.map((d) => (sub) => r.ask(sub, "check", { ...d, pass }, (label) => check(r.input, label, d.node, d.repo, r.plan), "Check", stands(d.node))), "the checks");
   const proof = answers[dispatched.findIndex((d) => d.node === "prove")];
   if (proof?.content && !holds(proof.content, r.content)) taken(r, r.wordOn(proof.content));
@@ -643,7 +648,7 @@ function* recheck2(r, line, node, round, handed2) {
   return new Set(answers.flatMap((a) => (a.answers ?? []).filter((x) => {
     if (!ids.has(x.id)) return false;
     const lineOf = r.byId(x.id)?.line;
-    return a.lines && lineOf !== void 0 ? a.lines[lineOf] === "green" : x.status === "fixed";
+    return a.runs && lineOf !== void 0 ? r.ranOn(a, lineOf) && a.runs[lineOf].state === "green" : x.status === "fixed";
   }).map((x) => x.id)));
 }
 function* fixRounds(r, line) {
