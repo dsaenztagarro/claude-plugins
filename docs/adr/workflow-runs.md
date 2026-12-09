@@ -274,6 +274,7 @@ The status is what two pipelines are compared on: each node with its wall-clock,
 
 ## Left open
 
+- **Two starts of one run at once.** Nothing refuses a second start while one runs: both carry the one launch id and ask the same steps, so two agents can edit one worktree. A start's end is seen by the hooks only at the Stop that ends the session's turn after the workflow's notification, when the task has left `background_tasks`, which is later than the session's next start in that same turn, so a refusal keyed to it would refuse an honest start. Two live sessions on one run are a person's to avoid. Reopens when a hook marks a workflow's end as it happens.
 - **Handing a start its answers in a file.** The workflow reads no file, so the answers would reach the flow through an agent whose word the record would then take. Reopens when a start passes 64 KB and the Workflow runtime can read a file the record names.
 - **A run driven by an outside engine, fixing an open pull request's red build and review threads, gate extensions a repository owns with their credentials, proof pictures, performance and accessibility checks.** Each reopens when a ticket needs it.
 - **Proving a new test red on the base in the gate.** It needs a per-framework way to run one test; reopens when a contract can declare one.
