@@ -10,10 +10,10 @@ import { execFileSync } from 'node:child_process';
 import type { Origin } from './git.mts';
 import { DEFAULT_FIX_ROUNDS, DRIVES, RUNS, type Kind } from './model.mts';
 
-export const RECORD_FORMAT = 3;
+export const RECORD_FORMAT = 4;
 
 /** The relay version that finishes a pass written in each earlier format. */
-const FINISHED_BY: Record<number, string> = { 1: '0.1.0', 2: '0.2.0' };
+const FINISHED_BY: Record<number, string> = { 1: '0.1.0', 2: '0.2.0', 3: '0.3.0' };
 
 export type Event = { at: string; event: string } & Record<string, any>;
 
@@ -63,7 +63,6 @@ export function checkRepoName(name: string): void {
 export interface Start {
   kind: Kind;
   rounds?: number;
-  straight?: boolean;
   /** Per repository, the checkout its worktree is cut from. */
   sources?: Record<string, string>;
   /** The drive this run is a ticket of; a person's run has none. */
@@ -152,9 +151,9 @@ export class RunRecord {
     return { base, wrote, kept };
   }
 
-  get terms(): { kind: Kind; rounds: number; straight: boolean } {
+  get terms(): { kind: Kind; rounds: number } {
     const start = this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')!;
-    return { kind: start.kind, rounds: start.rounds, straight: start.straight === true };
+    return { kind: start.kind, rounds: start.rounds };
   }
 
   /** Per repository, the checkout its worktree is cut from, as the pass's start recorded it. */
@@ -264,7 +263,7 @@ const folderOf = (key: string) => key.replace(/[\\/]/g, '-');
 // A drive's record: `record.jsonl` in `.relay/drives/<roadmap>/` below the same folder as the runs, facts only and
 // appended only, in a format of its own. It also owns the drive's bare clones, the detached worktrees an epic's
 // live checks run in, and the results of those runs.
-export const DRIVE_FORMAT = 1;
+export const DRIVE_FORMAT = 2;
 
 export interface DriveLayout {
   record: string;
@@ -420,7 +419,7 @@ export function start(cwd: string, key: string, terms: Start): RunRecord {
   [...Object.keys(terms.sources ?? {}), ...Object.keys(terms.baseBranches ?? {})].forEach(checkRepoName);
   const base = root(cwd) ?? toplevel(cwd);
   const folder = path.join(base, RUNS, folderOf(key));
-  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true, sources: terms.sources ?? {}, drive: terms.drive ?? null, baseBranches: terms.baseBranches ?? {} };
+  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, sources: terms.sources ?? {}, drive: terms.drive ?? null, baseBranches: terms.baseBranches ?? {} };
   const existing = fs.existsSync(layout(folder).record) ? readable(folder) : null;
   if (existing && existing.ended() === null && existing.last('cloned') === undefined) {
     existing.append('carried', stated);

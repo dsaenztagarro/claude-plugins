@@ -1,44 +1,33 @@
-// The one reading of a pass. The record holds facts: what was printed and
-// started, what each agent answered, each gate round and each live run. Every
-// judgement about the run is derived here, when it is read, and every reader
-// asks this view rather than folding the events itself.
+// The one reading of a pass. The record holds facts: the run's launch, each
+// workflow start, what each agent answered, each gate round and live run, and
+// what a person answered. Every judgement about the run is derived here, when
+// it is read, and every reader asks this view rather than folding the events
+// itself.
 //
-// Two readers that each fold the events will one day disagree about where the
-// run is, and a judgement written down when it was made goes stale as soon as
-// a later fact changes it. Both are kept out by having one place that reads.
-// What each judgement is, the rules under rules/ say; the view hands them the
-// facts.
+// Where the run stands is never folded here: the view hands the answers that
+// stand to the run's own flow, the one the workflow runs, with a driver that
+// starts no agent, and reads off where it ended and what it found on the way.
+// An answer stands when it comes from the agent type its label names, in the
+// shape the answer contract gives its kind; what an agent could misreport is
+// taken from the record instead: a gate round's result from the gate's own
+// file, a live line's state from its recorded run.
 import fs from 'node:fs';
-import { CHECK_NODES, isCheckNode, type Checkpoint, type Kind, type Leg } from './model.mts';
-import { labelOf } from './labels.mts';
+import type { Handed, Input } from '../../workflows/src/args.mts';
+import { flow, type Finding, type Plan, type Progress } from '../../workflows/src/flow.mts';
+import { replay } from '../../workflows/src/runtime.mts';
+import { SCHEMAS, conforms } from './answer-contract.mts';
+import { agentTypeOf, parseLabel } from './labels.mts';
+import { CHECK_NODES, NODE_RECHECKER, PLUGIN, isCheckNode, type Checkpoint, type Kind } from './model.mts';
 import { liveFile, roundFile, type Event, type Repo, type RunRecord } from './record.mts';
 import { fixable as isFixable } from './rules/blocking.mts';
-import { checkpointAfter } from './rules/checkpoint.mts';
-import { dispatches, triageOf, type Triage } from './rules/triage.mts';
-import { complete as legComplete, gateRemains, remainingNodes, remainingOf, triageFor, type Remaining as RemainingOf } from './rules/remaining.mts';
-import { holds } from './rules/proof.mts';
 import { redOnChange } from './rules/fault.mts';
-import { lineState, type Fault, type LineState, type LiveLine, type LiveRun } from './rules/live.mts';
-import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type LastRound, type RoundFacts } from './rules/rounds.mts';
+import { describeRed, lineState, type Fault, type LineState, type LiveLine, type LiveRun } from './rules/live.mts';
+import { GATE_LOOP, NO_ROUND, gateMayFix, nodeMayFix, stopOf, type LastRound, type RoundFacts } from './rules/rounds.mts';
+import { notNeeded, triageOf } from './rules/triage.mts';
 
-export { remainingNodes };
+export type { Finding, Progress };
 
 export type State = 'open' | 'waiting' | 'finished' | 'closed' | 'abandoned';
-
-export interface Finding {
-  id: string; place: string; node: string; agent: string; repo: string; severity: string; where: string; what: string;
-  /** The launch whose check reported it. */
-  launch?: string;
-  open: boolean;
-  /** The verifier's answer, when it gave one. */
-  verdict?: 'holds' | 'refuted' | 'needs-design';
-  question?: string;
-  /** What the developer or the decider decided of the question; the finding then stands as upheld, and the fixer is handed it. */
-  decision?: string;
-  dismissed?: string;
-  /** The live line it was raised for, when it came from the live node. */
-  line?: string;
-}
 
 /** What the live node reads of the pass: the lines the record took from the brief, and where each stands on the code as the gate last ran it. */
 export interface Live {
@@ -70,43 +59,27 @@ export interface GateRound {
   changed?: Record<string, string[]>; tests?: Record<string, string[]>;
 }
 
-/**
- * A fix round, and whether the content moved in it: read from the first gate round after the fixer answered, the
- * round that ran on its work. Null while no round has followed: not known yet, which is not the same as nothing.
- */
-export interface FixRound { node: string; round: number; moved: boolean | null }
-
-/** What remains of a build leg, as rules/remaining.mts reads it. */
-export type Remaining = RemainingOf<Finding>;
-
-/** The latest launch, and where in the pass it was printed. */
-export interface Launch {
-  event: Event;
-  /** Where in the pass it was printed: what comes before belongs to an earlier launch. */
-  since: number;
-  ingested: boolean;
-  started: Event | null;
-}
-
-export interface LaunchTimes { id: string; leg: Leg; printed: string; started: string | null; ingested: string | null }
+/** The run's one launch: the terms its first `args` fixed, and the workflow's latest start under its id. */
+export interface Launch { id: string; nodes: string[]; rounds: number; started: Event | null }
 
 export interface View {
   key: string;
-  terms: { kind: Kind; rounds: number; straight: boolean };
+  terms: { kind: Kind; rounds: number };
+  /** Whether the latest start of the workflow ran without stopping for a person. */
+  straight: boolean;
   repos: Repo[];
   ended: 'closed' | 'abandoned' | null;
-  plan: { summary: string; steps: unknown[]; why?: string } | null;
-  /** What remains of the build leg. */
-  remaining: Remaining;
+  plan: Plan | null;
   live: Live;
   launch: Launch | null;
-  /** Every launch of the pass, in order, with when it was printed, started and ingested. */
-  launches: LaunchTimes[];
-  /** Why the latest plan was refused at ingest, while no plan has been taken since; null otherwise. */
+  /** Where the run's flow ends over the answers that stand, and what it found on the way. */
+  progress: Progress;
+  /** Each answer of the launch that does not stand, with why. */
+  refused: string[];
+  /** Why the latest plan was refused, while the run waits for a note on it; null otherwise. */
   planRefusal: string[] | null;
   /** The latest gate round of the pass, whoever ran it, or null. */
   latest: GateRound | null;
-  fixRounds: FixRound[];
   findings: Finding[];
   /** The low findings, kept for the pull request's Notes. */
   noteFindings: { node: string; where: string; what: string }[];
@@ -118,12 +91,10 @@ export interface View {
   committed: { repo: string; branch: string; commit: string; content: string }[];
   /** Each repository's latest published pull request, the one commit publish wrote, and the content it holds. */
   published: { repo: string; url: string; commit: string; content: string; draft: boolean }[];
-  /** The refused plan was answered: a note at the plan checkpoint came after the refusal. */
-  planAnswered: boolean;
-  /** What the developer said at each checkpoint. */
+  /** What the developer said at each checkpoint the flow read. */
   developerNotes: Record<Checkpoint, string[]>;
-  finished(node: string): boolean;
-  complete(leg: Leg): boolean;
+  /** Each node's wall-clock in seconds, in the order the flow first took a step of it. */
+  wallClock: { node: string; seconds: number }[];
   rounds(node: string): number;
   open(node?: string): Finding[];
   /** The open findings a fixer may take: the verifier upheld each, or the question it sent back was decided. */
@@ -142,12 +113,12 @@ export interface View {
   roundFacts(loop: string): RoundFacts;
   /** Why a loop with something still open stopped, or null. */
   stop(loop: string): 'limit' | 'no-progress' | null;
-  /** Which checks the change needs, from the latest gate round; undefined while every check is needed. */
-  triage: Triage | undefined;
-  nextLeg: Leg | null;
   waitingAt: Checkpoint | null;
-  checkpointDue: Checkpoint | null;
   state: State;
+  /** What a start of the flow is handed: the run's terms and the answers that stand, in the record's order. */
+  input(scripts: string, straight: boolean): Input;
+  /** Where the flow ends over the same answers for a start that is straight or not. */
+  progressFor(straight: boolean): Progress;
 }
 
 /** The gate's own result for a round, or null when it wrote none. */
@@ -168,11 +139,15 @@ export function liveResult(record: RunRecord, n: number): LiveRun | null {
   }
 }
 
+/** The checking nodes a run has: `live` only when its design has live checks. */
+export const nodesOf = (lines: readonly LiveLine[]): string[] => CHECK_NODES.filter((node) => node !== 'live' || lines.length > 0);
+
+const without = ({ label: _label, launch: _launch, ...rest }: Record<string, any>) => rest;
+
 export function view(record: RunRecord): View {
   const pass = record.pass();
   const of = (event: string) => pass.filter((e) => e.event === event);
   const last = (event: string, where: (e: Event) => boolean = () => true) => pass.findLast((e) => e.event === event && where(e));
-  const at = (e: Event | undefined) => (e ? pass.indexOf(e) : -1);
   const terms = record.terms;
   const repos = record.repos();
 
@@ -183,172 +158,144 @@ export function view(record: RunRecord): View {
   });
   const lastRan = ran.at(-1);
   const latest = lastRan ? rounds.find((r) => r.at === lastRan.index) ?? null : null;
+  /** The latest round the gate wrote a result for, among those recorded before `at`. */
+  const roundBefore = (at: number) => rounds.findLast((r) => r.at < at) ?? null;
 
   const liveFact = last('live-lines');
   const liveLines: LiveLine[] = liveFact?.lines ?? [];
-  const liveRan = Object.fromEntries(liveLines.map((l) => [l.id, of('live-ran').findLast((e) => e.line === l.id)]));
-  const liveRuns = Object.fromEntries(liveLines.map((l) => [l.id, liveRan[l.id] ? liveResult(record, liveRan[l.id]!.n) : null]));
-  const liveState = Object.fromEntries(liveLines.map((l) => [l.id, lineState(l, liveRuns[l.id]!, liveRan[l.id]?.contents ?? null, latest?.contents ?? null)]));
+  /** Each line's latest run before `at`, and where it stands on the content of the latest round before `at`. */
+  const liveAt = (at: number) => Object.fromEntries(liveLines.map((l) => {
+    const made = pass.findLast((e, index) => index < at && e.event === 'live-ran' && e.line === l.id);
+    const result = made ? liveResult(record, made.n) : null;
+    return [l.id, { made, result, state: lineState(l, result, made?.contents ?? null, roundBefore(at)?.contents ?? null) }];
+  }));
+  const now = liveAt(pass.length);
+  const liveState = Object.fromEntries(liveLines.map((l) => [l.id, now[l.id]!.state]));
   const approved = last('live-approved');
   const live: Live = {
     recorded: liveFact !== undefined, lines: liveLines,
-    approval: approved ? { digest: approved.digest, by: approved.by, lines: approved.lines ?? {} } : null, openPoints: liveFact?.open ?? [], state: liveState, runs: liveRuns,
+    approval: approved ? { digest: approved.digest, by: approved.by, lines: approved.lines ?? {} } : null, openPoints: liveFact?.open ?? [], state: liveState,
+    runs: Object.fromEntries(liveLines.map((l) => [l.id, now[l.id]!.result])),
     red: liveLines.filter((l) => liveState[l.id] === 'red'),
-    environment: liveLines.filter((l) => liveState[l.id] === 'environment').map((line) => ({ line, fault: liveRuns[line.id]!.fault! })),
+    environment: liveLines.filter((l) => liveState[l.id] === 'environment').map((line) => ({ line, fault: now[line.id]!.result!.fault! })),
     settled: liveLines.every((l) => liveState[l.id] !== 'none'),
   };
 
-  const fixRounds: FixRound[] = of('fix-round').map((e) => {
-    const answered = pass.findLastIndex((a) => a.event === 'answer' && a.output?.label === labelOf('fix', { node: e.node, round: e.round }));
-    const after = answered < 0 ? undefined : rounds.find((r) => r.at > answered);
-    return { node: e.node, round: e.round, moved: after ? after.moved : null };
-  });
-  const fixMoved = (node: string, round: number) => fixRounds.find((f) => f.node === node && f.round === round)?.moved === true;
+  const launchEvent = last('launch');
+  const launch: Launch | null = launchEvent
+    ? { id: launchEvent.id, nodes: launchEvent.nodes, rounds: launchEvent.rounds, started: last('workflow-started', (e) => e.args?.launch === launchEvent.id) ?? null }
+    : null;
+  const straight = launch?.started?.args?.straight === true;
 
-  const verdicts = new Map(of('verdict').map((e) => [e.id as string, e]));
-  const rechecks = of('recheck');
-  const fixed = new Set(rechecks.filter((e) => e.status === 'fixed' && fixMoved(e.node, e.round)).map((e) => e.id as string));
-  const dismissed = new Map(of('dismissed').map((e) => [e.id as string, e.why as string]));
-  const decided = new Map(of('decided').map((e) => [e.id as string, e.decision as string]));
-  const findings: Finding[] = of('finding').map((e) => {
-    const verdict = verdicts.get(e.id);
-    const open = !fixed.has(e.id) && !dismissed.has(e.id) && verdict?.verdict !== 'refuted';
-    // A decision answers the question the verifier sent back, so the finding stands as upheld.
-    const decision = verdict?.verdict === 'needs-design' ? decided.get(e.id) : undefined;
-    const upheld = decision === undefined ? verdict?.verdict : 'holds';
-    return {
-      id: e.id, place: e.place, ...(e.launch ? { launch: e.launch } : {}), node: e.node, agent: e.agent, repo: e.repo, severity: e.severity, where: e.where, what: e.what, open,
-      ...(upheld ? { verdict: upheld } : {}),
-      ...(decision === undefined ? {} : { decision }),
-      ...(open && upheld === 'needs-design' ? { question: verdict!.question as string } : {}),
-      ...(dismissed.has(e.id) ? { dismissed: dismissed.get(e.id) } : {}),
-      ...(e.line ? { line: e.line as string } : {}),
-    };
+  // The answers that stand, and the person's, in the order the record holds them; `where` is each one's place in the pass.
+  const handed: Handed[] = [];
+  const where: number[] = [];
+  const refused: string[] = [];
+  const claimed = new Set<number>();
+  const take = (h: Handed, at: number) => {
+    handed.push(h);
+    where.push(at);
+  };
+  pass.forEach((e, at) => {
+    if (e.event === 'developer-note') return take({ person: 'note', checkpoint: e.checkpoint, text: e.text }, at);
+    if (e.event === 'approved') return take({ person: 'approved', checkpoint: e.checkpoint }, at);
+    if (e.event === 'dismissed') return take({ person: 'dismissed', id: e.id, why: e.why }, at);
+    if (e.event === 'decided') return take({ person: 'decided', id: e.id, decision: e.decision }, at);
+    if (e.event !== 'answer' || !launch || e.output?.launch !== launch.id) return;
+    const text = String(e.output?.label ?? '');
+    const label = parseLabel(text);
+    if (!label) return void refused.push(`${text || 'an answer with no label'}: no label of this run`);
+    if (e.agentType !== agentTypeOf(label)) return void refused.push(`${text}: answered by ${e.agentType}, not ${agentTypeOf(label)}`);
+    if (label.kind === 'recheck') {
+      const node = label.parts.node!;
+      const due = isCheckNode(node) ? `${PLUGIN}:${NODE_RECHECKER[node]}` : null;
+      if (e.agentType !== due) return void refused.push(`${text}: ${node} is rechecked by ${due ?? 'no agent'}, not ${e.agentType}`);
+    }
+    const wrong = conforms(SCHEMAS[label.kind], e.output);
+    if (wrong) return void refused.push(`${text}: ${wrong}`);
+    const answer = without(e.output);
+    if (label.kind === 'gate') {
+      // A gate round's result is the gate's own file: the round it ran just before this answer, which no other answer claimed.
+      const round = roundBefore(at);
+      if (!round || claimed.has(round.at)) return void refused.push(`${text}: the gate wrote no round for it`);
+      claimed.add(round.at);
+      return take({ label: text, answer: { green: round.green, moved: round.moved, fixable: redOnChange(round), notNeeded: notNeeded(triageOf(round)), contents: round.contents } }, at);
+    }
+    if (label.kind === 'check' && label.parts.node === 'live') {
+      // A live finding is what a recorded run shows, never what the agent says of it; it stands once every line has a run on the content the gate last ran on.
+      const states = liveAt(at);
+      if (liveLines.some((l) => states[l.id]!.state === 'none')) return void refused.push(`${text}: a live line has no run on the content the gate last ran on`);
+      const red = liveLines.filter((l) => states[l.id]!.state === 'red').map((l) => ({ line: l.id, what: describeRed(l, states[l.id]!.result!, states[l.id]!.made!.n) }));
+      return take({ label: text, answer: { red, ...(e.content ? { content: e.content } : {}) } }, at);
+    }
+    if (label.kind === 'recheck' && label.parts.node === 'live') {
+      const states = liveAt(at);
+      return take({ label: text, answer: { answers: answer.answers, lines: Object.fromEntries(liveLines.map((l) => [l.id, states[l.id]!.state])) } }, at);
+    }
+    take({ label: text, answer: { ...answer, ...(e.content ? { content: e.content } : {}) } }, at);
   });
+
+  const after = rounds.filter((round) => round.at > Math.max(-1, ...claimed)).at(-1);
+  const outside = after ? { green: after.green, moved: after.moved, fixable: redOnChange(after), notNeeded: notNeeded(triageOf(after)), contents: after.contents } : null;
+  const input = (scripts: string, start: boolean): Input => ({
+    key: record.key, launch: launch?.id ?? '-', kind: terms.kind, rounds: launch?.rounds ?? terms.rounds, nodes: launch?.nodes ?? nodesOf(liveLines),
+    straight: start, drive: record.drive !== null, folder: record.folder, scripts, repos,
+    paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws }, live: liveLines, handed: [...handed], outside,
+  });
+  const progressFor = (start: boolean) => replay(flow(input('-', start)));
+  const progress = progressFor(straight);
+
+  const findings = progress.findings;
   const openOf = (node?: string) => findings.filter((f) => f.open && (node === undefined || f.node === node));
   const fixable = (node?: string) => findings.filter((f) => isFixable(f) && (node === undefined || f.node === node));
   const questions = findings.filter((f) => f.open && f.verdict === 'needs-design');
-  const roundsOf = (node: string) => fixRounds.filter((f) => f.node === node).length;
-
-  // Each loop's last round, folded in the order the rounds ran.
-  let lastRounds: Record<string, LastRound> = {};
-  for (const f of fixRounds) {
-    lastRounds = afterMoved(lastRounds, f.node, f.moved);
-    if (f.node === GATE_LOOP) continue;
-    const answered = rechecks.filter((e) => e.node === f.node && e.round === f.round);
-    const progress = progressOf({ moved: f.moved, answered: answered.length > 0, fixed: answered.some((e) => e.status === 'fixed') });
-    lastRounds = { ...lastRounds, [f.node]: { ...lastRounds[f.node]!, progress } };
-  }
+  const spent = progress.rounds;
+  const roundsOf = (loop: string) => spent[loop] ?? 0;
+  const lastRounds = progress.last;
   const roundFacts = (loop: string): RoundFacts => ({ spent: roundsOf(loop), ...(lastRounds[loop] ?? NO_ROUND) });
-
-  const planned = last('plan');
-  const plan = planned?.plan ?? null;
-  const done = new Set(of('step-done').map((e) => e.step));
-  /** Where the answer an event was ingested from arrived: a gate round or a check is about the code as it was then. */
-  const answeredAt = (label: string, ingested: Event) =>
-    pass.findLastIndex((a, index) => index < at(ingested) && a.event === 'answer' && a.output?.label === label);
-  // A gate round or a check counts for the change only after the last step of it arrived.
-  const changed = Math.max(-1, ...of('step-done').map((e) => answeredAt(labelOf('implement', { step: e.step, agent: e.agent, repo: e.repo }), e)));
-  const answeredChecks = of('checked').filter((e) => {
-    const answered = answeredAt(labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }), e);
-    return answered > changed && !(e.node === 'live' && !live.settled);
-  });
-  // A proof counts only on the content the gate last ran on; one on any other content, or on none recorded, is taken again.
-  const checked = answeredChecks.filter((e) => e.node !== 'prove' || holds(e.content, latest?.contents));
-  const steps: number[] = plan ? plan.steps.map((_: unknown, i: number) => i).filter((i: number) => !done.has(i)) : [];
-  const implemented = plan !== null && plan.steps.length > 0 && steps.length === 0;
-  const gated = implemented && rounds.some((r) => r.at > changed);
-  const triage = triageFor(gateRemains(steps, gated), triageOf(latest));
-  const repoNames = repos.map((r) => r.name);
-  const finished = (node: string): boolean => {
-    if (node === 'clone') return last('cloned') !== undefined;
-    if (node === 'plan') return plan !== null;
-    if (node === 'implement') return implemented;
-    if (node === 'verify') return gated;
-    if (isCheckNode(node)) return dispatches(node, repoNames, triage, liveLines.length > 0).every((d) => checked.some((e) => e.node === node && e.agent === d.agent && e.repo === d.repo));
-    return false;
-  };
-  const remainingAfter = (answered: Event[]) => remainingOf({
-    steps,
-    gatedSinceChange: gated,
-    needed: CHECK_NODES.flatMap((node) => dispatches(node, repoNames, triage, liveLines.length > 0).map((d) => labelOf('check', { node, ...d }))),
-    answered: new Set(answered.map((e) => labelOf('check', { node: e.node, agent: e.agent, repo: e.repo }))),
-    findings,
-  });
-  const remaining = remainingAfter(checked);
-  const complete = (leg: Leg) => legComplete(leg, plan !== null, remaining);
-  /** The build leg lacks only a proof taken on other content: a fix leg due first ends by proving again. */
-  const lacksOnlyTheProof = !complete('build') && legComplete('build', plan !== null, remainingAfter(answeredChecks));
-
   const red = redOnChange(latest);
   const gateToFix = latest !== null && gateMayFix(red, roundFacts(GATE_LOOP), terms.rounds);
   const nodesToFix = CHECK_NODES.filter((node) => nodeMayFix(fixable(node).length > 0, roundFacts(node), terms.rounds));
   const stop = (loop: string) => stopOf(loop === GATE_LOOP ? red : fixable(loop).length > 0, roundFacts(loop), terms.rounds);
-  const replan = at(last('developer-note', (e) => e.checkpoint === 'plan')) > at(planned);
-  const fixDue = gateToFix || nodesToFix.length > 0;
-  const nextLeg: Leg | null = !planned || replan ? 'plan' : fixDue && lacksOnlyTheProof ? 'fix' : !complete('build') ? 'build' : fixDue ? 'fix' : null;
 
-  const printed = last('launch');
-  const since = at(printed);
-  const after = (e: Event) => at(e) > since;
-  const launch: Launch | null = printed
-    ? {
-      event: printed,
-      since,
-      ingested: of('ingested').some((e) => e.launch === printed.id && after(e)),
-      started: last('workflow-started', (e) => e.args?.launch === printed.id && after(e)) ?? null,
+  // A node's wall-clock: the union of its steps' spans, each from the answer before it on its line, or the start that asked it, to its own.
+  const time = (at: number) => Date.parse(pass[at]!.at);
+  const startedBefore = (at: number) => pass.findLast((e, index) => index < at && e.event === 'workflow-started' && e.args?.launch === launch?.id);
+  const spans = new Map<string, [number, number][]>();
+  for (const step of progress.steps) {
+    if (step.at === null) continue;
+    const at = where[step.at]!;
+    const from = Math.max(step.after === null ? -Infinity : time(where[step.after]!), startedBefore(at) ? Date.parse(startedBefore(at)!.at) : -Infinity);
+    const end = time(at);
+    spans.set(step.node, [...(spans.get(step.node) ?? []), [Number.isFinite(from) ? Math.min(from, end) : end, end]]);
+  }
+  const wallClock = [...spans.entries()].map(([node, list]) => {
+    let total = 0;
+    let reach = -Infinity;
+    for (const [from, to] of list.sort((a, b) => a[0] - b[0])) {
+      const start = Math.max(from, reach);
+      if (to > start) total += to - start;
+      reach = Math.max(reach, to);
     }
-    : null;
-
-  const launches: LaunchTimes[] = of('launch').map((e) => {
-    const later = (event: string, where: (x: Event) => boolean) => pass.find((x, index) => index > at(e) && x.event === event && where(x))?.at ?? null;
-    return {
-      id: e.id, leg: e.leg, printed: e.at,
-      started: later('workflow-started', (x) => x.args?.launch === e.id),
-      ingested: later('ingested', (x) => x.launch === e.id),
-    };
+    return { node, seconds: Math.round(total / 1000) };
   });
 
-  const refusedPlan = last('plan-refused');
-  const planRefusal: string[] | null = refusedPlan && at(refusedPlan) > at(planned) ? refusedPlan.problems : null;
-
-  // A launch is what leaves a checkpoint.
-  const leftBy = pass.findLast((e) => e.event === 'checkpoint' || e.event === 'launch');
-  const waitingAt: Checkpoint | null = leftBy?.event === 'checkpoint' ? leftBy.checkpoint : null;
-
-  let checkpointDue: Checkpoint | null = null;
-  const taken = (due: Checkpoint) => pass.slice(at(launch!.event)).some((e) => e.event === 'checkpoint' && e.checkpoint === due);
-  // A refused plan waits for the developer even on a straight run: launched again, it would be refused again.
-  if (launch?.ingested && planRefusal && refusedPlan!.launch === launch.event.id) {
-    checkpointDue = taken('plan') ? null : 'plan';
-  } else if (launch?.ingested && complete(launch.event.leg)) {
-    const due = checkpointAfter({ leg: launch.event.leg, straight: terms.straight, drive: record.drive !== null, questions: questions.length > 0, nextLeg });
-    checkpointDue = due && !taken(due) ? due : null;
-  }
-
   const ended = record.ended();
-  let state: State;
-  if (ended) state = ended;
-  // A checkpoint with nothing left to launch is over: every finding it showed was dismissed.
-  else if (waitingAt && nextLeg !== null) state = 'waiting';
-  else if (launch && (!launch.ingested || !complete(launch.event.leg))) state = 'open';
-  else state = planned && nextLeg === null && checkpointDue === null ? 'finished' : 'open';
-
-  const planAnswered = refusedPlan !== undefined && planRefusal !== null && pass.some((e, index) => index > at(refusedPlan) && e.event === 'developer-note' && e.checkpoint === 'plan');
-  const developerNotes = { plan: [] as string[], findings: [] as string[] };
-  for (const e of of('developer-note')) developerNotes[e.checkpoint as Checkpoint].push(e.text);
+  const state: State = ended ?? (progress.wait ? 'waiting' : progress.done ? 'finished' : 'open');
 
   // Per repository, what the latest publish did with it: published it, or left it out as holding no change.
   const outcomes = new Map(pass.filter((e) => e.event === 'published' || e.event === 'unchanged').map((e) => [e.repo as string, e]));
 
   return {
-    key: record.key, terms, repos, ended, plan, remaining, live, launch, launches, planRefusal, planAnswered, latest, fixRounds, findings,
-    noteFindings: of('note-finding').map((e) => ({ node: e.node, where: e.where, what: e.what })),
+    key: record.key, terms: { kind: terms.kind, rounds: launch?.rounds ?? terms.rounds }, straight, repos, ended, plan: progress.plan, live, launch, progress, refused,
+    planRefusal: progress.wait?.refusal ?? null, latest, findings,
+    noteFindings: progress.notes,
     unchanged: latest?.changed ? repos.filter((r) => latest.changed![r.name]?.length === 0).map((r) => r.name) : [],
     noChange: [...outcomes.entries()].filter(([, e]) => e.event === 'unchanged').map(([repo]) => repo),
     committed: of('committed').map((e) => ({ repo: e.repo as string, branch: e.branch as string, commit: e.commit as string, content: e.content as string })),
     published: [...outcomes.values()].filter((e) => e.event === 'published').map((e) => ({ repo: e.repo as string, url: e.url as string, commit: e.commit as string, content: e.content as string, draft: e.draft === true })),
-    developerNotes, finished, complete, rounds: roundsOf, open: openOf, fixable, questions, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop, triage,
-    nextLeg, waitingAt, checkpointDue, state,
+    developerNotes: progress.developerNotes, wallClock,
+    rounds: roundsOf, open: openOf, fixable, questions, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop,
+    waitingAt: progress.wait?.checkpoint ?? null, state, input, progressFor,
   };
 }

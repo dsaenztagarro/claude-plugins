@@ -19,7 +19,7 @@ It never merges by hand, never signs a design off, and never posts a decision po
 ## 0. A drive already started
 
 `drive.mts next '<roadmap>'` names what is due; when it answers, the drive exists, and the session carries on from §2 and never starts it again.
-A session that died mid-leg finds `ingest` or `launch` named: do what it says.
+A session that died while a drive-nodes workflow ran finds `ingest` or `launch` named: do what it says; a start that stopped is started again with what `drive.mts args` prints, which hands it the answers its launch already holds.
 A session that died in a ticket's run start, between `worktrees` and the brief or the approval, finds the run's `next` and `args` naming the brief and the approval that are missing: it resumes there, with §3's steps 3 and 4, and never starts the run again.
 
 ## 1. Intake
@@ -38,7 +38,7 @@ Run `drive.mts next '<roadmap>'` and do what it names, until it says the roadmap
 | `next` names | the session does |
 |---|---|
 | `sync` | `drive.mts sync '<roadmap>'` |
-| `launch`, `ingest`, `clarify`, `decide`, `design`, `audit`, `navigate`, `review` | a leg, below |
+| `launch`, `ingest`, `clarify`, `decide`, `design`, `audit`, `navigate`, `review` | the drive's agents, below |
 | `post` | `drive.mts design-body '<roadmap>' '<ticket>'` prints a tracker write: make it exactly, then `drive.mts posted '<roadmap>' '<ticket>'` |
 | `probe` | `drive.mts probe '<roadmap>' '<epic>'` |
 | `replan` | `drive.mts replan '<roadmap>'` prints each write: make each, then `drive.mts posted '<roadmap>' '<write id>' ['<new ticket>']` for each write, then `drive.mts sync '<roadmap>'`; design, probe and audit then run again |
@@ -49,14 +49,14 @@ Run `drive.mts next '<roadmap>'` and do what it names, until it says the roadmap
 | `stop` | `drive.mts stop '<roadmap>' '<why>'` with the reason `next` prints, then §5 |
 | `end` | `drive.mts end '<roadmap>' finished`, then §6 |
 
-A leg is run the same way each time:
+The drive's agents are run the same way each time:
 
-1. `drive.mts args '<roadmap>' <leg> ['<epic>']` prints the launch's arguments as JSON.
-2. Start the `Workflow` tool with `name: "relay:drive-nodes"` and `args` set to that JSON as an object, exactly as printed. Never edit them, never pass a script, never set `resumeFromRunId`.
+1. `drive.mts args '<roadmap>'` prints what the start is handed, as JSON: what the drive has for the agents it is at, and the answers the launch already holds.
+2. Start the `Workflow` tool with `name: "relay:drive-nodes"` and `args` set to that JSON as an object, as printed. Never pass a script, never set `resumeFromRunId`.
 3. The workflow runs in the background. Wait for its notification; a turn ended while it runs is a wait.
 4. `drive.mts ingest '<roadmap>'` takes the launch's answers into the record and prints what is next.
 
-After a `decide` leg, `drive.mts decisions-body '<roadmap>'` prints the write that keeps the decisions ticket current: make it.
+After the deciders, `drive.mts decisions-body '<roadmap>'` prints the write that keeps the decisions ticket current: make it.
 A refusal from a script is followed, never worked around: it names the step that is due.
 A tracker write the drive prints is made with the printed command and nothing else; `drive.mts posted` reads the tracker back before it records anything.
 
@@ -69,9 +69,9 @@ A tracker write the drive prints is made with the printed command and nothing el
 3. The brief: `item.mts resolve --for build --drive '<roadmap>' '<ticket>' --brief <run folder>/brief.md`, the run folder being the one `start` printed. An autonomous design resolves only here, while the drive is open and building that ticket.
 4. `drive.mts approve '<roadmap>' '<ticket>'`, when the drive posted live lines for the ticket. A run that refuses to launch for want of an approval names this command; `run-record.mts approve-live` is refused on a drive's run.
 
-At a checkpoint the run's `next` names, take it with `run-record.mts checkpoint '<ticket>' <stage>`, and then follow `drive.mts next '<roadmap>'`: a question the verifier sent back or a plan the record refused reaches the drive only once the checkpoint is taken, and its clarify and decide legs answer it. The session never stops for a person at a drive's checkpoint, and never runs `note`, `dismiss` or `decide`.
+When the run waits at a checkpoint, its `next` names `drive.mts next '<roadmap>'`: follow it, since a question the verifier sent back or a plan the record refused is a raw point the drive's clarify and decide agents answer. The session never stops for a person at a drive's checkpoint, and never runs `approve`, `note`, `dismiss` or `decide`.
 
-Then the run is conducted as `/relay:build` §4 to §6 say, under its "Under a drive" section: every leg, the publication and the close, with the run's own `run-record.mts next '<ticket>'` naming what is due.
+Then the run is conducted as `/relay:build` §4 to §6 say, under its "Under a drive" section: every start of the workflow, the publication and the close, with the run's own `run-record.mts next '<ticket>'` naming what is due.
 When the run is closed, `drive.mts next` names its merge.
 
 ## 4. The epic boundary

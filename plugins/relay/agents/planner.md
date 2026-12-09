@@ -1,6 +1,6 @@
 ---
 name: planner
-description: "Plans one relay run from its ticket's signed-off design: the steps, per repository and module, in the order they land, the tests first. Edits no code. Dispatched by relay's build-nodes workflow in its plan leg."
+description: "Plans one relay run from its ticket's signed-off design: the steps, per repository and module, in the order they land, the tests first. Edits no code. Dispatched by relay's build-nodes workflow."
 tools: Read, Grep, Glob, Bash
 model: opus
 ---

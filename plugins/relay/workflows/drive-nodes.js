@@ -1,11 +1,13 @@
 export const meta = {
   name: 'drive-nodes',
-  description: 'One leg of a relay drive: the designer for each ticket with no design, the clarifier over the raw points, the decider for each point, or the reviewer of an epic',
-  whenToUse: 'Started by the relay drive skill with exactly the arguments `drive.mts args <roadmap> <leg>` prints; never on its own',
+  description: 'A relay drive\'s agents over what the drive hands them: the designer for each ticket with no design, the clarifier over the raw points, the decider for each point, the auditor, the navigator or the reviewer of an epic',
+  whenToUse: 'Started by the relay drive skill with the arguments `drive.mts args <roadmap>` prints; never on its own',
   phases: [
     { title: 'Design' },
     { title: 'Clarify' },
     { title: 'Decide' },
+    { title: 'Audit' },
+    { title: 'Navigate' },
     { title: 'Review' },
   ],
 }
@@ -15,13 +17,6 @@ let __result;
 
 // ../../scripts/run/model.mts
 var PLUGIN = "relay";
-var CHECK_NODES = ["review", "judge", "prove", "live"];
-var ORDER = ["clone", "plan", "implement", "verify", ...CHECK_NODES, "publish"];
-var LEG_NODES = {
-  plan: ["plan"],
-  build: ["implement", "verify", ...CHECK_NODES],
-  fix: ["fix"]
-};
 var SEVERITIES = ["high", "medium", "low"];
 
 // ../../scripts/run/answer-contract.mts
@@ -58,7 +53,6 @@ var plan = answer({
 }, ["summary", "steps"]);
 var SCHEMAS = {
   plan,
-  replan: plan,
   implement: answer({ summary }),
   gate: answer({
     summary,
@@ -224,29 +218,24 @@ var auditOk = (a) => text2(a.epic) && text2(a.title) && texts(a.doneWhen) && eac
 var navigateOk = (n) => text2(n.epic) && text2(n.title) && text2(n.reason) && texts(n.crossed) && object(n.heads) && each(n.repos, (r) => text2(r.name) && text2(r.clone) && text2(r.branch)) && text2(n.plan) && each(n.designs, (t) => text2(t.id) && typeof t.brief === "string") && (n.decisions === null || object(n.decisions) && text2(n.decisions.id) && typeof n.decisions.brief === "string");
 var CHECKS = {
   launch: text2,
-  leg: (v) => DRIVE_KINDS.includes(v),
   roadmap: text2,
   folder: text2,
   scripts: text2,
-  tickets: (v, all) => each(v, (t) => text2(t.id) && text2(t.brief)) && (all.leg !== "design" || v.length > 0),
-  raw: (v, all) => each(v, (r) => text2(r.id) && text2(r.ticket) && text2(r.source) && text2(r.what) && texts(r.paths)) && (all.leg !== "clarify" || v.length > 0),
+  tickets: (v) => each(v, (t) => text2(t.id) && text2(t.brief)),
+  raw: (v) => each(v, (r) => text2(r.id) && text2(r.ticket) && text2(r.source) && text2(r.what) && texts(r.paths)),
   known: texts,
-  points: (v, all) => each(v, (p) => text2(p.id) && text2(p.question) && texts(p.tickets) && texts(p.paths) && text2(p.theme)) && (all.leg !== "decide" || v.length > 0),
-  audit: (v, all) => v === null ? all.leg !== "audit" : object(v) && auditOk(v),
-  navigate: (v, all) => v === null ? all.leg !== "navigate" : object(v) && navigateOk(v),
-  epic: (v, all) => v === null ? all.leg !== "review" : object(v) && text2(v.id) && object(v.heads) && each(v.repos, (r) => text2(r.name) && text2(r.clone) && text2(r.branch)) && each(v.tickets, (t) => text2(t.id) && typeof t.brief === "string")
+  points: (v) => each(v, (p) => text2(p.id) && text2(p.question) && texts(p.tickets) && texts(p.paths) && text2(p.theme)),
+  audit: (v) => v === null || object(v) && auditOk(v),
+  navigate: (v) => v === null || object(v) && navigateOk(v),
+  epic: (v) => v === null || object(v) && text2(v.id) && object(v.heads) && each(v.repos, (r) => text2(r.name) && text2(r.clone) && text2(r.branch)) && each(v.tickets, (t) => text2(t.id) && typeof t.brief === "string"),
+  handed: (v) => each(v, (h) => text2(h.label))
 };
 function validate(raw) {
-  if (!object(raw)) throw new Error("relay:drive-nodes is started with the arguments `drive.mts args <roadmap> <leg>` prints, and it was given none");
+  if (!object(raw)) throw new Error("relay:drive-nodes is started with the arguments `drive.mts args <roadmap>` prints, and it was given none");
   const missing = Object.keys(CHECKS).filter((key) => !(key in raw));
-  const unknown = Object.keys(raw).filter((key) => !(key in CHECKS));
-  const wrong = Object.entries(CHECKS).filter(([key, check]) => key in raw && !check(raw[key], raw)).map(([key]) => key);
-  const problems = [
-    ...missing.length ? [`missing ${missing.join(", ")}`] : [],
-    ...unknown.length ? [`unknown ${unknown.join(", ")}`] : [],
-    ...wrong.length ? [`not as the record prints ${wrong.join(", ")}`] : []
-  ];
-  if (problems.length) throw new Error(`relay:drive-nodes refused its arguments (${problems.join("; ")}): start it with exactly what \`drive.mts args\` prints`);
+  const wrong = Object.entries(CHECKS).filter(([key, check2]) => key in raw && !check2(raw[key])).map(([key]) => key);
+  const problems = [...missing.length ? [`missing ${missing.join(", ")}`] : [], ...wrong.length ? [`not as the record prints ${wrong.join(", ")}`] : []];
+  if (problems.length) throw new Error(`relay:drive-nodes refused its arguments (${problems.join("; ")}): start it with what \`drive.mts args\` prints`);
   return raw;
 }
 
@@ -305,58 +294,71 @@ ${list2(n.designs.map((t) => `${t.id}: ${t.brief}`))}`,
   );
 };
 
-// drive-legs.mts
+// runtime.mts
 var Stopped = class extends Error {
 };
-var PHASE = { design: "Design", clarify: "Clarify", decide: "Decide", review: "Review", audit: "Audit", navigate: "Navigate" };
-function pinned(kind, label, launch) {
-  const schema = DRIVE_SCHEMAS[kind];
-  return { ...schema, properties: { ...schema.properties, label: { type: "string", const: label }, launch: { type: "string", const: launch } } };
+async function conduct(flow2, rt, options) {
+  let given;
+  for (; ; ) {
+    const step = flow2.next(given);
+    if (step.done) return step.value;
+    given = "ask" in step.value ? await rt.agent(step.value.ask.prompt, options(step.value.ask)) : await rt.parallel(step.value.all.map((sub) => () => conduct(sub, rt, options)));
+  }
 }
-async function run(raw, rt) {
-  const args2 = validate(raw);
+
+// start.mts
+function pinned(schema, label, launch) {
+  const s = schema;
+  return { ...s, properties: { ...s.properties, label: { type: "string", const: label }, launch: { type: "string", const: launch } } };
+}
+
+// drive-flow.mts
+var PHASE = { design: "Design", clarify: "Clarify", decide: "Decide", review: "Review", audit: "Audit", navigate: "Navigate" };
+function* driveFlow(args2) {
+  const answered = new Set(args2.handed.map((h) => h.label));
   const asked = [];
-  const result = { launch: args2.launch, leg: args2.leg, asked };
-  const ask = async (kind, parts, prompt) => {
+  const next = [];
+  function* ask(kind, parts, prompt) {
     const label = driveLabel(kind, parts);
+    if (answered.has(label)) return true;
     asked.push(label);
-    const answer2 = await rt.agent(prompt(label), { label, phase: PHASE[kind], agentType: driveAgentOf(parseDriveLabel(label)), schema: pinned(kind, label, args2.launch) });
-    if (answer2 === null || answer2 === void 0) throw new Stopped(`${label} gave no answer`);
-    return answer2;
-  };
-  const all = async (thunks, what) => {
-    if ((await rt.parallel(thunks)).some((r) => r === null)) throw new Stopped(`${what} did not all finish`);
-  };
-  try {
-    switch (args2.leg) {
-      case "design":
-        await all(args2.tickets.map((t) => () => ask("design", { ticket: t.id }, (label) => design(args2, label, t))), "the designers");
-        break;
-      case "clarify":
-        await ask("clarify", {}, (label) => clarify(args2, label));
-        break;
-      case "decide":
-        await all(args2.points.map((p) => () => ask("decide", { point: p.id }, (label) => decide(args2, label, p))), "the deciders");
-        break;
-      case "review":
-        await ask("review", { epic: args2.epic.id }, (label) => review(args2, label));
-        break;
-      case "audit":
-        await ask("audit", { epic: args2.audit.epic }, (label) => audit(args2, label));
-        break;
-      case "navigate":
-        await ask("navigate", { epic: args2.navigate.epic }, (label) => navigate(args2, label));
-        break;
+    const answer2 = yield { ask: { label, kind, prompt: prompt(label), phase: PHASE[kind] } };
+    if (answer2 === null || answer2 === void 0) {
+      next.push(label);
+      throw new Stopped(`${label} gave no answer`);
     }
+    return answer2;
+  }
+  function* all(flows, what) {
+    const results = yield { all: flows };
+    if (results.some((r) => r === null)) throw new Stopped(`${what} did not all finish`);
+  }
+  try {
+    yield* all(args2.tickets.map((t) => ask("design", { ticket: t.id }, (label) => design(args2, label, t))), "the designers");
+    if (args2.raw.length) yield* ask("clarify", {}, (label) => clarify(args2, label));
+    yield* all(args2.points.map((p) => ask("decide", { point: p.id }, (label) => decide(args2, label, p))), "the deciders");
+    if (args2.audit) yield* ask("audit", { epic: args2.audit.epic }, (label) => audit(args2, label));
+    if (args2.navigate) yield* ask("navigate", { epic: args2.navigate.epic }, (label) => navigate(args2, label));
+    if (args2.epic) yield* ask("review", { epic: args2.epic.id }, (label) => review(args2, label));
+    return { launch: args2.launch, asked, done: true, next };
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
-    result.stopped = error.message;
-    rt.log(`stopped: ${error.message}`);
+    return { launch: args2.launch, asked, done: false, next };
   }
+}
+async function startDrive(raw, rt) {
+  const args2 = validate(raw);
+  const result = await conduct(driveFlow(args2), rt, (ask) => ({
+    label: ask.label,
+    phase: ask.phase,
+    agentType: driveAgentOf(parseDriveLabel(ask.label)),
+    schema: pinned(DRIVE_SCHEMAS[ask.kind], ask.label, args2.launch)
+  }));
+  if (!result.done) rt.log(`stopped: ${result.next.join(" ")} gave no answer`);
   return result;
 }
 
 // drive-nodes.mts
-__result = await run(args, { agent, parallel, log });
+__result = await startDrive(args, { agent, parallel, log });
 
 return __result;

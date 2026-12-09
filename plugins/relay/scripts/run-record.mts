@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 // The command line of a run's record. The session calls it to start a pass,
-// to print a launch's arguments, to take a launch's answers, to stop at a
-// checkpoint and to close; nothing else writes the record.
+// to print what a start of the workflow is handed, to give the developer's
+// answer where the run waits, and to close; the hooks write the answers, and
+// nothing else writes the record.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,9 +11,8 @@ import type { PlanStep } from './run/answer-contract.mts';
 import { notes, stillOpen } from './run/findings.mts';
 import { contents, diffOf } from './run/content.mts';
 import { GitFailure, defaultBranch, fetch, hooksOf, originOf } from './run/git.mts';
-import { ingest, type Workflow } from './run/ingest.mts';
-import { Refused, approveLive, args, checkpoint, closeProblems, decide, dismiss, next, note, state } from './run/lifecycle.mts';
-import { KINDS, PLUGIN, ROUNDS_CAP, WORKFLOW, shellWord, type Kind } from './run/model.mts';
+import { Refused, approve, approveLive, args, closeProblems, decide, dismiss, next, note, state } from './run/lifecycle.mts';
+import { KINDS, ROUNDS_CAP, shellWord, type Kind } from './run/model.mts';
 import { publish } from './run/publish.mts';
 import { FormatRefused, find, start, type Cut } from './run/record.mts';
 import { status } from './run/status.mts';
@@ -20,11 +20,11 @@ import { view } from './run/view.mts';
 import { cut, keepWork, restoreCommand } from './run/workspace.mts';
 
 const USAGE = `usage: run-record.mts <command> <key> ...
-  start <key> --kind story|bug [--rounds N] [--straight] [--drive <name>]
+  start <key> --kind story|bug [--rounds N] [--drive <name>]
         [--source <repo>=<checkout>]... [--base <repo>=<branch>]...
   worktrees <key> [--force]
-  args <key> | ingest <key>
-  checkpoint <key> plan|findings | note <key> <text> | dismiss <key> <id> <why>
+  args <key> [--straight]
+  approve <key> | note <key> <text> | dismiss <key> <id> <why>
   decide <key> <id> <decision> | approve-live <key> <digest>
   next <key> | state <key> | plan <key> | still-open <key> | notes <key> | status <key>
   diff <key> [<repo>] [--name-only]
@@ -33,7 +33,6 @@ const USAGE = `usage: run-record.mts <command> <key> ...
 `;
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
-const SHIPPED: Workflow = { name: `${PLUGIN}:${WORKFLOW}`, file: path.resolve(scripts, '..', 'workflows', `${WORKFLOW}.js`) };
 
 function option(rest: string[], name: string): string | undefined {
   const at = rest.indexOf(name);
@@ -52,7 +51,7 @@ function pairs(rest: string[], flag: string, cwd?: string): Record<string, strin
   return found;
 }
 
-export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): number {
+export function main(argv: string[], cwd = process.cwd()): number {
   const [command, key, ...rest] = argv;
   const out = (text: string) => process.stdout.write(`${text}\n`);
   const fail = (text: string, code = 1) => {
@@ -69,6 +68,7 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
       const kind = option(rest, '--kind');
       const rounds = option(rest, '--rounds');
       if (!kind || !(KINDS as readonly string[]).includes(kind)) return fail(`--kind is ${KINDS.join(' or ')}`, 2);
+      if (rest.includes('--straight')) return fail('--straight is each start\'s to say: pass it to `run-record.mts args`', 2);
       if (rounds !== undefined && !(Number.isInteger(Number(rounds)) && Number(rounds) >= 0 && Number(rounds) <= ROUNDS_CAP)) {
         return fail(`--rounds is a whole number from 0 to ${ROUNDS_CAP}`, 2);
       }
@@ -78,12 +78,12 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
       if (typeof baseBranches === 'string') return fail(baseBranches, 2);
       const drive = option(rest, '--drive');
       if (rest.includes('--drive') && !drive) return fail('--drive is the name of the drive', 2);
-      const record = start(cwd, key, { kind: kind as Kind, straight: rest.includes('--straight'), sources, baseBranches, ...(drive ? { drive } : {}), ...(rounds === undefined ? {} : { rounds: Number(rounds) }) });
+      const record = start(cwd, key, { kind: kind as Kind, sources, baseBranches, ...(drive ? { drive } : {}), ...(rounds === undefined ? {} : { rounds: Number(rounds) }) });
       out(`Run ${record.key} recorded in ${record.folder}; its worktrees are cut on branch ${record.branch}`);
       return 0;
     }
     // The command line is a person's: a drive's decider is recorded by the drive's ingest alone.
-    if (['note', 'dismiss', 'decide', 'approve-live'].includes(command) && rest.some((word) => word === '--by' || word.startsWith('--by='))) {
+    if (['approve', 'note', 'dismiss', 'decide', 'approve-live'].includes(command) && rest.some((word) => word === '--by' || word.startsWith('--by='))) {
       return fail('run-record.mts takes no --by: an answer from the command line is the developer\'s', 2);
     }
     const record = find(cwd, key);
@@ -111,20 +111,13 @@ export function main(argv: string[], cwd = process.cwd(), workflow = SHIPPED): n
         return 0;
       }
       case 'args':
-        out(JSON.stringify(args(record, scripts)));
+        if (rest.some((word) => word !== '--straight')) break;
+        out(JSON.stringify(args(record, scripts, rest.includes('--straight'))));
         return 0;
-      case 'ingest': {
-        const { took, refused, unfinished } = ingest(record, workflow);
-        out(`took ${took.length}: ${took.join(' ') || 'none'}`);
-        if (refused.length) out(`could not take:\n${refused.map((r) => `- ${r}`).join('\n')}`);
-        if (unfinished.length) out(`not finished: ${unfinished.join(' ')}`);
-        out(next(record));
-        return 0;
-      }
-      case 'checkpoint':
-        if (rest[0] !== 'plan' && rest[0] !== 'findings') break;
-        checkpoint(record, rest[0]);
-        out(next(record));
+      case 'approve':
+        if (rest.length) break;
+        approve(record);
+        out(`Approved. ${next(record)}`);
         return 0;
       case 'note':
         if (!rest.length) break;

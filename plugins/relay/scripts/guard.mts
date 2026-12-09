@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 
 // The one script behind every hook of the plugin. It writes down what the
-// record cannot see for itself: a build-nodes launch starting, each of its
-// agents' answers and each agent stopping. And it holds a session and its
-// agents to the run's rules: no hand edit of a file only the scripts write,
-// no push, merge or stash write by a plugin agent, no push or pull request
-// from the session but through the record's publish while a run is open, no
-// fixer outside the workflow, and no turn ended with a launch left unread.
+// record cannot see for itself: a start of a run's or a drive's workflow,
+// each of its agents' answers and each agent stopping. And it refuses what
+// the run's rules refuse: a hand edit of a file only the scripts write, a
+// push, merge or stash write by a plugin agent, a push or pull request from
+// the session but through the record's publish while a run is open, and a
+// fixer outside the workflow. It holds no turn: a run's progress is the
+// answers its record holds, whenever they are read.
 //
 // A workflow's agents are not dispatched through the Agent tool, so an Agent
 // call that names the fixer is always the session's own. An answer is matched
@@ -16,11 +17,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { contents } from './run/content.mts';
 import { GitFailure } from './run/git.mts';
-import { scriptHash } from './run/ingest.mts';
 import { parseLabel } from './run/labels.mts';
 import { driveView } from './run/drive-view.mts';
-import { next as driveNext } from './run/drive.mts';
-import { next } from './run/lifecycle.mts';
 import { PLUGIN, shellWord } from './run/model.mts';
 import { openDrives, openRuns, scriptOwned, type RunRecord } from './run/record.mts';
 import { view } from './run/view.mts';
@@ -28,7 +26,6 @@ import { view } from './run/view.mts';
 export type Decision = Record<string, unknown> | null;
 
 const deny = (reason: string): Decision => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
-const block = (reason: string): Decision => ({ decision: 'block', reason });
 
 /** Whether an agent type is one of this plugin's agents. */
 const ours = (agentType: unknown) => typeof agentType === 'string' && agentType.toLowerCase().startsWith(`${PLUGIN}:`);
@@ -46,7 +43,7 @@ const GRAPHQL_MERGE = /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueueP
 const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
 // What records the developer's word: a plugin agent never runs it.
 // Read on `script`, where the record's path and a quoted verb survive; the verb follows the path, or a variable that holds it.
-const VERBS = 'note|dismiss|decide|approve-live';
+const VERBS = 'approve|note|dismiss|decide|approve-live';
 // The drive's verbs, all of which a plugin agent is refused but the ones that write nothing.
 const DRIVE_VERBS = 'start|sync|estimate|next|run|approve|merge|epic-pr|merge-epic|signals|stop|resume|end|status|args|ingest|design-body|decisions-body|posted|probe|replan';
 const DRIVE_READ_ONLY = new Set(['next', 'status', 'signals', 'estimate']);
@@ -77,17 +74,14 @@ const GH_API = /\bgh\s+api\b/;
 // Read on the text with its quotes, since the endpoint is often quoted.
 const API_PULLS = /\bgh\s+api\b(?![^\n]*(?:-X|--method)\s*=?\s*["']?GET\b)(?=[^\n]*(?:(?:-X|--method)\s*=?\s*["']?POST\b|\s(?:-[fF]|--field|--raw-field|--input)\b))[^\n]*\/pulls\b(?!\/)/;
 
-/** The run whose latest launch has this id. */
-const launchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? openRuns(cwd).find((r) => view(r).launch?.event.id === id) ?? null : null);
+/** The run whose launch has this id. */
+const launchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? openRuns(cwd).find((r) => view(r).launch?.id === id) ?? null : null);
 
 /** The drive whose latest drive-nodes launch has this id. */
 const driveLaunchedAs = (cwd: string, id: unknown) => (typeof id === 'string' ? openDrives(cwd).find((d) => driveView(d).launch?.id === id) ?? null : null);
 
-/** The runs still open with a launch started and not yet ingested. */
-const reading = (cwd: string) => openRuns(cwd).filter((r) => {
-  const launch = view(r).launch;
-  return launch !== null && launch.started !== null && !launch.ingested;
-});
+/** The runs still open whose workflow was started. */
+const started = (cwd: string) => openRuns(cwd).filter((r) => view(r).launch?.started);
 
 /** The content a run's worktrees hold now, or null when one cannot be read: a proof with no content is never taken for current. */
 function answeredOn(run: RunRecord): Record<string, string> | null {
@@ -106,7 +100,6 @@ function recorded(event: any, cwd: string): Decision {
     if (!record) return null;
     record.append('workflow-started', {
       ...(typeof input.name === 'string' ? { name: input.name } : {}),
-      ...(typeof input.script === 'string' ? { sha256: scriptHash(input.script) } : {}),
       args: input.args,
       ...(event.tool_response?.runId ? { runId: event.tool_response.runId } : {}),
       sessionId: event.session_id,
@@ -128,7 +121,7 @@ function recorded(event: any, cwd: string): Decision {
 
 function stopped(event: any, cwd: string): Decision {
   if (!ours(event.agent_type)) return null;
-  for (const record of reading(cwd)) record.append('agent-stopped', { agentType: event.agent_type, agentId: event.agent_id ?? null });
+  for (const record of started(cwd)) record.append('agent-stopped', { agentType: event.agent_type, agentId: event.agent_id ?? null });
   return null;
 }
 
@@ -145,7 +138,7 @@ function guarded(event: any, cwd: string): Decision {
     }
     case 'Agent':
       return String(input.subagent_type ?? '').toLowerCase() === `${PLUGIN}:fixer`
-        ? deny('A relay fixer takes a fix round the build-nodes workflow opens, never one dispatched by hand: launch the leg the record names with `run-record.mts args <key>`.')
+        ? deny('A relay fixer takes a fix round the build-nodes workflow opens, never one dispatched by hand: start the workflow with what `run-record.mts args <key>` prints.')
         : null;
     case 'Bash':
       return bash(String(input.command ?? ''), event, cwd);
@@ -286,19 +279,6 @@ function bash(raw: string, event: any, cwd: string): Decision {
   return deny(`A relay run is open here (${keys.join(', ')}): its branches are pushed and its pull requests opened only by \`run-record.mts publish ${keys.length === 1 ? shellWord(keys[0]!) : '<key>'} --title "<title>" --summary "<summary>"\`, which commits the content the gate proved and refuses until the gate and the checks allow it. To push or open anything else, close or abandon the run first.${merging ? ' A session merges nothing and marks nothing ready while a run is open: a person merges the published pull request.' : ''}`);
 }
 
-function held(event: any, cwd: string): Decision {
-  if (event.stop_hook_active) return null;
-  const running = (event.background_tasks ?? []).some((t: any) => t?.type === 'workflow' && t?.status === 'running');
-  if (running) return null;
-  const left = reading(cwd).filter((r) => {
-    const by = view(r).launch!.started!.sessionId;
-    return by === undefined || by === event.session_id;
-  });
-  const waiting = openDrives(cwd).map((d) => ({ d, v: driveView(d) })).filter(({ v }) => v.stopped === null);
-  const lines = [...left.map((r) => `${r.key}: ${next(r)}`), ...waiting.map(({ d, v }) => `${d.roadmap}: the drive is open and not stopped: \`drive.mts next ${shellWord(d.roadmap)}\` names what is due. ${driveNext(v)}`)];
-  return lines.length ? block(lines.join('\n')) : null;
-}
-
 export function decide(event: any): Decision {
   const cwd = typeof event.cwd === 'string' ? event.cwd : process.cwd();
   switch (event.hook_event_name) {
@@ -308,8 +288,6 @@ export function decide(event: any): Decision {
       return stopped(event, cwd);
     case 'PreToolUse':
       return guarded(event, cwd);
-    case 'Stop':
-      return held(event, cwd);
   }
   return null;
 }

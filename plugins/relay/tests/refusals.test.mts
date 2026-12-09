@@ -10,14 +10,13 @@ import path from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 import { round } from '../scripts/gate.mts';
 import { main } from '../scripts/run-record.mts';
-import { labelOf } from '../scripts/run/labels.mts';
+import { agentTypeOf, parseLabel } from '../scripts/run/labels.mts';
 import { next, state } from '../scripts/run/lifecycle.mts';
 import { publish, type Gh } from '../scripts/run/publish.mts';
 import { find } from '../scripts/run/record.mts';
-import { dispatches } from '../scripts/run/rules/triage.mts';
 import { view } from '../scripts/run/view.mts';
 import { cut, keepWork } from '../scripts/run/workspace.mts';
-import { answer, buildLeg, folder, git, launched, planLeg, repository, run, take, write, type Run } from './run-fixture.mts';
+import { answer, built as builtWith, folder, git, launched, planned, repository, run, write, type Run } from './run-fixture.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
 const SAID = { title: 'feat: total', summary: 'Totals the cart.' };
@@ -47,18 +46,19 @@ const said = (fn: () => unknown): string => {
 /** A straight run, planned and built, its gate green and its checks answered. */
 function built(): Run {
   const r = run({ straight: true });
-  planLeg(r);
-  buildLeg(r);
+  planned(r);
+  builtWith(r);
   return r;
 }
 
-/** Do what `next` names until it says to publish: a build leg that proves the content again, answered as the fixture's agents would. */
+/** Do what `next` names until it says to publish: start the run again, each check it asks answered as the fixture's agents would. */
 function followNext(r: Run): void {
-  for (let legs = 0; legs < 3 && view(r.record).nextLeg !== null; legs++) {
-    expect(view(r.record).nextLeg).toBe('build');
+  for (let starts = 0; starts < 3 && !view(r.record).progress.done; starts++) {
     const launch = launched(r);
-    for (const d of dispatches('prove', ['api'])) answer(r, launch, labelOf('check', { node: 'prove', ...d }), d.agent, { findings: [] });
-    take(r);
+    for (const label of view(r.record).progress.next) {
+      expect(label).toMatch(/^check:/);
+      answer(r, launch, label, agentTypeOf(parseLabel(label)!).replace(/^relay:/, ''), { findings: [] });
+    }
   }
   expect(next(r.record)).toMatch(/^Nothing is left for the workflow: publish/);
 }
@@ -117,7 +117,7 @@ const CASES: { source: RegExp; name: string; check: () => void }[] = [
       const r = built();
       write(r.worktree, { 'a.rb': 'total = 3\n' });
       round(r.record);
-      expect(said(() => publish(r.record, SAID, forge()))).toMatch(/may not be opened yet: prove has not finished: the build leg stopped before it finished: launch it again/);
+      expect(said(() => publish(r.record, SAID, forge()))).toMatch(/may not be opened yet: the run has not finished: the run goes on from the top: .* It asks check:prove:prover:all:\d+,/);
       followNext(r);
       expect(publish(r.record, SAID, forge())).toHaveLength(1);
     },

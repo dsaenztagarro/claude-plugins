@@ -6,7 +6,7 @@ Instructions for AI agents working on this repository: the `dsaenztagarro` marke
 
 - `.claude-plugin/marketplace.json` lists the plugins; each plugin is a directory under `plugins/` with its own `.claude-plugin/plugin.json` and `README.md`.
 - `sdlc` is the delivery pipeline, `ds` the Claude Design handoff. They meet at one seam: `/sdlc:build`'s design gate calls `/ds:handoff`, and nothing in `ds` calls back.
-- `relay` is the same pipeline conducted by a workflow in legs. It shares no code with `sdlc` at runtime: its tracker and forge adapters are copies, held byte-identical by a test, and `sdlc` is not changed by work on `relay`.
+- `relay` is the same pipeline conducted by a workflow that runs one flow from the top over the answers a run holds. It shares no code with `sdlc` at runtime: its tracker and forge adapters are copies, held byte-identical by a test, and `sdlc` is not changed by work on `relay`.
 - The project template the plugins read from is [agent-sdlc](https://github.com/dsaenztagarro/agent-sdlc). A change to a contract a plugin reads from an adopter's `AGENTS.md` lands there in a pull request of its own.
 
 ## Commands
