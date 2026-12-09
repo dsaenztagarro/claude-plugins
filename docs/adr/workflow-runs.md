@@ -18,7 +18,7 @@ Its agents are not dispatched through the Agent tool, and its journal's layout i
 A run's record is one append-only `record.jsonl` in `.relay/runs/<ticket>/`, below the folder the session started in, beside the run's worktrees.
 It holds facts only: the run's launch and each start of its workflow, each agent's answer, each gate round, each live run, and each approval, note, dismissal and decision.
 Where the run stands — the next step, a checkpoint it waits at, the open findings, whether a fix moved anything — is derived from those facts each time it is read, by one view that every reader asks; nothing writes a judgement down, so a later fact never leaves one stale.
-A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it, naming the relay version that finishes it.
+A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it, naming the relay version that finishes it. A drive's record is refused the same way, naming its `start`, which opens a new record over it as a run's start opens a new pass.
 Format 2 adds what a drive needs of a start — the drive it belongs to, the repositories' sources and the base branch each pull request opens against — and who answered at a checkpoint.
 Format 3 names content in place of commits: each gate round, live run and check's answer records the content it ran on, a cut records its origin and hooks, and a publish records each commit it writes before pushing it.
 Format 4 holds one launch per pass and the answers under it, with each label naming its step in the one flow, and no fact an ingest derived from them.

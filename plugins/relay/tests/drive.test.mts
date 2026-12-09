@@ -106,6 +106,22 @@ describe('what is next', () => {
     expect(() => findDrive(d.dir, ROADMAP)).toThrow(FormatRefused);
     expect(drives(d.dir)).toEqual([]);
   });
+
+  test('a drive begun in another format is started again over its record, as its refusal names', async () => {
+    const d = drive(one);
+    const deps = scene().deps(fakeGh().gh, one);
+    // The record of a drive begun by the version before this format: its start, and a leg of its workflow launched.
+    fs.writeFileSync(d.record.paths.record, [
+      { at: 'then', event: 'start', format: 1, roadmap: ROADMAP, mergeEpics: false, maxTickets: null, maxFailures: 2, decisions: null },
+      { at: 'then', event: 'launch', id: 'L1', leg: 'design', args: { launch: 'L1', leg: 'design' } },
+    ].map((e) => JSON.stringify(e)).join('\n') + '\n');
+    const refused = await call(['next', ROADMAP], d.dir, deps);
+    const remedy = /`(drive\.mts start [^`]+)`/.exec(refused.err)?.[1];
+    expect(remedy).toBe(`drive.mts start ${shellWord(ROADMAP)}`);
+    expect((await call(['start', ROADMAP], d.dir, deps)).code).toBe(0);
+    expect((await call(['next', ROADMAP], d.dir, deps)).out).toMatch(/drive\.mts sync/);
+    expect((await call(['end', ROADMAP, 'replaced'], d.dir, deps)).code).toBe(0);
+  });
 });
 
 const pull = (name = 'api'): EpicFacts['pulls'][number] => ({ repo: name, head: 'h1', clean: true, checksGreen: true, crossRepository: false, base: 'main', defaultBranch: 'main' });
