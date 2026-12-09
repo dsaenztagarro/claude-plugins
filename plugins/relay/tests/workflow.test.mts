@@ -347,7 +347,36 @@ describe('an agent that does its work and dies before answering', () => {
 });
 
 describe('a gate round the session runs', () => {
-  test('a gate round the session runs is taken at its place in the record, whatever a later start records', async () => {
+  test('a proof answered on content a check left stands on the gate round the session runs on that content', async () => {
+    const r = started();
+    const leaves: Answerer = (label) => {
+      if (label.parts.agent === 'prover') write(r.worktree, { 'test-report.txt': 'ok\n' });
+      return { findings: [], notes: [] };
+    };
+    await startRun(r, world(r, { check: leaves }), { straight: true });
+    expect(view(r.record).progress.next).toEqual(['check:prove:prover:all:1']);
+    expect(next(r.record)).toMatch(/answered on content no gate round ran on[^\n]*`gate\.mts round 12`/);
+    round(r.record);
+    expect(view(r.record).state).toBe('finished');
+  });
+
+  test('a gate step\'s answer names the round it ran, and one naming no round the record holds is asked again', async () => {
+    const r = started();
+    await startRun(r, world(r), { straight: true });
+    write(r.worktree, { 'a.rb': 'total = 999\n' });
+    round(r.record);
+    const proved: Answerer = (label) => ({ findings: label.parts.agent === 'prover' && label.parts.pass !== '1' ? [{ severity: 'high', where: 'a.rb:1', what: 'the total is still wrong' }] : [] });
+    let failed = false;
+    // The gate's command failed once, and its agent answered without a round of its own.
+    const gate: Answerer = (label, prompt) => (failed ? world(r)(label, prompt) : ((failed = true), { summary: 'gate.mts failed', round: 99, green: false, moved: false, fixable: false, notNeeded: [] }));
+    await startRun(r, world(r, { check: proved, gate }), { straight: true });
+    const v = view(r.record);
+    expect(v.refused).toContain('gate:2: names round 99, which the record does not hold');
+    expect(v.findings[0]).toMatchObject({ id: 'F1', node: 'prove', verdict: 'holds' });
+    expect(v.progress.steps.map((s) => s.label)).toContain('gate:2');
+  });
+
+  test('a gate round the session runs is the gate\'s word on its content, whatever a later start records', async () => {
     const r = started({ rounds: 1 });
     await startRun(r, world(r), { straight: true });
     write(r.worktree, { 'a.rb': 'total = 999\n' });

@@ -38,8 +38,8 @@
         "live": 0
       },
       "next": "acme/api#12 is closed.",
-      "status": "### relay run acme/api#12: closed\n\n| node | wall-clock |\n|---|---|\n| plan | 0s |\n| implement | 0s |\n| verify | 1s |\n| review | 0s |\n| judge | 0s |\n| prove | 0s |\n| verdict | 0s |\n\nFix rounds: verify 0, review 1, judge 0, prove 0.\nFindings: 1 raised: 1 fixed, 0 refuted, 0 dismissed, 0 open.",
-      "description": "## Sequence\n\n- Ticket: acme/api#12\n\n## Summary\n\nThe recorded change.\n\n## Gate\n\nRound 2 ran on the content this pull request holds: green.\n\n## Still open\n\nNo finding is open.\n\n## Notes\n\nNo notes.\n\n## Run\n\n### relay run acme/api#12: closed\n\n| node | wall-clock |\n|---|---|\n| plan | 0s |\n| implement | 0s |\n| verify | 1s |\n| review | 0s |\n| judge | 0s |\n| prove | 0s |\n| verdict | 0s |\n\nFix rounds: verify 0, review 1, judge 0, prove 0.\nFindings: 1 raised: 1 fixed, 0 refuted, 0 dismissed, 0 open.\n\nCloses acme/api#12\n"
+      "status": "### relay run acme/api#12: closed\n\n| node | wall-clock |\n|---|---|\n| plan | 0s |\n| implement | 0s |\n| verify | 0s |\n| review | 0s |\n| judge | 0s |\n| prove | 0s |\n| verdict | 0s |\n\nFix rounds: verify 0, review 1, judge 0, prove 0.\nFindings: 1 raised: 1 fixed, 0 refuted, 0 dismissed, 0 open.",
+      "description": "## Sequence\n\n- Ticket: acme/api#12\n\n## Summary\n\nThe recorded change.\n\n## Gate\n\nRound 2 ran on the content this pull request holds: green.\n\n## Still open\n\nNo finding is open.\n\n## Notes\n\nNo notes.\n\n## Run\n\n### relay run acme/api#12: closed\n\n| node | wall-clock |\n|---|---|\n| plan | 0s |\n| implement | 0s |\n| verify | 0s |\n| review | 0s |\n| judge | 0s |\n| prove | 0s |\n| verdict | 0s |\n\nFix rounds: verify 0, review 1, judge 0, prove 0.\nFindings: 1 raised: 1 fixed, 0 refuted, 0 dismissed, 0 open.\n\nCloses acme/api#12\n"
     }
   }
 }

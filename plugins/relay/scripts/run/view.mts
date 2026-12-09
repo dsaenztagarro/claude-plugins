@@ -12,15 +12,16 @@
 // taken from the record instead: a gate round's result from the gate's own
 // file, a live line's state from its recorded run.
 import fs from 'node:fs';
-import type { Handed, Input } from '../../workflows/src/args.mts';
+import type { GateResult, Handed, Input } from '../../workflows/src/args.mts';
 import { flow, type Finding, type Plan, type Progress } from '../../workflows/src/flow.mts';
 import { replay } from '../../workflows/src/runtime.mts';
 import { SCHEMAS, conforms } from './answer-contract.mts';
 import { agentTypeOf, parseLabel, readFromFile } from './labels.mts';
-import { CHECK_NODES, NODE_RECHECKER, PLUGIN, isCheckNode, type Checkpoint, type Kind } from './model.mts';
+import { CHECK_NODES, NODE_RECHECKER, PLUGIN, isCheckNode, shellWord, type Checkpoint, type Kind } from './model.mts';
 import { liveFile, roundFile, type Event, type Repo, type RunRecord } from './record.mts';
 import { fixable as isFixable } from './rules/blocking.mts';
 import { redOnChange } from './rules/fault.mts';
+import { holds } from './rules/proof.mts';
 import { describeRed, lineState, type Fault, type LineState, type LiveLine, type LiveRun } from './rules/live.mts';
 import { GATE_LOOP, NO_ROUND, gateMayFix, nodeMayFix, stopOf, type LastRound, type RoundFacts } from './rules/rounds.mts';
 import { notNeeded, triageOf } from './rules/triage.mts';
@@ -156,18 +157,22 @@ export function view(record: RunRecord): View {
   });
   const lastRan = ran.at(-1);
   const latest = lastRan ? rounds.find((r) => r.at === lastRan.index) ?? null : null;
-  /** The latest round the gate wrote a result for, among those recorded before `at`. */
-  const roundBefore = (at: number) => rounds.findLast((r) => r.at < at) ?? null;
+  /** Every round as the flow reads it: the gate's own result, by the round's number. */
+  const gateRounds: GateResult[] = rounds.map((r) => ({ round: r.round, green: r.green, moved: r.moved, fixable: redOnChange(r), notNeeded: notNeeded(triageOf(r)), contents: r.contents }));
 
   const liveFact = last('live-lines');
   const liveLines: LiveLine[] = liveFact?.lines ?? [];
-  /** Each line's latest run before `at`, and where it stands on the content of the latest round before `at`. */
-  const liveAt = (at: number) => Object.fromEntries(liveLines.map((l) => {
+  /**
+   * Each line's latest run before `at`, and where it stands: on the content the gate last ran on, or, for an answer,
+   * on any content the gate has a word on, a round the record holds having run on it.
+   */
+  const liveAt = (at: number, gateOn: (ranOn: Record<string, string> | null) => Record<string, string> | null) => Object.fromEntries(liveLines.map((l) => {
     const made = pass.findLast((e, index) => index < at && e.event === 'live-ran' && e.line === l.id);
     const result = made ? liveResult(record, made.n) : null;
-    return [l.id, { made, result, state: lineState(l, result, made?.contents ?? null, roundBefore(at)?.contents ?? null) }];
+    return [l.id, { made, result, state: lineState(l, result, made?.contents ?? null, gateOn(made?.contents ?? null)) }];
   }));
-  const now = liveAt(pass.length);
+  const worded = (ranOn: Record<string, string> | null) => (rounds.some((r) => holds(r.contents, ranOn)) ? ranOn : null);
+  const now = liveAt(pass.length, () => latest?.contents ?? null);
   const liveState = Object.fromEntries(liveLines.map((l) => [l.id, now[l.id]!.state]));
   const approved = last('live-approved');
   const live: Live = {
@@ -188,7 +193,6 @@ export function view(record: RunRecord): View {
   const handed: Handed[] = [];
   const where: number[] = [];
   const refused: string[] = [];
-  const claimed = new Set<number>();
   const take = (h: Handed, at: number) => {
     handed.push(h);
     where.push(at);
@@ -211,40 +215,36 @@ export function view(record: RunRecord): View {
     const wrong = conforms(SCHEMAS[label.kind], e.output);
     if (wrong) return void refused.push(`${text}: ${wrong}`);
     const answer = without(e.output);
+    // A proof stands only on a content the gate has a word on: one answered on content no round ran on waits for a round there.
+    if (label.kind === 'check' && label.parts.agent === 'prover' && !rounds.some((r) => holds(r.contents, e.content))) {
+      return void refused.push(`${text}: answered on content no gate round ran on, which a check left or changed: \`gate.mts round ${shellWord(record.key)}\` gives the gate's word on it`);
+    }
     if (!readFromFile(label)) return take({ label: text, answer: { ...answer, ...(e.content ? { content: e.content } : {}) } }, at);
     switch (label.kind) {
       case 'gate': {
-        // A gate round's result is the gate's own file: the round it ran just before this answer, which no other answer claimed.
-        const round = roundBefore(at);
-        if (!round || claimed.has(round.at)) return void refused.push(`${text}: the gate wrote no round for it`);
-        claimed.add(round.at);
-        return take({ label: text, answer: { green: round.green, moved: round.moved, fixable: redOnChange(round), notNeeded: notNeeded(triageOf(round)), contents: round.contents } }, at);
+        // A gate round's result is the gate's own file, for the round the answer names.
+        const named = gateRounds.find((round) => round.round === e.output.round);
+        if (!named) return void refused.push(`${text}: names round ${e.output.round}, which the record does not hold`);
+        return take({ label: text, answer: named }, at);
       }
       case 'check': {
         // A live finding is what a recorded run shows, never what the agent says of it; it stands once every line has a run on the content the gate last ran on.
-        const states = liveAt(at);
+        const states = liveAt(at, worded);
         if (liveLines.some((l) => states[l.id]!.state === 'none')) return void refused.push(`${text}: a live line has no run on the content the gate last ran on`);
         const red = liveLines.filter((l) => states[l.id]!.state === 'red').map((l) => ({ line: l.id, what: describeRed(l, states[l.id]!.result!, states[l.id]!.made!.n) }));
         return take({ label: text, answer: { red, ...(e.content ? { content: e.content } : {}) } }, at);
       }
       default: {
-        const states = liveAt(at);
+        const states = liveAt(at, worded);
         return take({ label: text, answer: { answers: answer.answers, lines: Object.fromEntries(liveLines.map((l) => [l.id, states[l.id]!.state])) } }, at);
       }
     }
   });
 
-  // A round no gate step took was the session's: the flow reads it at its place in the record.
-  for (const round of rounds.filter((r) => !claimed.has(r.at))) {
-    const index = where.findIndex((at) => at > round.at);
-    const entry: Handed = { round: { green: round.green, moved: round.moved, fixable: redOnChange(round), notNeeded: notNeeded(triageOf(round)), contents: round.contents } };
-    handed.splice(index < 0 ? handed.length : index, 0, entry);
-    where.splice(index < 0 ? where.length : index, 0, round.at);
-  }
   const input = (scripts: string, start: boolean): Input => ({
     key: record.key, launch: launch?.id ?? '-', kind: terms.kind, rounds: launch?.rounds ?? terms.rounds, nodes: launch?.nodes ?? nodesOf(liveLines),
     straight: start, drive: record.drive !== null, folder: record.folder, scripts, repos,
-    paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws }, live: liveLines, handed: [...handed],
+    paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws }, live: liveLines, handed: [...handed], gate: gateRounds,
   });
   const progressFor = (start: boolean) => replay(flow(input('-', start)));
   // Where a run waits is where a start that stops for a person would: every verb that answers a checkpoint reads it here.

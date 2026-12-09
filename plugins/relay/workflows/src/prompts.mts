@@ -44,7 +44,7 @@ export const gate = (input: Input, label: string) => lines(
   header(input, label),
   `Run a gate round, with the Bash tool's longest timeout (600000): cd "${input.folder}" && node "${input.scripts}/gate.mts" round ${shellWord(input.key)}`,
   'If the call is moved to the background, run the same command again: it waits for the round already running. Answer only from the JSON a round printed.',
-  'Answer green, moved and notNeeded as the JSON it prints says them, and fixable as whether its problems list is not empty.',
+  'Answer round, green, moved and notNeeded as the JSON it prints says them, and fixable as whether its problems list is not empty.',
 );
 
 export const fixGate = (input: Input, label: string, notes: string[]) => lines(

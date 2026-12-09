@@ -75,7 +75,7 @@ export function world(r: Run, overrides: Partial<Record<Label['kind'], Answerer>
     implement: () => (change(), { summary: 'done' }),
     gate: () => {
       const g = round(r.record);
-      return { summary: g.green ? 'green' : 'red', green: g.green, moved: g.moved, fixable: g.problems.length > 0, notNeeded: notNeeded(triageOf(g)) };
+      return { summary: g.green ? 'green' : 'red', round: g.round, green: g.green, moved: g.moved, fixable: g.problems.length > 0, notNeeded: notNeeded(triageOf(g)) };
     },
     check: () => ({ findings: [], notes: [] }),
     verdict: (_, prompt) => ({ verdicts: Object.fromEntries(places(prompt).map((place) => [place, {}])) }),
@@ -107,7 +107,8 @@ export async function startRun(r: Run, answerer: Answerer, options: { straight?:
     }, options.session);
     result = await conduct(printed, played.rt);
     starts++;
-  } while (readOnly(result) && !view(r.record).progressFor(options.straight ?? r.straight).done);
+    // A session starts the workflow again as `next` names it; the harness gives up after as many starts as a run can need.
+  } while (readOnly(result) && !view(r.record).progressFor(options.straight ?? r.straight).done && starts < 12);
   return { printed: first!, result, calls: played.calls, starts };
 }
 
@@ -128,7 +129,7 @@ export async function startAll(input: Input, rt: Runtime): Promise<Result & { st
   do {
     result = await conduct({ ...input, handed: [...handed] }, recording);
     starts++;
-  } while (readOnly(result));
+  } while (readOnly(result) && starts < 12);
   return { ...result, starts };
 }
 
@@ -139,7 +140,7 @@ export function inputFor(overrides: Partial<Input> = {}): Input {
     folder: '/runs/12', scripts: '/plugin/scripts',
     repos: [{ name: 'api', worktree: '/runs/12/ws/api', base: 'b0' }],
     paths: { brief: '/runs/12/brief', plan: '/runs/12/plan', gate: '/runs/12/gate', ws: '/runs/12/ws' },
-    live: [], handed: [],
+    live: [], handed: [], gate: [],
     ...overrides,
   };
 }

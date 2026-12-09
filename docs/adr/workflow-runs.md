@@ -38,7 +38,7 @@ A round that changed nothing showed no progress, whether or not a recheck answer
 A change is its content: a worktree's content id is the tree git gives its files as they stand, committed or not, taken over a copy of the worktree's index so its own is never touched, and `run/content.mts` alone spells the git commands that take it.
 Every record of a proof names the content it ran on — a gate round, a live line's run, a check's answer, taken by the hook as the answer arrives — and whether such a record holds for a content is answered by one function, `holds` in `rules/proof.mts`, for a gate round taken again, a round that moved, the proof and a live line alike; a record that names no content holds for none.
 A gate round on the content a green round before it ran on runs nothing again: it is that round's result, which moved nothing. A red one runs again, since its environment may have been mended.
-A proof stands only on the content the gate last ran on before the flow asked it, and the flow takes it again once a round moved the content since.
+A proof stands only on a content the gate has a word on, a round the record holds having run on it, and the flow takes it again once a round moved the content since.
 The workflow reads no file, so it learns the content from the gate rounds the record hands it, and asks the same rule.
 
 The base is recorded once, when `worktrees` cuts the worktree: the commit it stands on, its origin's fetch and push URLs as git expands them, and its hooks path.
@@ -59,15 +59,15 @@ The ticket's previous and next pull requests are not in the description, since t
 ### One flow, run from the top over the answers a run holds
 
 A run's order is written once, in the workflow's flow: the plan, the implementation, the gate's round and its fix rounds, the checks and the verifier, then the fix rounds and the proof taken again.
-A run's progress is the set of its step labels that have an answer that stands: from the agent type its label names, in the shape the answer contract gives its kind, and, for a proof, on the content the gate last ran on before the flow asked it.
+A run's progress is the set of its step labels that have an answer that stands: from the agent type its label names, in the shape the answer contract gives its kind, for a gate step naming a round the record holds, and, for a proof, on a content a round ran on.
 Every start of the workflow is handed the answers the run holds and runs the flow from its first stage: a step that has an answer starts no agent, and a step that answers nothing ends the start, since every later step reads its answer.
 
 The record describes no order of its own.
 To say what comes next, which findings stand and how many rounds each loop spent, it runs the same flow, imported from the source the bundle is built from, over the same answers with a driver that starts no agent; the flow is a generator, so the workflow's driver awaits each agent and the record's answers each step from what it holds.
-What an agent could misreport is taken from the record instead of the agent: a gate step's answer is the round the gate wrote just before it, which no other step took, and a live check's or a live recheck's is the lines' recorded runs on the content the gate last ran on.
+What an agent could misreport is taken from the record instead of the agent: a gate round has the number the gate's command prints, a gate step's answer names it and stands only when the record holds that round, whose result is the gate's own file, and a live check's or a live recheck's answer is the lines' recorded runs on a content the gate has a word on.
+The gate's word on a content is the latest round the record holds on it, whoever ran it and wherever the flow stands: a proof stands on a content a round ran on, and the latest round on other content than the flow's last is taken as the gate's word on the content as it stands, so a round the session runs settles what it ran on. No reader takes a round by its place among the answers.
 Whether the content moved across a fix is read from the content of the rounds the flow took, never from a round's own flag, which measured against whichever round ran before it, one an agent ran and died before answering included.
 The workflow reads no file, so a step whose result the record reads from a file ends the start once an agent answered it, and the next start reads that result from the record: a start never acts on an agent's word where the record reads a file. It costs one start for each gate round and live check an agent runs; the recorded runs take two to five starts each, against one to three when the flow read the gate agent's answer, and the alternative, reading that answer within the start, lets the start and the record take different paths whenever the two disagree.
-A gate round no gate step took, which a session ran, is handed to the flow at its place in the record and taken once the flow's rounds before it are done, as the gate's word on the content as it stands.
 
 A place the run waits for a person is an input the flow reads, not a state: the plan checkpoint after a plan, unless the start is straight, and the findings checkpoint once the checks are verified and a fix round is due.
 The record reads where a run waits as a start that stops for a person would, whatever the last start was, and every verb that answers or starts asks that one reading.
