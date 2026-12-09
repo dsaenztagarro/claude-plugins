@@ -596,11 +596,12 @@ function* gate2(r, line) {
   return taken(r, answer2);
 }
 function taken(r, answer2) {
+  const moved = answer2.contents && r.content ? !holds(answer2.contents, r.content) : answer2.moved === true;
   r.redOnChange = answer2.fixable === true;
   r.triage = triageFrom(answer2.notNeeded ?? []);
   r.content = answer2.contents ?? null;
-  if (answer2.moved) r.moves++;
-  return { moved: answer2.moved === true };
+  if (moved) r.moves++;
+  return { moved };
 }
 function* gateRounds(r, line) {
   while (gateMayFix(r.redOnChange, r.facts(GATE_LOOP), r.input.rounds)) {
@@ -681,7 +682,7 @@ function* order(r) {
     if (yield* again(r, line, pass)) continue;
     const outside = r.takeRound();
     if (outside) {
-      taken(r, { ...outside, moved: !holds(outside.contents, r.content) });
+      taken(r, outside);
       continue;
     }
     if (!r.input.drive) return;

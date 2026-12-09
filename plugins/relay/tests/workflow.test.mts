@@ -290,6 +290,28 @@ describe('the gate\'s rounds', () => {
   });
 });
 
+describe('an agent that does its work and dies before answering', () => {
+  test('a fix is credited by the content the rounds ran on, whichever agent of the gate or the fixer died after its work', async () => {
+    for (const dies of ['gate', 'fix'] as const) {
+      const r = started();
+      const checks: Answerer = (label) => (label.parts.pass === '1' ? reviewed(label, '') : { findings: [] });
+      let killed = false;
+      const dying: Answerer = (label, prompt) => {
+        const worked = world(r, { check: checks })(label, prompt);
+        const late = dies === 'gate' ? label.kind === 'gate' && label.parts.round === '2' : label.kind === 'fix' && label.parts.node === 'review';
+        if (!late || killed) return worked;
+        killed = true;
+        return null;
+      };
+      for (let starts = 0; starts < 6 && !view(r.record).progress.done; starts++) await startRun(r, killed ? world(r, { check: checks }) : dying, { straight: true });
+      const v = view(r.record);
+      expect(v.findings.map((f) => [f.id, f.open]), dies).toEqual([['F1', false]]);
+      expect(v.progress.steps.map((s) => s.label), dies).toContain('check:prove:prover:all:2');
+      expect(v.state, dies).toBe('finished');
+    }
+  }, 60_000);
+});
+
 describe('a gate round the session runs', () => {
   test('a gate round the session runs is taken at its place in the record, whatever a later start records', async () => {
     const r = started({ rounds: 1 });
