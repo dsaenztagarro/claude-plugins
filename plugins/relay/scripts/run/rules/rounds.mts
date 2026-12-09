@@ -33,6 +33,9 @@ export function afterMoved(last: Record<string, LastRound>, loop: string, moved:
 /** Whether a loop that spent `spent` rounds has one left of the run's `cap`. */
 export const roundsLeft = (spent: number, cap: number): boolean => spent < cap;
 
+/** Whether a proof the prover itself moved `moved` times may be asked again: while it moved the content no more times than the run has rounds. */
+export const proofMayRepeat = (moved: number, cap: number): boolean => moved <= cap;
+
 /** How many of the run's `cap` rounds a loop that spent `spent` has left. */
 export const roundsLeftOf = (spent: number, cap: number): number => Math.max(0, cap - spent);
 

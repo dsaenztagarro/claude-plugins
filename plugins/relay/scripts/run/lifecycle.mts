@@ -144,7 +144,7 @@ export function publicationOf(record: RunRecord, contents: Record<string, string
   const v = view(record);
   const gate = v.latest && { onContent: gateOnContent(record, contents), green: v.latest.green, redOnChange: v.redOnChange };
   const live = { red: v.live.red.length + v.live.environment.length > 0, mayFix: v.nodesToFix.includes('live') };
-  return publication(gate, v.roundFacts(GATE_LOOP), v.terms.rounds, live);
+  return publication(gate, v.roundFacts(GATE_LOOP), v.terms.rounds, live, v.proofHalt === null);
 }
 
 /** Why a worktree of the run may not be published yet, or null. */

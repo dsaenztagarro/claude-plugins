@@ -246,6 +246,7 @@ function afterMoved(last, loop, moved) {
   return next;
 }
 var roundsLeft = (spent, cap) => spent < cap;
+var proofMayRepeat = (moved, cap) => moved <= cap;
 var mayContinue = (facts, cap) => roundsLeft(facts.spent, cap) && facts.moved !== false && facts.progress !== false;
 var gateMayFix = (redOnChange, facts, cap) => redOnChange && mayContinue(facts, cap);
 var nodeMayFix = (open, facts, cap) => open && mayContinue(facts, cap);
@@ -385,6 +386,11 @@ var Run = class {
   content = null;
   /** How many of the flow's gate rounds found the content moved, and how many had when the proof and the live lines answered. */
   moves = 0;
+  /** The round the flow last took, by its number. */
+  round = null;
+  /** Each time a proof answered on content its own check moved: the round the flow stood on, and the round on the moved content. */
+  proofMoves = [];
+  proofHalt = null;
   provedAt = null;
   livedAt = null;
   steps = [];
@@ -561,6 +567,7 @@ var Run = class {
       steps: [...this.steps],
       asked: [...this.asked],
       read: [...this.read],
+      proofHalt: this.proofHalt,
       developerNotes
     };
   }
@@ -606,6 +613,7 @@ function taken(r, answer2) {
   r.redOnChange = answer2.fixable === true;
   r.triage = triageFrom(answer2.notNeeded ?? []);
   r.content = answer2.contents ?? null;
+  r.round = typeof answer2.round === "number" ? answer2.round : null;
   if (moved) r.moves++;
   return { moved };
 }
@@ -622,7 +630,11 @@ function* checks(r, line, nodes, pass) {
   const stands = (node) => (answer2) => node === "prove" ? holds(answer2.content, r.content) || r.wordOn(answer2.content) !== null : node === "live" ? r.input.live.every((l) => r.ranOn(answer2, l.id)) : true;
   const answers = yield* r.all(line, dispatched.map((d) => (sub) => r.ask(sub, "check", { ...d, pass }, (label) => check(r.input, label, d.node, d.repo, r.plan), "Check", stands(d.node))), "the checks");
   const proof = answers[dispatched.findIndex((d) => d.node === "prove")];
-  if (proof?.content && !holds(proof.content, r.content)) taken(r, r.wordOn(proof.content));
+  if (proof?.content && !holds(proof.content, r.content)) {
+    const word = r.wordOn(proof.content);
+    r.proofMoves.push({ from: r.round, to: word.round });
+    taken(r, word);
+  }
   if (nodes.includes("prove")) r.provedAt = r.moves;
   if (nodes.includes("live")) r.livedAt = r.moves;
   return dispatched.flatMap((d, k) => r.raise(d, answers[k]));
@@ -669,7 +681,11 @@ function* fixRounds(r, line) {
   }
 }
 function* again(r, line, pass) {
-  const prove = r.provedAt !== null && r.provedAt !== r.moves;
+  let prove = r.provedAt !== null && r.provedAt !== r.moves;
+  if (prove && !proofMayRepeat(r.proofMoves.length, r.input.rounds)) {
+    r.proofHalt = { times: r.proofMoves.length, ...r.proofMoves.at(-1) };
+    prove = false;
+  }
   const live = r.liveDue && r.livedAt !== null && r.livedAt !== r.moves;
   if (prove) yield* verdicts(r, line, yield* checks(r, line, ["prove"], pass), pass);
   if (live) yield* checks(r, line, ["live"], pass);
