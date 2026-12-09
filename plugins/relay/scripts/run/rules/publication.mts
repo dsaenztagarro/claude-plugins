@@ -12,7 +12,9 @@
 // its environment, publishes the run as a draft, whatever the gate says.
 //
 // A gate that has not run on the content is answered by running it, which
-// costs no fix round, so no red gate here ends the run unpublished.
+// costs no fix round, so no red gate here ends the run unpublished. A run
+// whose proof was not taken again on the content it publishes publishes as a
+// draft, whatever the gate says.
 
 import { gateMayFix, type RoundFacts } from './rounds.mts';
 
@@ -26,9 +28,9 @@ export interface Publication {
 export interface LiveFacts { red: boolean; mayFix: boolean }
 
 /** How the run publishes. `gate` is the latest round, or null before one ran; `verify` the gate loop's rounds. */
-export function publication(gate: { onContent: boolean; green: boolean; redOnChange: boolean } | null, verify: RoundFacts, cap: number, live: LiveFacts = { red: false, mayFix: false }): Publication {
+export function publication(gate: { onContent: boolean; green: boolean; redOnChange: boolean } | null, verify: RoundFacts, cap: number, live: LiveFacts = { red: false, mayFix: false }, proved = true): Publication {
   if (!gate?.onContent) return { publish: 'wait', why: 'not-on-content' };
   if (!gate.green && gateMayFix(gate.redOnChange, verify, cap)) return { publish: 'wait', why: 'red' };
   if (live.mayFix) return { publish: 'wait', why: 'live-red' };
-  return gate.green && !live.red ? { publish: 'ready' } : { publish: 'draft' };
+  return gate.green && !live.red && proved ? { publish: 'ready' } : { publish: 'draft' };
 }

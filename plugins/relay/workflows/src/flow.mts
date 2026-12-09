@@ -30,7 +30,7 @@ import { CHECK_NODES, MAX_NOTES, NODE_RECHECKER, isCheckNode, type CheckNode, ty
 import { blocking, fixable } from '../../scripts/run/rules/blocking.mts';
 import { waits } from '../../scripts/run/rules/checkpoint.mts';
 import { holds } from '../../scripts/run/rules/proof.mts';
-import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, type LastRound, type RoundFacts } from '../../scripts/run/rules/rounds.mts';
+import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, proofMayRepeat, type LastRound, type RoundFacts } from '../../scripts/run/rules/rounds.mts';
 import { dispatches, triageFrom, type Triage } from '../../scripts/run/rules/triage.mts';
 import type { GateResult, Handed, Input, Person } from './args.mts';
 import * as brief from './prompts.mts';
@@ -76,6 +76,8 @@ export interface Progress {
   asked: string[];
   /** The steps an agent answered whose result the record reads from a file: the start ended there, and the next reads them from the record. */
   read: string[];
+  /** The proof not taken again, once the prover itself moved the content more times than the run has rounds: how many, and the round before and after the last move. */
+  proofHalt: { times: number; from: number | null; to: number } | null;
   developerNotes: Record<Checkpoint, string[]>;
 }
 
@@ -116,6 +118,11 @@ class Run {
   content: Record<string, string> | null = null;
   /** How many of the flow's gate rounds found the content moved, and how many had when the proof and the live lines answered. */
   moves = 0;
+  /** The round the flow last took, by its number. */
+  round: number | null = null;
+  /** Each time a proof answered on content its own check moved: the round the flow stood on, and the round on the moved content. */
+  readonly proofMoves: { from: number | null; to: number }[] = [];
+  proofHalt: Progress['proofHalt'] = null;
   provedAt: number | null = null;
   livedAt: number | null = null;
   readonly steps: Step[] = [];
@@ -308,7 +315,7 @@ class Run {
         return { ...f, open, ...(verdict ? { verdict } : {}), ...(open && verdict === 'needs-design' ? { question: asked ?? f.what } : {}) };
       }),
       notes: [...this.notes], rounds: { ...this.spent }, last: { ...this.last }, redOnChange: this.redOnChange,
-      steps: [...this.steps], asked: [...this.asked], read: [...this.read], developerNotes,
+      steps: [...this.steps], asked: [...this.asked], read: [...this.read], proofHalt: this.proofHalt, developerNotes,
     };
   }
 }
@@ -364,6 +371,7 @@ function taken(r: Run, answer: Record<string, any>): { moved: boolean } {
   r.redOnChange = answer.fixable === true;
   r.triage = triageFrom(answer.notNeeded ?? []);
   r.content = answer.contents ?? null;
+  r.round = typeof answer.round === 'number' ? answer.round : null;
   if (moved) r.moves++;
   return { moved };
 }
@@ -388,7 +396,11 @@ function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number):
   const answers = yield* r.all(line, dispatched.map((d) => (sub: Line) =>
     r.ask(sub, 'check', { ...d, pass }, (label) => brief.check(r.input, label, d.node, d.repo, r.plan), 'Check', stands(d.node))), 'the checks');
   const proof = answers[dispatched.findIndex((d) => d.node === 'prove')];
-  if (proof?.content && !holds(proof.content, r.content)) taken(r, r.wordOn(proof.content)!);
+  if (proof?.content && !holds(proof.content, r.content)) {
+    const word = r.wordOn(proof.content)!;
+    r.proofMoves.push({ from: r.round, to: word.round });
+    taken(r, word);
+  }
   if (nodes.includes('prove')) r.provedAt = r.moves;
   if (nodes.includes('live')) r.livedAt = r.moves;
   return dispatched.flatMap((d, k) => r.raise(d, answers[k]!));
@@ -446,7 +458,12 @@ function* fixRounds(r: Run, line: Line): Flow<void> {
 
 /** The proof and the live lines taken again once a round moved the content since they answered; whether either was. */
 function* again(r: Run, line: Line, pass: number): Flow<boolean> {
-  const prove = r.provedAt !== null && r.provedAt !== r.moves;
+  let prove = r.provedAt !== null && r.provedAt !== r.moves;
+  // A prover that moves the content each time it is asked would be asked for ever: past the run's rounds it is not asked again, and the run publishes unproved.
+  if (prove && !proofMayRepeat(r.proofMoves.length, r.input.rounds)) {
+    r.proofHalt = { times: r.proofMoves.length, ...r.proofMoves.at(-1)! };
+    prove = false;
+  }
   const live = r.liveDue && r.livedAt !== null && r.livedAt !== r.moves;
   if (prove) yield* verdicts(r, line, yield* checks(r, line, ['prove'], pass), pass);
   if (live) yield* checks(r, line, ['live'], pass);

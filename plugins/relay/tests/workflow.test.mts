@@ -14,6 +14,7 @@ import { approve, args, next, note, publicationOf, state } from '../scripts/run/
 import { round } from '../scripts/gate.mts';
 import { contentOf } from '../scripts/run/content.mts';
 import { view } from '../scripts/run/view.mts';
+import { stillOpen as stillOpenText } from '../scripts/run/findings.mts';
 import type { Handed } from '../workflows/src/args.mts';
 import { flow } from '../workflows/src/flow.mts';
 import { replay } from '../workflows/src/runtime.mts';
@@ -359,6 +360,24 @@ describe('a gate round the session runs', () => {
     round(r.record);
     expect(view(r.record).state).toBe('finished');
   });
+
+  test('a proof whose prover moves the content more times than the run has rounds is not asked again, and the run publishes as a draft naming what moved', async () => {
+    const r = started();
+    const leaves: Answerer = (label) => ((label.parts.agent === 'prover' && write(r.worktree, { broken: 'report\n' })), { findings: [], notes: [] });
+    const mends: Answerer = () => ((fs.existsSync(path.join(r.worktree, 'broken')) ? fs.rmSync(path.join(r.worktree, 'broken')) : write(r.worktree, { 'a.rb': 'total = 3\n' })), { summary: 'fixed' });
+    for (let starts = 0; starts < 10 && state(r.record) !== 'finished'; starts++) {
+      await startRun(r, world(r, { check: leaves, fix: mends }), { straight: true });
+      // The session does what `next` names.
+      if (/gate\.mts round/.test(next(r.record))) round(r.record);
+    }
+    expect(state(r.record)).toBe('finished');
+    expect(stillOpenText(r.record)).toMatch(/proof: not taken again, since the prover moved the content 3 times, last by broken/);
+    // Publish asks for a round on the content as it stands, which the prover's last answer left; the session runs it, and the red it finds is the draft's.
+    expect(publicationOf(r.record, { api: contentOf(r.worktree) }).why).toBe('not-on-content');
+    round(r.record);
+    expect(state(r.record)).toBe('finished');
+    expect(publicationOf(r.record, { api: contentOf(r.worktree) }).publish).toBe('draft');
+  }, 60_000);
 
   test('a gate step\'s answer names the round it ran, and one naming no round the record holds is asked again', async () => {
     const r = started();
