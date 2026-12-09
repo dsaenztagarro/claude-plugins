@@ -16,8 +16,9 @@
 //   fix        the gate's fix rounds, each node's, the gate's again for what
 //              they left red; then the proof and the live lines taken again
 //              when a round moved the content since they answered, and the
-//              rounds again for what that raised; and once, the gate round a
-//              session ran after the flow's own, as if a step had
+//              rounds again for what that raised; and the latest gate round
+//              the record holds, when it ran on other content than the flow's
+//              last, as the gate's word on the content as it stands
 //
 // A checkpoint is an input, not a state: the flow ends there while the run
 // holds no answer of the person's (or, under a drive, the decider's), and a
@@ -97,7 +98,6 @@ class Run {
   readonly input: Input;
   private readonly answers = new Map<string, { answer: Record<string, any>; at: number }[]>();
   private readonly people: { entry: Person; at: number }[] = [];
-  private readonly rounds: { result: GateResult; at: number }[] = [];
   private readonly used = new Set<number>();
   /** The furthest record index of an answer the flow has taken: a checkpoint is passed by an answer after it. */
   private cursor = -1;
@@ -128,7 +128,6 @@ class Run {
     this.input = input;
     input.handed.forEach((h: Handed, at) => {
       if ('label' in h) this.answers.set(h.label, [...(this.answers.get(h.label) ?? []), { answer: h.answer, at }]);
-      else if ('round' in h) this.rounds.push({ result: h.round, at });
       else this.people.push({ entry: h, at });
     });
   }
@@ -200,12 +199,9 @@ class Run {
     return [...this.answers.values()].some((list) => list.some((h) => h.at > this.cursor));
   }
 
-  /** The latest gate round a session ran after the furthest answer taken, taken once. */
-  takeRound(): GateResult | null {
-    const latest = this.rounds.filter((o) => o.at > this.cursor).at(-1);
-    if (!latest) return null;
-    this.cursor = latest.at;
-    return latest.result;
+  /** The gate's word on a content: the latest round the record holds on it, whoever ran it. */
+  wordOn(content: Record<string, string> | null | undefined): GateResult | null {
+    return this.input.gate.findLast((round) => holds(round.contents, content)) ?? null;
   }
 
   private stop(checkpoint: Checkpoint, refusal: string[] | null = null, plan: string | null = null): never {
@@ -379,10 +375,12 @@ function* gateRounds(r: Run, line: Line): Flow<void> {
 /** The given nodes' needed agents at once; the blocking findings they raise, each at its place. */
 function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number): Flow<Fresh[]> {
   const dispatched = nodes.flatMap((node) => dispatches(node, r.repos, r.triage, r.liveDue).map((d) => ({ node, ...d })));
-  // A proof stands only on the content the gate last ran on.
-  const stands = (node: CheckNode) => (answer: Record<string, any>) => node !== 'prove' || holds(answer.content, r.content);
+  // A proof stands only on a content the gate has a word on: the one its last round in the flow ran on, or another a round the record holds ran on.
+  const stands = (node: CheckNode) => (answer: Record<string, any>) => node !== 'prove' || holds(answer.content, r.content) || r.wordOn(answer.content) !== null;
   const answers = yield* r.all(line, dispatched.map((d) => (sub: Line) =>
     r.ask(sub, 'check', { ...d, pass }, (label) => brief.check(r.input, label, d.node, d.repo, r.plan), 'Check', stands(d.node))), 'the checks');
+  const proof = answers[dispatched.findIndex((d) => d.node === 'prove')];
+  if (proof?.content && !holds(proof.content, r.content)) taken(r, r.wordOn(proof.content)!);
   if (nodes.includes('prove')) r.provedAt = r.moves;
   if (nodes.includes('live')) r.livedAt = r.moves;
   return dispatched.flatMap((d, k) => r.raise(d, answers[k]!));
@@ -460,10 +458,10 @@ function* order(r: Run): Flow<void> {
     yield* fixRounds(r, line);
     yield* gateRounds(r, line);
     if (yield* again(r, line, pass)) continue;
-    // A round the session ran after the flow's own is the gate's word on the content as it stands.
-    const outside = r.takeRound();
-    if (outside) {
-      taken(r, outside);
+    // The latest round the record holds, a session's after the flow's own, is the gate's word on the content as it stands.
+    const latest = r.input.gate.at(-1);
+    if (latest && !holds(latest.contents, r.content)) {
+      taken(r, latest);
       continue;
     }
     if (!r.input.drive) return;

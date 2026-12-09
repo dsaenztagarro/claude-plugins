@@ -70,11 +70,12 @@ var SCHEMAS = {
   implement: answer({ summary }),
   gate: answer({
     summary,
+    round: { type: "integer", description: "The round the gate printed: the record reads its result from the gate's own file." },
     green: { type: "boolean", description: "Whether the round the gate printed is green." },
     moved: { type: "boolean", description: "Whether the round the gate printed moved any worktree's content." },
     fixable: { type: "boolean", description: "Whether a step of the round is red on the change and green on its base: one a fixer can mend." },
     notNeeded: { type: "array", items: { type: "string" }, description: "The checking agents the round printed as not needed for the change." }
-  }, ["green", "moved", "fixable", "notNeeded"]),
+  }, ["round", "green", "moved", "fixable", "notNeeded"]),
   fix: answer({ summary }),
   check: answer({
     findings: {
@@ -188,8 +189,8 @@ var text2 = (value) => typeof value === "string" && value.length > 0;
 var texts = (value) => Array.isArray(value) && value.every((v) => typeof v === "string");
 var flag = (value) => typeof value === "boolean";
 var PEOPLE = ["approved", "note", "dismissed", "decided"];
-var result = (v) => object(v) && flag(v.green) && flag(v.moved) && flag(v.fixable) && texts(v.notNeeded) && object(v.contents);
-var handed = (value) => Array.isArray(value) && value.every((h) => object(h) && (text2(h.label) && object(h.answer) || PEOPLE.includes(h.person) || result(h.round)));
+var result = (v) => object(v) && Number.isInteger(v.round) && flag(v.green) && flag(v.moved) && flag(v.fixable) && texts(v.notNeeded) && object(v.contents);
+var handed = (value) => Array.isArray(value) && value.every((h) => object(h) && (text2(h.label) && object(h.answer) || PEOPLE.includes(h.person)));
 var CHECKS = {
   key: text2,
   launch: text2,
@@ -203,7 +204,8 @@ var CHECKS = {
   repos: (v) => Array.isArray(v) && v.length > 0 && v.every((r) => object(r) && text2(r.name) && text2(r.worktree) && text2(r.base)),
   paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text2(v[k])),
   live: (v) => Array.isArray(v) && v.every((l) => object(l) && text2(l.id) && text2(l.title) && Array.isArray(l.run)),
-  handed
+  handed,
+  gate: (v) => Array.isArray(v) && v.every(result)
 };
 function validate(raw) {
   if (!object(raw)) throw new Error("relay:build-nodes is started with the arguments `run-record.mts args <key>` prints, and it was given none");
@@ -295,7 +297,7 @@ var gate = (input, label) => lines(
   header(input, label),
   `Run a gate round, with the Bash tool's longest timeout (600000): cd "${input.folder}" && node "${input.scripts}/gate.mts" round ${shellWord(input.key)}`,
   "If the call is moved to the background, run the same command again: it waits for the round already running. Answer only from the JSON a round printed.",
-  "Answer green, moved and notNeeded as the JSON it prints says them, and fixable as whether its problems list is not empty."
+  "Answer round, green, moved and notNeeded as the JSON it prints says them, and fixable as whether its problems list is not empty."
 );
 var fixGate = (input, label, notes) => lines(
   header(input, label),
@@ -365,7 +367,6 @@ var Run = class {
   input;
   answers = /* @__PURE__ */ new Map();
   people = [];
-  rounds = [];
   used = /* @__PURE__ */ new Set();
   /** The furthest record index of an answer the flow has taken: a checkpoint is passed by an answer after it. */
   cursor = -1;
@@ -395,7 +396,6 @@ var Run = class {
     this.input = input;
     input.handed.forEach((h, at) => {
       if ("label" in h) this.answers.set(h.label, [...this.answers.get(h.label) ?? [], { answer: h.answer, at }]);
-      else if ("round" in h) this.rounds.push({ result: h.round, at });
       else this.people.push({ entry: h, at });
     });
   }
@@ -456,12 +456,9 @@ var Run = class {
   passed() {
     return [...this.answers.values()].some((list2) => list2.some((h) => h.at > this.cursor));
   }
-  /** The latest gate round a session ran after the furthest answer taken, taken once. */
-  takeRound() {
-    const latest = this.rounds.filter((o) => o.at > this.cursor).at(-1);
-    if (!latest) return null;
-    this.cursor = latest.at;
-    return latest.result;
+  /** The gate's word on a content: the latest round the record holds on it, whoever ran it. */
+  wordOn(content) {
+    return this.input.gate.findLast((round) => holds(round.contents, content)) ?? null;
   }
   stop(checkpoint, refusal = null, plan4 = null) {
     this.wait = { checkpoint, refusal, plan: plan4 };
@@ -617,8 +614,10 @@ function* gateRounds(r, line) {
 }
 function* checks(r, line, nodes, pass) {
   const dispatched = nodes.flatMap((node) => dispatches(node, r.repos, r.triage, r.liveDue).map((d) => ({ node, ...d })));
-  const stands = (node) => (answer2) => node !== "prove" || holds(answer2.content, r.content);
+  const stands = (node) => (answer2) => node !== "prove" || holds(answer2.content, r.content) || r.wordOn(answer2.content) !== null;
   const answers = yield* r.all(line, dispatched.map((d) => (sub) => r.ask(sub, "check", { ...d, pass }, (label) => check(r.input, label, d.node, d.repo, r.plan), "Check", stands(d.node))), "the checks");
+  const proof = answers[dispatched.findIndex((d) => d.node === "prove")];
+  if (proof?.content && !holds(proof.content, r.content)) taken(r, r.wordOn(proof.content));
   if (nodes.includes("prove")) r.provedAt = r.moves;
   if (nodes.includes("live")) r.livedAt = r.moves;
   return dispatched.flatMap((d, k) => r.raise(d, answers[k]));
@@ -684,9 +683,9 @@ function* order(r) {
     yield* fixRounds(r, line);
     yield* gateRounds(r, line);
     if (yield* again(r, line, pass)) continue;
-    const outside = r.takeRound();
-    if (outside) {
-      taken(r, outside);
+    const latest = r.input.gate.at(-1);
+    if (latest && !holds(latest.contents, r.content)) {
+      taken(r, latest);
       continue;
     }
     if (!r.input.drive) return;
