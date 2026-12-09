@@ -19,7 +19,7 @@ import { flow } from '../workflows/src/flow.mts';
 import { replay } from '../workflows/src/runtime.mts';
 import { start } from '../workflows/src/start.mts';
 import { FINDING, answer, launched, planned, run as started, write } from './run-fixture.mts';
-import { driveDispatched, inputFor, kinds, labels, runtime, startRun, world, type Answerer } from './workflow-harness.mts';
+import { driveDispatched, inputFor, kinds, labels, runtime, startAll, startRun, world, type Answerer } from './workflow-harness.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
 const STEP = { agent: 'implementer', repo: 'api', step: 'add the total' };
@@ -78,7 +78,7 @@ describe('one flow from the top', () => {
 
   test('a step that answers nothing ends the launch', async () => {
     const played = runtime(scripted([], { implement: () => null }));
-    const result = await start(inputFor(), played.rt);
+    const result = await startAll(inputFor(), played.rt);
     expect(labels(played.calls)).toEqual(['plan:1', 'implement:0:implementer:api']);
     expect(result).toMatchObject({ done: false, next: ['implement:0:implementer:api'] });
   });
@@ -161,12 +161,12 @@ describe('the order of a run', () => {
   test('a plan that breaks a rule is asked for once more, then waits for a note', async () => {
     const elsewhere = { summary: 'web too', steps: [{ ...STEP, repo: 'web' }] };
     const once = runtime(scripted([], { plan: (() => { let n = 0; return () => (n++ ? PLANNED : elsewhere); })() }));
-    expect((await start(inputFor(), once.rt)).done).toBe(true);
+    expect((await startAll(inputFor(), once.rt)).done).toBe(true);
     expect(labels(once.calls).slice(0, 2)).toEqual(['plan:1', 'plan:2']);
     expect(once.calls[1]!.prompt).toContain('step 0 changes web, which is not one of the run\'s repositories');
 
     const twice = runtime(scripted([], { plan: () => elsewhere }));
-    expect(await start(inputFor(), twice.rt)).toMatchObject({ done: false, wait: 'plan' });
+    expect(await startAll(inputFor(), twice.rt)).toMatchObject({ done: false, wait: 'plan' });
     expect(labels(twice.calls)).toEqual(['plan:1', 'plan:2']);
   });
 
@@ -174,7 +174,7 @@ describe('the order of a run', () => {
     const steps = [{ ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }, { ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }];
     const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }];
     const played = runtime(scripted([], { plan: () => ({ summary: 'four', steps }) }));
-    await start(inputFor({ repos }), played.rt);
+    await startAll(inputFor({ repos }), played.rt);
     const at = (event: string) => played.timeline.indexOf(event);
 
     expect(at('end implement:0:implementer:api')).toBeLessThan(at('start implement:2:implementer:api'));
@@ -252,7 +252,7 @@ describe('the checkpoints', () => {
 describe('the gate\'s rounds', () => {
   const gated = async (gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[], rounds = 2) => {
     const played = runtime(scripted(gates));
-    await start(inputFor({ rounds, handed: builtTo().slice(0, 2) }), played.rt);
+    await startAll(inputFor({ rounds, handed: builtTo().slice(0, 2) }), played.rt);
     return labels(played.calls).filter((l) => l.startsWith('gate') || l.startsWith('fix:verify')).slice(0, 5);
   };
 
@@ -287,6 +287,40 @@ describe('the gate\'s rounds', () => {
     const played = await startRun(r, world(r, { implement: breaks, fix: tries, check: (label) => (label.parts.pass === '1' ? reviewed(label, '') : { findings: [] }) }), { straight: true });
     expect(labels(played.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:verify:1', 'fix:review:1', 'fix:verify:2']);
     expect(view(r.record).roundFacts('verify')).toMatchObject({ spent: 2 });
+  });
+});
+
+describe('a step whose result the record reads from a file', () => {
+  const LIVE = { id: 'L1', title: 'the total', role: 'staging', environment: 'shared' as const, access: 'read' as const, run: ['true'], expect: { exit: 0, stdout: '.' } };
+  const live = { nodes: ['review', 'judge', 'prove', 'live'], live: [LIVE] };
+  const checked = (red: { line: string; what: string }[]): Handed[] => [
+    ...builtTo(),
+    ...['check:review:reviewer:api:1', 'check:review:rules:all:1', 'check:review:security:all:1', 'check:judge:judge:all:1', 'check:prove:prover:all:1'].map((label) => ({ label, answer: { findings: [], content: ON } })),
+    { label: 'check:live:live-checker:all:1', answer: { red, content: ON } },
+  ];
+
+  test('a step whose result the record reads from a file ends the start once an agent answered it', async () => {
+    const lying: Answerer = (label, prompt) => (label.kind === 'gate' ? { ...RED, green: true, fixable: false } : scripted()(label, prompt));
+    const gate = runtime(lying);
+    expect(await start(inputFor({ handed: builtTo().slice(0, 2) }), gate.rt)).toMatchObject({ done: false, next: [], read: ['gate:1'] });
+    expect(labels(gate.calls)).toEqual(['gate:1']);
+
+    const reported = runtime(scripted([], { check: (label) => ({ findings: label.parts.agent === 'reviewer' ? [FINDING] : [] }) }));
+    expect(await start(inputFor({ ...live, handed: builtTo() }), reported.rt)).toMatchObject({ done: false, read: ['check:live:live-checker:all:1'] });
+    expect(labels(reported.calls)).not.toContain('verdict:1');
+
+    const fixed: Handed[] = [...checked([{ line: 'L1', what: 'red' }]), { label: 'fix:live:1', answer: {} }, { label: 'gate:2', answer: { ...GREEN, contents: { api: 'c2' } } }];
+    const recheck = runtime(scripted());
+    expect(await start(inputFor({ ...live, handed: fixed }), recheck.rt)).toMatchObject({ done: false, read: ['recheck:live:live-checker:all:1'] });
+    expect(labels(recheck.calls)).toEqual(['recheck:live:live-checker:all:1']);
+  });
+
+  test('the flow and the record ask one rule which steps the record reads from a file', () => {
+    const flowSource = fs.readFileSync(path.join(plugin, 'workflows', 'src', 'flow.mts'), 'utf-8');
+    const viewSource = fs.readFileSync(path.join(plugin, 'scripts', 'run', 'view.mts'), 'utf-8');
+    expect(flowSource).toMatch(/\breadFromFile\([^)]*\)\)[\s\S]{0,300}throw new Stopped/);
+    expect(viewSource).toMatch(/\breadFromFile\(/);
+    expect([flowSource, viewSource].filter((text) => /\.kind === 'gate'|parts\.node === 'live'/.test(text))).toEqual([]);
   });
 });
 
@@ -359,7 +393,7 @@ describe('the checks', () => {
         : label.parts.agent === 'judge' ? [{ severity: 'low', where: 'a.rb:4', what: 'four' }] : [],
     });
     const played = runtime(scripted([], { check: reported }));
-    await start(inputFor({ repos, handed: [{ label: 'plan:1', answer: PLANNED }, { label: 'implement:0:implementer:api', answer: {} }, { label: 'gate:1', answer: GREEN }] }), played.rt);
+    await startAll(inputFor({ repos, handed: [{ label: 'plan:1', answer: PLANNED }, { label: 'implement:0:implementer:api', answer: {} }, { label: 'gate:1', answer: GREEN }] }), played.rt);
 
     const checks = played.timeline.filter((e) => e.includes(' check:'));
     expect(checks.slice(0, 6).every((e) => e.startsWith('start'))).toBe(true);
@@ -424,7 +458,7 @@ describe('the fix rounds', () => {
       { label: 'verdict:1', answer: { verdicts: Object.fromEntries(raised.map((x) => [x.place, {}])) } },
     ];
     const played = runtime(scripted(gates, more));
-    await start(inputFor({ rounds, handed }), played.rt);
+    await startAll(inputFor({ rounds, handed }), played.rt);
     return played.calls;
   };
 
@@ -495,7 +529,7 @@ describe('the agents', () => {
     const reported: Answerer = (label) => ({ findings: label.parts.agent === 'reviewer' && label.parts.pass === '1' ? [FINDING] : [] });
     const testsFirst: Answerer = () => ({ summary: 'tests first', steps: [{ ...STEP, agent: 'test-author' }, STEP] });
     const live = runtime(scripted());
-    await start(inputFor({ nodes: ['review', 'judge', 'prove', 'live'], live: [LIVE_LINE] }), live.rt);
+    await startAll(inputFor({ nodes: ['review', 'judge', 'prove', 'live'], live: [LIVE_LINE] }), live.rt);
     return [...(await startRun(r, world(r, { plan: testsFirst, check: reported }), { straight: true })).calls, ...live.calls];
   };
 

@@ -178,6 +178,7 @@ function parseLabel(label) {
 function agentTypeOf(label) {
   return `${PLUGIN}:${label.parts.agent ?? KIND_AGENT[label.kind]}`;
 }
+var readFromFile = (label) => label.kind === "gate" || (label.kind === "check" || label.kind === "recheck") && label.parts.node === "live";
 var placeOf = (parts) => [parts.node, parts.agent, parts.repo, parts.index].join(":");
 var LOCATION = /(?<![\w/:.-])\/?(?:(?:[\w.-]+\/)+[\w.-]+|[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w*):\d+/;
 
@@ -389,8 +390,7 @@ var Run = class {
   asked = [];
   planNotes = [];
   fixNotes = [];
-  /** Whether a gate step was asked of an agent in this start: a round it ran is newer than any the record handed. */
-  gatedLive = false;
+  read = [];
   constructor(input) {
     this.input = input;
     input.handed.forEach((h, at) => {
@@ -429,6 +429,11 @@ var Run = class {
       throw new Stopped(`${label} gave no answer`);
     }
     this.steps.push({ label, node, at: null, after: line.at });
+    const asked = { kind, parts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, String(v)])) };
+    if (readFromFile(asked)) {
+      this.read.push(label);
+      throw new Stopped(`${label} is read from the record by the next start`);
+    }
     return answer2;
   }
   /** Each sub-flow at once, each on a line of its own from this one; any that did not finish ends the flow. */
@@ -451,9 +456,8 @@ var Run = class {
   passed() {
     return [...this.answers.values()].some((list2) => list2.some((h) => h.at > this.cursor));
   }
-  /** The latest gate round a session ran after the furthest answer taken, taken once; none when this start asked a gate step itself, whose round is newer. */
+  /** The latest gate round a session ran after the furthest answer taken, taken once. */
   takeRound() {
-    if (this.gatedLive) return null;
     const latest = this.rounds.filter((o) => o.at > this.cursor).at(-1);
     if (!latest) return null;
     this.cursor = latest.at;
@@ -554,6 +558,7 @@ var Run = class {
       redOnChange: this.redOnChange,
       steps: [...this.steps],
       asked: [...this.asked],
+      read: [...this.read],
       developerNotes
     };
   }
@@ -592,7 +597,6 @@ function* implement2(r, line) {
 function* gate2(r, line) {
   const round = ++r.gateRound;
   const answer2 = yield* r.ask(line, "gate", { round }, (label) => gate(r.input, label), "Gate");
-  if (!answer2.contents) r.gatedLive = true;
   return taken(r, answer2);
 }
 function taken(r, answer2) {
@@ -714,9 +718,9 @@ async function start(raw, rt) {
     agentType: agentTypeOf(parseLabel(ask.label)),
     schema: pinned(SCHEMAS[ask.kind], ask.label, input.launch)
   }));
-  const ended = progress.wait ? `waits at the ${progress.wait.checkpoint} checkpoint` : progress.done ? null : `${progress.next.join(" ")} gave no answer`;
+  const ended = progress.wait ? `waits at the ${progress.wait.checkpoint} checkpoint` : progress.done ? null : progress.next.length ? `${progress.next.join(" ")} gave no answer` : `${progress.read.join(" ")} answered, read from the record by the next start`;
   if (ended) rt.log(`stopped: ${ended}`);
-  return { key: input.key, launch: input.launch, asked: progress.asked, done: progress.done, next: progress.next, ...progress.wait ? { wait: progress.wait.checkpoint } : {} };
+  return { key: input.key, launch: input.launch, asked: progress.asked, done: progress.done, next: progress.next, read: progress.read, ...progress.wait ? { wait: progress.wait.checkpoint } : {} };
 }
 
 // build-nodes.mts

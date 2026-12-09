@@ -13,14 +13,16 @@ export function pinned(schema: unknown, label: string, launch: string): Record<s
   return { ...s, properties: { ...s.properties, label: { type: 'string', const: label }, launch: { type: 'string', const: launch } } };
 }
 
-export interface Result { key: string; launch: string; asked: string[]; done: boolean; next: string[]; wait?: string }
+export interface Result { key: string; launch: string; asked: string[]; done: boolean; next: string[]; read: string[]; wait?: string }
 
 export async function start(raw: unknown, rt: Runtime): Promise<Result> {
   const input = validate(raw);
   const progress = await conduct(flow(input), rt, (ask) => ({
     label: ask.label, phase: ask.phase, agentType: agentTypeOf(parseLabel(ask.label)!), schema: pinned(SCHEMAS[ask.kind as LabelKind], ask.label, input.launch),
   }));
-  const ended = progress.wait ? `waits at the ${progress.wait.checkpoint} checkpoint` : progress.done ? null : `${progress.next.join(' ')} gave no answer`;
+  const ended = progress.wait ? `waits at the ${progress.wait.checkpoint} checkpoint`
+    : progress.done ? null
+      : progress.next.length ? `${progress.next.join(' ')} gave no answer` : `${progress.read.join(' ')} answered, read from the record by the next start`;
   if (ended) rt.log(`stopped: ${ended}`);
-  return { key: input.key, launch: input.launch, asked: progress.asked, done: progress.done, next: progress.next, ...(progress.wait ? { wait: progress.wait.checkpoint } : {}) };
+  return { key: input.key, launch: input.launch, asked: progress.asked, done: progress.done, next: progress.next, read: progress.read, ...(progress.wait ? { wait: progress.wait.checkpoint } : {}) };
 }

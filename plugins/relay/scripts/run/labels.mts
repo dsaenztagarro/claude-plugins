@@ -46,6 +46,13 @@ export function agentTypeOf(label: Label): string {
   return `${PLUGIN}:${label.parts.agent ?? KIND_AGENT[label.kind]}`;
 }
 
+/**
+ * Whether the record takes a step's result from a file the plugin's scripts wrote, never from its agent's answer: the
+ * gate's round, and a live line's recorded run. The flow ends a start once an agent answered such a step, so a start
+ * never acts on an answer the record reads otherwise.
+ */
+export const readFromFile = (label: Label): boolean => label.kind === 'gate' || ((label.kind === 'check' || label.kind === 'recheck') && label.parts.node === 'live');
+
 /** A finding's place in the check that reported it: how a verdict names it before the flow has given it an id. */
 export const placeOf = (parts: { node: string; agent: string; repo: string; index: number }) =>
   [parts.node, parts.agent, parts.repo, parts.index].join(':');
