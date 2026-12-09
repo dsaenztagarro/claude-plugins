@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 import { defaults } from './item.mts';
 import { folderOf } from './resolver.mts';
 import { approve, end, estimate, next, resume, run, signals, status, stop, sync, type Deps } from './run/drive.mts';
-import { DRIVE_WORKFLOW } from './run/drive-contract.mts';
 import { WRITE, postedWrite, printReplan, probeEpic } from './run/drive-audit.mts';
 import { args, decisionsBody, designBody, ingest, posted } from './run/drive-design.mts';
 import { epicPr, mergeEpic, mergeTicket } from './run/drive-merge.mts';
@@ -19,7 +18,7 @@ import { driveView } from './run/drive-view.mts';
 import { gh } from './run/forge-write.mts';
 import { GitFailure } from './run/git.mts';
 import { Refused } from './run/lifecycle.mts';
-import { DEFAULT_MAX_FAILURES, PLUGIN } from './run/model.mts';
+import { DEFAULT_MAX_FAILURES } from './run/model.mts';
 import { FormatRefused, findDrive, startDrive } from './run/record.mts';
 
 const USAGE = `usage: drive.mts <command> <roadmap> ...
@@ -27,7 +26,7 @@ const USAGE = `usage: drive.mts <command> <roadmap> ...
   sync | estimate | next | status | signals <roadmap>
   run <roadmap> <ticket> | approve <roadmap> <ticket> | merge <roadmap> <ticket>
   epic-pr <roadmap> <epic> | merge-epic <roadmap> <epic>
-  args <roadmap> design|clarify|decide|review|audit|navigate [<epic>] | ingest <roadmap>
+  args <roadmap> | ingest <roadmap>
   probe <roadmap> <epic> | replan <roadmap>
   design-body <roadmap> <ticket> | decisions-body <roadmap> | posted <roadmap> <ticket> | posted <roadmap> <write> [<new ticket>]
   stop <roadmap> <why> | resume <roadmap> [<ticket>...] | end <roadmap> <why>
@@ -48,9 +47,8 @@ export function locator(cwd: string, deps: () => Deps['ports']): Deps['locate'] 
 }
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
-const SHIPPED = { name: `${PLUGIN}:${DRIVE_WORKFLOW}`, file: path.resolve(scripts, '..', 'workflows', `${DRIVE_WORKFLOW}.js`) };
 
-export async function main(argv: string[], cwd = process.cwd(), deps?: Deps, workflow = SHIPPED): Promise<number> {
+export async function main(argv: string[], cwd = process.cwd(), deps?: Deps): Promise<number> {
   const [command, roadmap, ...rest] = argv;
   const out = (text: string) => process.stdout.write(`${text}\n`);
   const fail = (text: string, code = 1) => {
@@ -123,13 +121,12 @@ export async function main(argv: string[], cwd = process.cwd(), deps?: Deps, wor
         if (!subject) return needs();
         out(mergeEpic(drive, subject, using).join('\n'));
         return 0;
-      case 'args': {
-        if (!subject) return needs();
-        out(JSON.stringify(await args(drive, subject, rest[1], scripts, using)));
+      case 'args':
+        if (rest.length) return needs();
+        out(JSON.stringify(await args(drive, scripts, using)));
         return 0;
-      }
       case 'ingest': {
-        const { took, refused } = ingest(drive, workflow);
+        const { took, refused } = ingest(drive);
         out(`took ${took.length}: ${took.join(' ') || 'none'}`);
         if (refused.length) out(`could not take:\n${refused.map((r) => `- ${r}`).join('\n')}`);
         out(next(driveView(drive)));

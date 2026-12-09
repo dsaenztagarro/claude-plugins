@@ -34,7 +34,7 @@ export type Step =
   | { do: 'ended' }
   | { do: 'resume'; why: string }
   | { do: 'sync' }
-  | { do: 'launch' | 'ingest'; id: string; leg: string }
+  | { do: 'launch' | 'ingest'; id: string; stage: string }
   | { do: 'clarify'; count: number }
   | { do: 'decide'; count: number }
   | { do: 'design'; epic: EpicView; tickets: TicketView[] }
@@ -73,7 +73,7 @@ export function nextStep(v: DriveView): Step {
   if (!epic) return { do: 'end' };
 
   // What a decision waits on comes first: a run at a checkpoint is held by it, and a ticket without a design is held by the designer.
-  if (v.launch && !v.launch.ingested) return { do: v.launch.started ? 'ingest' : 'launch', id: v.launch.id, leg: v.launch.leg };
+  if (v.launch && !v.launch.ingested) return { do: v.launch.started ? 'ingest' : 'launch', id: v.launch.id, stage: v.launch.stage };
   if (v.pendingWrites.length) return { do: 'replan', writes: v.pendingWrites };
   if (v.raw.length) return { do: 'clarify', count: v.raw.length };
   const open = v.points.filter((p) => p.state === 'open');
@@ -126,21 +126,22 @@ const plain = (text: string) => text.replace(/`/g, "'");
 export function next(v: DriveView): string {
   const step = nextStep(v);
   const at = shellWord(v.roadmap);
+  const start = `start ${PLUGIN}:${DRIVE_WORKFLOW} with the arguments \`drive.mts args ${at}\` prints`;
   switch (step.do) {
     case 'ended': return `${v.roadmap} is ended: ${v.ended}`;
     case 'resume': return `The drive is stopped: ${plain(step.why)}. Once that is settled, \`drive.mts resume ${at}\`.`;
     case 'sync': return `The tracker was not read yet: \`drive.mts sync ${at}\`.`;
-    case 'launch': return `Launch ${step.id} (${step.leg}) was printed and never started: \`drive.mts args ${at} ${step.leg}\` prints its arguments again; start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
-    case 'ingest': return `Launch ${step.id} (${step.leg}) is not ingested: \`drive.mts ingest ${at}\`.`;
-    case 'clarify': return `${step.count} raw point(s) are not clarified: \`drive.mts args ${at} clarify\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
-    case 'decide': return `${step.count} point(s) are undecided: \`drive.mts args ${at} decide\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
-    case 'design': return `${step.tickets.map((t) => t.id).join(' ')} have no design: \`drive.mts args ${at} design ${shellWord(step.epic.id)}\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
+    case 'launch': return `Launch ${step.id} (${step.stage}) was printed and never started: ${start}.`;
+    case 'ingest': return `Launch ${step.id} (${step.stage}) was started: once it has finished, \`drive.mts ingest ${at}\`; a start that stopped is started again first, ${start}, and asks only the agents with no answer.`;
+    case 'clarify': return `${step.count} raw point(s) are not clarified: ${start}.`;
+    case 'decide': return `${step.count} point(s) are undecided: ${start}.`;
+    case 'design': return `${step.tickets.map((t) => t.id).join(' ')} have no design: ${start}.`;
     case 'post': return `${step.ticket.id}'s design is written: \`drive.mts design-body ${at} ${shellWord(step.ticket.id)}\` prints the tracker write to make, which \`posted\` then records.`;
     case 'probe': return `${step.epic.id}'s live lines are not probed: \`drive.mts probe ${at} ${shellWord(step.epic.id)}\`.`;
-    case 'audit': return `${step.epic.id}'s live lines are probed: \`drive.mts args ${at} audit ${shellWord(step.epic.id)}\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
+    case 'audit': return `${step.epic.id}'s live lines are probed: ${start}.`;
     case 'replan': return `${step.writes.length} re-plan write(s) wait for the session: \`drive.mts replan ${at}\` prints them, and \`drive.mts posted ${at} <write> [<new ticket>]\` records each.`;
-    case 'navigate': return `The navigator is due at ${step.epic.id} (${step.reason}): \`drive.mts args ${at} navigate ${shellWord(step.epic.id)}\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
-    case 'review': return `${step.epic.id}'s pull requests are open: \`drive.mts args ${at} review ${shellWord(step.epic.id)}\`, then start ${PLUGIN}:${DRIVE_WORKFLOW} with them.`;
+    case 'navigate': return `The navigator is due at ${step.epic.id} (${step.reason}): ${start}.`;
+    case 'review': return `${step.epic.id}'s pull requests are open: ${start}.`;
     case 'build': return step.ticket.started
       ? `${step.ticket.id} is building: \`run-record.mts next ${shellWord(step.ticket.runKey!)}\` names what is due.`
       : `${step.ticket.id} has no run: \`drive.mts run ${at} ${shellWord(step.ticket.id)}\` prints its start.`;
@@ -247,7 +248,7 @@ export async function liveBody(drive: DriveRecord, id: string, deps: Pick<Deps, 
 const nameOf = (repo: string) => repo.split('/').pop()!;
 
 const startLine = (drive: DriveRecord, ticket: TicketView, kind: string, clones: Record<string, string>, bases: Record<string, string>) => [
-  'run-record.mts start', shellWord(ticket.id), '--kind', kind, '--straight', '--drive', shellWord(drive.roadmap),
+  'run-record.mts start', shellWord(ticket.id), '--kind', kind, '--drive', shellWord(drive.roadmap),
   ...Object.entries(clones).flatMap(([name, dir]) => ['--source', shellWord(`${name}=${dir}`)]),
   ...Object.entries(bases).flatMap(([name, branch]) => ['--base', shellWord(`${name}=${branch}`)]),
 ].join(' ');

@@ -22,8 +22,8 @@ import { status } from '../scripts/run/status.mts';
 import { view } from '../scripts/run/view.mts';
 import { RunRecord } from '../scripts/run/record.mts';
 import { contentOf } from '../scripts/run/content.mts';
-import { CONTRACT, folder, git, planLeg, repository, run, take, answer, launched, write, type Run } from './run-fixture.mts';
-import { kinds, leg, world, type Answerer } from './workflow-harness.mts';
+import { CONTRACT, folder, git, planned as planLeg, repository, run, answer, launched, write, type Run } from './run-fixture.mts';
+import { kinds, startRun, world, type Answerer } from './workflow-harness.mts';
 
 const ENV = { STAGING: 'https://staging.example.test' };
 
@@ -65,7 +65,7 @@ function liveRun(bullets: Bullet[], terms: Parameters<typeof run>[0] = {}, files
   return r;
 }
 
-/** The build leg through the workflow's own order, a live check running the lines the way its agent does. */
+/** A start of the flow, a live check running the lines the way its agent does. */
 const checking = (r: Run, env = ENV): Partial<Record<string, Answerer>> => ({
   check: (label) => {
     if (label.parts.node === 'live') for (const line of view(r.record).live.lines) runLine(r.record, line.id, env);
@@ -92,12 +92,12 @@ describe('the grammar of a live line', () => {
     const r = liveRun([], {});
     fs.writeFileSync(r.record.paths.brief, '## Design\n\n**Signed off:** dev, today\n\n### Acceptance\n- the total is right\n');
     planLeg(r);
-    const built = await leg(r, world(r));
+    const built = await startRun(r, world(r));
     expect(kinds(built.calls)).not.toContain('check:live');
-    expect(built.calls.map((c) => c.label).filter((l) => l.startsWith('check:live'))).toEqual([]);
+    expect(built.calls.map((c: { label: string }) => c.label).filter((l) => l.startsWith('check:live'))).toEqual([]);
     expect(built.printed.nodes).not.toContain('live');
     expect(built.printed.live).toEqual([]);
-    expect(tail(r).finished('live')).toBe(true);
+    expect(tail(r).progress.done).toBe(true);
     expect(dispatches('live', ['api'])).toEqual([]);
     expect(status(r.record)).not.toMatch(/live/);
   }, 20_000);
@@ -118,7 +118,7 @@ describe('a run of a line', () => {
     planLeg(r);
     write(r.worktree, { status: 'ok\n' });
     round(r.record);
-    args(r.record, '/plugin/scripts');
+    args(r.record, '/plugin/scripts', true);
     expect(runLine(r.record, 'L1', ENV)).toMatchObject({ line: 'L1', state: 'green', exit: 0 });
     expect(tail(r).live.state).toEqual({ L1: 'green' });
     write(r.worktree, { 'a.rb': 'total = 3\n' });
@@ -130,13 +130,12 @@ describe('a run of a line', () => {
     const r = liveRun([{}]);
     planLeg(r);
     const launch = launched(r);
-    answer(r, launch, labelOf('check', { node: 'live', agent: 'live-checker', repo: 'all' }), 'live-checker', {
+    answer(r, launch, labelOf('check', { node: 'live', agent: 'live-checker', repo: 'all', pass: 1 }), 'live-checker', {
       findings: [{ severity: 'high', where: 'status:1', what: 'the agent says it is red' }], notes: [], notRun: 'it passed, I looked',
     });
-    expect(take(r).took).toEqual(['check:live:live-checker:all']);
+    expect(tail(r).refused).toEqual(['check:live:live-checker:all:1: a live line has no run on the content the gate last ran on']);
     expect(tail(r).live.state).toEqual({ L1: 'none' });
     expect(tail(r).findings).toEqual([]);
-    expect(tail(r).finished('live')).toBe(false);
   });
 
   test('a live check never writes to a role declared read-only', () => {
@@ -204,27 +203,27 @@ describe('a red line', () => {
   test('a red live line is a finding the fixer takes, rechecked by running it again', async () => {
     const r = liveRun([{}]);
     planLeg(r);
-    await leg(r, world(r, checking(r)));
+    await startRun(r, world(r, checking(r)));
     const raised = tail(r).findings;
     expect(raised).toEqual([expect.objectContaining({ node: 'live', severity: 'high', line: 'L1', open: true, verdict: 'holds' })]);
     // What a target printed never leaves the machine: the finding names the run file and the exit codes, not the output.
     expect(raised[0]!.what).toBe('the total: expected exit 0 with stdout matching /ok/, got exit 0; the run is in live.1.json');
     expect(raised[0]!.what).not.toMatch(/bad/);
     expect(tail(r).fixable('live')).toHaveLength(1);
-    expect(tail(r).nextLeg).toBe('fix');
+    expect(tail(r).progress.next).toEqual(['fix:live:1']);
 
     // The recheck runs the line again; a claim of `fixed` over a line still red is not taken.
     const liar: Answerer = (_, prompt) => ({ answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: 'fixed' })) });
     const rechecked = (of: Run): Partial<Record<string, Answerer>> => ({ ...checking(of), recheck: (label, prompt) => (runLine(of.record, 'L1', ENV), liar(label, prompt)) });
-    const stays = await leg(r, world(r, rechecked(r)));
-    expect(stays.calls.map((c) => c.label).filter((l) => l.startsWith('recheck'))).toEqual(['recheck:live:live-checker:all:1']);
+    const stays = await startRun(r, world(r, rechecked(r)));
+    expect(stays.calls.map((c: { label: string }) => c.label).filter((l) => l.startsWith('recheck'))).toEqual(['recheck:live:live-checker:all:1']);
     expect(tail(r).findings[0]!.open).toBe(true);
 
     const mended = liveRun([{}]);
     planLeg(mended);
-    await leg(mended, world(mended, checking(mended)));
-    const fixed = await leg(mended, world(mended, { ...rechecked(mended), fix: () => (write(mended.worktree, { status: 'ok\n' }), { summary: 'fixed' }) }));
-    expect(fixed.calls.map((c) => c.label)).toContain('recheck:live:live-checker:all:1');
+    await startRun(mended, world(mended, checking(mended)));
+    const fixed = await startRun(mended, world(mended, { ...rechecked(mended), fix: () => (write(mended.worktree, { status: 'ok\n' }), { summary: 'fixed' }) }));
+    expect(fixed.calls.map((c: { label: string }) => c.label)).toContain('recheck:live:live-checker:all:1');
     expect(tail(mended).findings[0]!.open).toBe(false);
     expect(tail(mended).live.state).toEqual({ L1: 'green' });
   }, 30_000);
@@ -232,12 +231,12 @@ describe('a red line', () => {
   test('a live line red by its environment goes to no fixer', async () => {
     const r = liveRun([{}]);
     planLeg(r);
-    const built = await leg(r, world(r, checking(r, {} as typeof ENV)));
+    const built = await startRun(r, world(r, checking(r, {} as typeof ENV)));
     expect(tail(r).live.state).toEqual({ L1: 'environment' });
     expect(tail(r).findings).toEqual([]);
     expect(tail(r).nodesToFix).not.toContain('live');
-    expect(built.calls.map((c) => c.label).filter((l) => l.startsWith('fix'))).toEqual([]);
-    expect(tail(r).nextLeg).toBeNull();
+    expect(built.calls.map((c: { label: string }) => c.label).filter((l) => l.startsWith('fix'))).toEqual([]);
+    expect(tail(r).progress.done).toBe(true);
     expect(publicationOf(r.record, { api: contentOf(r.worktree) }).publish).toBe('draft');
     expect(stillOpen(r.record)).toMatch(/^- L1 \[live\] the total: red by its environment, no fixer is sent: staging has no target on this machine: set STAGING/);
     expect(closeProblems(r.record, '', { api: contentOf(r.worktree) })).toEqual([expect.stringMatching(/a live line is red by its environment and not named under Still open: L1/)]);
@@ -248,9 +247,9 @@ describe('a red line', () => {
     const held = (r: Run) => ({ api: contentOf(r.worktree) });
     const spent = liveRun([{}], { rounds: 0 });
     planLeg(spent);
-    await leg(spent, world(spent, checking(spent)));
+    await startRun(spent, world(spent, checking(spent)));
     expect(tail(spent).findings).toEqual([expect.objectContaining({ id: 'F1', node: 'live', open: true })]);
-    expect(tail(spent).nextLeg).toBeNull();
+    expect(tail(spent).progress.done).toBe(true);
     expect(publicationOf(spent.record, held(spent)).publish).toBe('draft');
     expect(stillOpen(spent.record)).toMatch(/^- F1 \[high\] live: live line L1: the total/);
     expect(closeProblems(spent.record, '', held(spent))).toEqual(['still open and not named under Still open: F1']);
@@ -258,7 +257,7 @@ describe('a red line', () => {
 
     const left = liveRun([{}], { rounds: 1 });
     planLeg(left);
-    await leg(left, world(left, checking(left)));
+    await startRun(left, world(left, checking(left)));
     expect(publicationOf(left.record, held(left))).toEqual({ publish: 'wait', why: 'live-red' });
   }, 30_000);
 });

@@ -117,7 +117,7 @@ describe('what a drive designs and builds', () => {
     expect(nextStep(d.view())).toMatchObject({ do: 'design' });
     s.people = { [A]: [dev, mallory] };
     s.writers = { mallory: false };
-    const refused = await call(['args', ROADMAP, 'design'], d.s.session, d.deps);
+    const refused = await call(['args', ROADMAP], d.s.session, d.deps);
     expect(refused.code).toBe(1);
     expect(refused.err).toMatch(/acme\/api#4 is blocked: .*mallory, who has no write access/);
     expect(d.ticket(A).state).toBe('blocked');
@@ -222,7 +222,7 @@ describe('every later read of a body is judged again', () => {
     expect((await call(['probe', ROADMAP, E1], c.s.session, c.deps)).code).toBe(0);
     expect(nextStep(driveView(c.record()))).toMatchObject({ do: 'audit' });
     edited(later, { [B]: [dev, mallory] });
-    await refusesWith(c, ['args', ROADMAP, 'audit', E1], /acme\/api#5 is blocked: .*mallory/);
+    await refusesWith(c, ['args', ROADMAP], /acme\/api#5 is blocked: .*mallory/);
   });
 
   test("an edit after sync refuses the ticket or the epic at the navigator's read", async () => {
@@ -235,11 +235,11 @@ describe('every later read of a body is judged again', () => {
     };
     const ticket = await make();
     edited(ticket.spec, { [B]: [dev, mallory] });
-    await refusesWith(ticket.b, ['args', ROADMAP, 'navigate', E1], /acme\/api#5 is blocked: .*mallory/);
+    await refusesWith(ticket.b, ['args', ROADMAP], /acme\/api#5 is blocked: .*mallory/);
 
     const epic = await make();
     edited(epic.spec, { [E1]: [dev, mallory] });
-    await refusesWith(epic.b, ['args', ROADMAP, 'navigate', E1], /mallory, who has no write access/);
+    await refusesWith(epic.b, ['args', ROADMAP], /mallory, who has no write access/);
     expect(driveView(epic.b.record()).stopped).toMatch(/mallory/);
   });
 
@@ -255,7 +255,7 @@ describe('every later read of a body is judged again', () => {
     }
     expect(nextStep(driveView(record))).toMatchObject({ do: 'review' });
     edited(spec, { [B]: [dev, mallory] });
-    const review = await call(['args', ROADMAP, 'review', E1], b.s.session, b.deps);
+    const review = await call(['args', ROADMAP], b.s.session, b.deps);
     expect(review.err).toBe('');
     expect(JSON.parse(review.out).epic.tickets.map((t: { id: string }) => t.id)).toEqual([A]);
     expect(driveView(record).stopped).toBeNull();
@@ -265,7 +265,7 @@ describe('every later read of a body is judged again', () => {
     expect((await call(['probe', ROADMAP, E1], c.s.session, c.deps)).code).toBe(0);
     expect(nextStep(driveView(c.record()))).toMatchObject({ do: 'audit' });
     edited(audited, { [B]: [dev, mallory] });
-    const audit = await call(['args', ROADMAP, 'audit', E1], c.s.session, c.deps);
+    const audit = await call(['args', ROADMAP], c.s.session, c.deps);
     expect(audit.err).toBe('');
     expect(JSON.parse(audit.out).audit.tickets.map((t: { id: string }) => t.id)).toEqual([A]);
     expect(driveView(c.record()).stopped).toBeNull();
@@ -290,7 +290,7 @@ describe('every later read of a body is judged again', () => {
     const spec: Spec = { epics: [{ id: E1, tickets: [{ id: A, body: PLAIN }, { id: B }] }] };
     const b = await beginDrive(spec);
     edited(spec, { [E1]: [dev, mallory] });
-    await refusesWith(b, ['args', ROADMAP, 'design', E1], /its epic: .*mallory, who has no write access/);
+    await refusesWith(b, ['args', ROADMAP], /its epic: .*mallory, who has no write access/);
     expect(driveView(b.record()).tickets.find((t) => t.id === A)!.state).toBe('blocked');
   });
 });

@@ -15,9 +15,9 @@ import { decide } from '../scripts/guard.mts';
 import { args } from '../scripts/run/lifecycle.mts';
 import { PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { RunRecord, layout, roundFile } from '../scripts/run/record.mts';
-import { FINDING, buildLeg, folder, git, planLeg, run, take, write, type Run } from './run-fixture.mts';
-import { run as conduct } from '../workflows/src/legs.mts';
-import { SESSION, hook, leg, runtime, world, type Answerer } from './workflow-harness.mts';
+import { FINDING, built, folder, git, planned, run, write, type Run } from './run-fixture.mts';
+import { SESSION, hook, startRun, world, type Answerer } from './workflow-harness.mts';
+import { view } from '../scripts/run/view.mts';
 import { ROADMAP, drive, forge, tracker } from './drive-fixture.mts';
 import { decisionsBody } from '../scripts/run/drive-design.mts';
 import { printReplan } from '../scripts/run/drive-audit.mts';
@@ -41,7 +41,7 @@ describe('recording a launch', () => {
   test('a workflow agent\'s answer is recorded with its label, its launch and its agent type', () => {
     const r = run();
     const printed = started(r);
-    const answer = { label: 'plan', launch: printed.launch, summary: 'one step', steps: [{ agent: 'implementer', repo: 'api', step: 'add the total' }] };
+    const answer = { label: 'plan:1', launch: printed.launch, summary: 'one step', steps: [{ agent: 'implementer', repo: 'api', step: 'add the total' }] };
     hook(r, { ...fixture('post-tool-use-structured-output'), cwd: r.record.folder, agent_type: 'relay:planner', tool_input: answer });
     hook(r, { ...fixture('post-tool-use-structured-output'), cwd: r.record.folder, agent_type: 'relay:planner', tool_input: { ...answer, launch: 'another' } });
     hook(r, { ...fixture('subagent-stop-workflow-agent'), cwd: r.record.folder, agent_type: 'relay:planner' });
@@ -49,15 +49,16 @@ describe('recording a launch', () => {
     const recorded = r.record.events.filter((e) => e.event === 'answer');
     expect(recorded).toEqual([expect.objectContaining({ agentType: 'relay:planner', output: answer })]);
     expect(r.record.events.filter((e) => e.event === 'agent-stopped')).toEqual([expect.objectContaining({ agentType: 'relay:planner' })]);
-    expect(take(r)).toEqual({ took: ['plan'], refused: [], unfinished: [] });
+    expect(view(r.record).refused).toEqual([]);
+    expect(view(r.record).plan).toMatchObject({ summary: 'one step' });
   });
 });
 
 describe('the files only the scripts write', () => {
   test('a file only the scripts write is refused to every session and agent', () => {
     const r = run({ straight: true });
-    planLeg(r);
-    buildLeg(r);
+    planned(r);
+    built(r);
     const owned = [layout(r.record.folder).record, roundFile(r.record.folder, 1)];
     const free = [path.join(r.worktree, 'a.rb'), layout(r.record.folder).brief];
     const edit = (file: string, tool: string, who: Record<string, string>) => refusal(decide({
@@ -345,19 +346,17 @@ describe('outward steps', () => {
 });
 
 describe('ending a turn', () => {
-  test('a turn ending while a launch runs is a wait; one ending with a launch not ingested is held', () => {
+  test('no hook holds a turn', async () => {
+    const hooks = JSON.parse(fs.readFileSync(path.join(plugin, 'hooks', 'hooks.json'), 'utf-8')).hooks;
+    expect(Object.keys(hooks).sort()).toEqual(['PostToolUse', 'PreToolUse', 'SubagentStop']);
     const r = run({ straight: true });
-    planLeg(r);
-    started(r);
-    const stop = (name: string, more: Record<string, unknown> = {}) => decide({ ...fixture(name), session_id: SESSION, cwd: r.record.folder, ...more }) as any;
-
-    expect(stop('stop-workflow-running')).toBeNull();
-    expect(stop('stop-idle')).toEqual({ decision: 'block', reason: expect.stringContaining('is not ingested: `run-record.mts ingest 12`') });
-    expect(stop('stop-idle', { stop_hook_active: true })).toBeNull();
-    expect(stop('stop-idle', { session_id: 'another-session' })).toBeNull();
-    r.record = new RunRecord(r.record.folder);
-    take(r);
-    expect(stop('stop-idle')).toBeNull();
+    const judgeDies: Answerer = (label) => (label.parts.agent === 'judge' ? null : { findings: [], notes: [] });
+    await startRun(r, world(r, { check: judgeDies }));
+    expect(view(r.record).progress.done).toBe(false);
+    const d = drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });
+    for (const cwd of [r.record.folder, d.dir]) {
+      for (const name of ['stop-idle', 'stop-workflow-running']) expect(decide({ ...fixture(name), session_id: SESSION, cwd }), `${name} in ${cwd}`).toBeNull();
+    }
   });
 });
 
@@ -366,31 +365,6 @@ describe('an ended run', () => {
     const source = fs.readFileSync(path.join(plugin, 'scripts', 'guard.mts'), 'utf-8');
     expect(source).toMatch(/\bopenRuns\(/);
     expect(source.match(/(?<![\w.])runs\(|\.ended\b/g) ?? []).toEqual([]);
-  });
-
-  test('an abandoned run holds no turn, whatever launch it left', () => {
-    const r = run({ straight: true });
-    planLeg(r);
-    started(r);
-    r.record.append('abandoned', { why: 'replaced by another approach' });
-    expect(decide({ ...fixture('stop-idle'), session_id: SESSION, cwd: r.record.folder })).toBeNull();
-  });
-});
-
-describe('a leg launched again', () => {
-  test('a leg launched again after it stopped is held until it is ingested', async () => {
-    const r = run({ straight: true });
-    planLeg(r);
-    const judgeDies: Answerer = (label) => (label.parts.agent === 'judge' ? null : { findings: [], notes: [] });
-    await leg(r, world(r, { check: judgeDies }));
-    const printed = started(r);
-    await conduct(printed, runtime(world(r), r).rt);
-    const stop = () => decide({ ...fixture('stop-idle'), session_id: SESSION, cwd: r.record.folder }) as any;
-
-    expect(stop()).toEqual({ decision: 'block', reason: expect.stringContaining('is not ingested: `run-record.mts ingest 12`') });
-    r.record = new RunRecord(r.record.folder);
-    take(r);
-    expect(stop()).toBeNull();
   });
 });
 
@@ -458,7 +432,6 @@ describe('a drive is open', () => {
   const open = () => drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });
   const said = (d: ReturnType<typeof drive>, command: string, who: Record<string, string> = {}) =>
     refusal(decide({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: SESSION, cwd: d.dir, tool_input: { command }, ...who }));
-  const stopEvent = (d: ReturnType<typeof drive>, more: Record<string, unknown> = {}) => decide({ ...fixture('stop-idle'), session_id: SESSION, cwd: d.dir, ...more }) as any;
   const graphqlMutation = (mutation: string) => `gh api graphql -f query='mutation { ${mutation}(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`;
   const MERGES = ['gh pr merge 3 --squash', 'gh pr merge --auto', 'gh api -X PUT repos/o/api/pulls/3/merge', 'gh pr ready 3', graphqlMutation('mergePullRequest'), graphqlMutation('markPullRequestReadyForReview')];
   const PUSH = ['git', 'push'].join(' ');
@@ -484,21 +457,6 @@ describe('a drive is open', () => {
     for (const command of [...MERGES, PUSH]) expect(said(d, command), command).toMatch(/^A relay drive is open here/);
     d.record.append('ended', { why: 'abandoned' });
     for (const command of [...MERGES, PUSH, 'gh pr create --fill']) expect(said(d, command), command).toBeNull();
-  });
-
-  test('the Stop hook holds an open drive once with its next action', () => {
-    const d = open();
-    const held = stopEvent(d);
-    expect(held).toEqual({ decision: 'block', reason: expect.stringContaining(`drive.mts next '${ROADMAP}'`) });
-    expect(held.reason).toContain('drive.mts run');
-    expect(stopEvent(d, { stop_hook_active: true })).toBeNull();
-    expect(decide({ ...fixture('stop-workflow-running'), session_id: SESSION, cwd: d.dir })).toBeNull();
-    d.record.append('stopped', { why: 'a person decides' });
-    expect(stopEvent(d)).toBeNull();
-    d.record.append('resumed', { unblock: 'all' });
-    expect(stopEvent(d)).not.toBeNull();
-    d.record.append('ended', { why: 'finished' });
-    expect(stopEvent(d)).toBeNull();
   });
 
   test('a drive\'s record is written only by its scripts', () => {
@@ -575,15 +533,15 @@ describe('the drive commands of the audit and the navigator', () => {
 describe('a drive-nodes launch', () => {
   test('a drive\'s answers are recorded by its launch id', () => {
     const d = drive({ epics: [{ id: 'acme/api#2', tickets: [{ id: 'acme/api#4' }] }] });
-    d.record.append('launch', { id: 'L9', leg: 'design', args: { launch: 'L9', leg: 'design' } });
+    d.record.append('launch', { id: 'L9', stage: 'design', args: { launch: 'L9' } });
     const event = (e: Record<string, unknown>) => decide({ session_id: SESSION, cwd: d.dir, ...e });
-    event({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', tool_input: { name: 'relay:drive-nodes', args: { launch: 'L9', leg: 'design' }, script: 'x' }, tool_response: { runId: 'wf_9' } });
+    event({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', tool_input: { name: 'relay:drive-nodes', args: { launch: 'L9' }, script: 'x' }, tool_response: { runId: 'wf_9' } });
     event({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', tool_input: { name: 'relay:drive-nodes', args: { launch: 'other' }, script: 'x' } });
     const answer = { label: 'design:acme/api#4', launch: 'L9', acceptance: ['a'] };
     event({ hook_event_name: 'PostToolUse', tool_name: 'StructuredOutput', agent_id: 'a1', agent_type: 'relay:designer', tool_input: answer });
     event({ hook_event_name: 'PostToolUse', tool_name: 'StructuredOutput', agent_id: 'a2', agent_type: 'relay:designer', tool_input: { ...answer, launch: 'other' } });
     const events = new DriveRecord(d.record.folder).events;
-    expect(events.filter((e) => e.event === 'workflow-started')).toEqual([expect.objectContaining({ name: 'relay:drive-nodes', args: { launch: 'L9', leg: 'design' }, runId: 'wf_9' })]);
+    expect(events.filter((e) => e.event === 'workflow-started')).toEqual([expect.objectContaining({ name: 'relay:drive-nodes', args: { launch: 'L9' }, runId: 'wf_9' })]);
     expect(events.filter((e) => e.event === 'answer')).toEqual([expect.objectContaining({ agentType: 'relay:designer', output: answer })]);
   });
 });

@@ -1,0 +1,28 @@
+{
+  "round": 2,
+  "contents": {
+    "api": "3ddec368923e776e006265fdbc90bcfaa241eed4"
+  },
+  "green": true,
+  "problems": [],
+  "environment": [],
+  "steps": [
+    {
+      "repo": "api",
+      "step": "check",
+      "command": "test ! -f broken",
+      "exit": 0,
+      "seconds": 0,
+      "log": "/tmp/folder-1/.relay/runs/acme-api#12/gate/round.2.api.0-check.log"
+    }
+  ],
+  "moved": true,
+  "changed": {
+    "api": [
+      "a.rb"
+    ]
+  },
+  "tests": {
+    "api": []
+  }
+}

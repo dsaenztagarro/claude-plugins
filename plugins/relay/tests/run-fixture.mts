@@ -5,14 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { round } from '../scripts/gate.mts';
-import { ingest, type Ingested, type Workflow } from '../scripts/run/ingest.mts';
-import { args } from '../scripts/run/lifecycle.mts';
+import { approve, args } from '../scripts/run/lifecycle.mts';
 import { CHECK_NODES, PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
 import { labelOf, placeOf } from '../scripts/run/labels.mts';
 import { contents } from '../scripts/run/content.mts';
 import { hooksOf, originOf } from '../scripts/run/git.mts';
-import { start, type RunRecord, type Start } from '../scripts/run/record.mts';
+import { roundFile, start, type RunRecord, type Start } from '../scripts/run/record.mts';
 import { dispatches, notNeeded, triageOf } from '../scripts/run/rules/triage.mts';
+import { view } from '../scripts/run/view.mts';
 
 export const folder = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'relay-run-')));
 
@@ -39,7 +39,8 @@ export function write(dir: string, files: Record<string, string>): void {
   }
 }
 
-export interface Run { record: RunRecord; worktree: string; base: string; shipped: string; workflow: Workflow }
+/** `straight` is how the test's starts of the workflow run: each start says it, the record keeps no term of it. */
+export interface Run { record: RunRecord; worktree: string; base: string; straight: boolean }
 
 /** A bare repository beside the run, as the worktree's origin, and the worktree on the pass's branch, recorded as `worktrees` records a cut. */
 function cutAs(record: RunRecord, worktree: string): string {
@@ -53,19 +54,17 @@ function cutAs(record: RunRecord, worktree: string): string {
 }
 
 /** A started run with one repository, `api`, cut and recorded; `dir` is the folder the session runs in, which a drive's runs share. */
-export function run(terms: Partial<Start> = {}, files: Record<string, string> = {}, key = '12', dir = folder()): Run {
+export function run({ straight = false, ...terms }: Partial<Start> & { straight?: boolean } = {}, files: Record<string, string> = {}, key = '12', dir = folder()): Run {
   const record = start(dir, key, { kind: 'story', ...terms });
   const worktree = repository(path.join(record.paths.ws, 'api'), files);
   const base = cutAs(record, worktree);
-  const shipped = path.join(record.folder, '..', `${WORKFLOW}.js`);
-  fs.writeFileSync(shipped, 'export const meta = {}\n');
   if (record.drive !== null) fs.writeFileSync(record.paths.brief, '## Design\n\n**Signed off:** dev, today\n');
-  return { record, worktree, base, shipped, workflow: { name: `${PLUGIN}:${WORKFLOW}`, file: shipped } };
+  return { record, worktree, base, straight };
 }
 
-/** Print the next launch's arguments and record that the shipped workflow started with them. */
-export function launched(r: Run): Record<string, any> {
-  const printed = args(r.record, '/plugin/scripts');
+/** Print what a start is handed and record that the shipped workflow started with it, as the hook does. */
+export function launched(r: Run, straight = r.straight): Record<string, any> {
+  const printed = args(r.record, '/plugin/scripts', straight);
   r.record.append('workflow-started', { name: `${PLUGIN}:${WORKFLOW}`, args: printed });
   return printed;
 }
@@ -76,36 +75,56 @@ export function answer(r: Run, launch: Record<string, any>, label: string, agent
   r.record.append('answer', { agentType: `${PLUGIN}:${agent}`, output: { label, launch: launch.launch, ...output }, ...content });
 }
 
-export const take = (r: Run): Ingested => ingest(r.record, r.workflow);
-
 export const STEP = { repo: 'api', module: 'core', agent: 'implementer', step: 'add the total' };
 
-export function planLeg(r: Run): Ingested {
-  const launch = launched(r);
-  answer(r, launch, 'plan', 'planner', { summary: 'one step', steps: [STEP] });
-  return take(r);
+/** The plan answered: a person's run then waits at the plan checkpoint. */
+export function planned(r: Run, straight = r.straight): Record<string, any> {
+  const launch = launched(r, straight);
+  answer(r, launch, labelOf('plan', { attempt: 1 }), 'planner', { summary: 'one step', steps: [STEP] });
+  return launch;
 }
 
 export interface Reported { severity: string; where: string; what: string }
 
 /**
- * The build leg, whole: the step done, one gate round on a change to `a.rb`, every needed check answered, and the
+ * The plan approved, then the step done, one gate round on a change to `a.rb`, every needed check answered, and the
  * reviewer's findings upheld by the verifier unless `verdicts` says otherwise.
  */
-export function buildLeg(r: Run, reported: Reported[] = [], verdicts?: Record<string, unknown>): Ingested {
-  const launch = launched(r);
+export function built(r: Run, reported: Reported[] = [], verdicts?: Record<string, unknown>, straight = r.straight): Record<string, any> {
+  if (view(r.record).waitingAt === 'plan') approve(r.record);
+  const launch = launched(r, straight);
   answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
   write(r.worktree, { 'a.rb': 'total = 2\n' });
   const gate = round(r.record);
-  answer(r, launch, labelOf('gate', { round: gate.round }), 'gate', { green: gate.green, moved: gate.moved, fixable: gate.problems.length > 0, notNeeded: notNeeded(triageOf(gate)) });
+  answer(r, launch, labelOf('gate', { round: 1 }), 'gate', { green: gate.green, moved: gate.moved, fixable: gate.problems.length > 0, notNeeded: notNeeded(triageOf(gate)) });
   for (const node of CHECK_NODES) {
     for (const d of dispatches(node, ['api'])) {
-      answer(r, launch, labelOf('check', { node, ...d }), d.agent, { findings: d.agent === 'reviewer' ? reported : [], notes: [] });
+      answer(r, launch, labelOf('check', { node, ...d, pass: 1 }), d.agent, { findings: d.agent === 'reviewer' ? reported : [], notes: [] });
     }
   }
-  const ids = Object.fromEntries(reported.map((_, index) => [placeOf({ node: 'review', agent: 'reviewer', repo: 'api', index }), {}]));
-  if (reported.length) answer(r, launch, labelOf('verdict', { pass: 1 }), 'verifier', { verdicts: verdicts ?? ids });
-  return take(r);
+  const places = Object.fromEntries(reported.map((_, index) => [placeOf({ node: 'review', agent: 'reviewer', repo: 'api', index }), {}]));
+  if (reported.some((f) => f.severity !== 'low')) answer(r, launch, labelOf('verdict', { pass: 1 }), 'verifier', { verdicts: verdicts ?? places });
+  return launch;
 }
 
 export const FINDING: Reported = { severity: 'high', where: 'a.rb:1', what: 'the total is wrong' };
+
+/**
+ * A finding of the reviewer's on `where`, through the answers a start would have left on a run that may be closed: the
+ * plan, its step, a gate round on the content as it stands, and every check.
+ */
+export function raised(r: Run, where: string, what = 'x'): void {
+  if (!r.record.last('launch')) r.record.append('launch', { id: 'L1', nodes: ['review', 'judge', 'prove'], rounds: 2 });
+  const launch = { launch: r.record.last('launch')!.id };
+  answer(r, launch, labelOf('plan', { attempt: 1 }), 'planner', { summary: 'one step', steps: [STEP] });
+  answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+  if (!r.record.last('gate-ran')) {
+    fs.mkdirSync(r.record.paths.gate, { recursive: true });
+    fs.writeFileSync(roundFile(r.record.folder, 1), JSON.stringify({ round: 1, green: true, problems: [], environment: [], contents: contents(r.record.repos()), moved: true }));
+    r.record.append('gate-ran', { round: 1 });
+  }
+  answer(r, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
+  for (const node of CHECK_NODES) {
+    for (const d of dispatches(node, ['api'])) answer(r, launch, labelOf('check', { node, ...d, pass: 1 }), d.agent, { findings: d.agent === 'reviewer' ? [{ severity: 'high', where, what }] : [] });
+  }
+}

@@ -1,6 +1,6 @@
 # relay
 
-A ticket whose design a person signed off, built to one pull request per repository, with a Workflow script conducting the middle of the run in legs and a person's checkpoint between them; and a roadmap of such tickets built unattended, each merged into its epic's branch only through the run's record.
+A ticket whose design a person signed off, built to one pull request per repository, with a Workflow script running the middle of the run as one flow from the top over the answers the run holds, and stopping where it waits for a person; and a roadmap of such tickets built unattended, each merged into its epic's branch only through the run's record.
 
 ```bash
 claude plugin marketplace add dsaenztagarro/claude-plugins
@@ -10,7 +10,7 @@ claude plugin install relay@dsaenztagarro
 | | Does |
 |---|---|
 | `/relay:design` | settles a ticket's design with you and writes it on the ticket as a `## Design` section — decisions, repositories, acceptance lines — signed off only on your word; for a bug, finds the cause and the failing test first. Changes no code |
-| `/relay:build` | builds a signed-off ticket: the plan, the implementation, the gate, the checks and the fix rounds in three workflow legs, then one pull request per repository and the run's status on the ticket. Never merges |
+| `/relay:build` | builds a signed-off ticket: the plan, the implementation, the gate, the checks and the fix rounds as one workflow flow, with a checkpoint for you after the plan and after the findings, then one pull request per repository and the run's status on the ticket. Never merges |
 | `/relay:drive` | builds a roadmap, or one epic of it, ticket after ticket with nobody at the checkpoints: designs the tickets that have no design, decides what they leave open from sources, builds each in a run of its own, merges each into its epic's branch through the record, probes and audits each epic's live checks before it builds, has a navigator re-evaluate the plan while it builds, and with `--merge-epics` merges each finished epic into the default branch. The only command that merges |
 
 `relay` is the same delivery pipeline as [`sdlc`](../sdlc/README.md), conducted the other way: `sdlc` runs every stage from the session, where each one can be seen and steered, and `relay` hands the stretch from the plan to the last check to a workflow, so the order is code and the agents' reports stay out of the session's context.
@@ -26,17 +26,19 @@ It needs Node 22.18 or later, and each repository it builds needs a `relay.json`
         v
  /relay:build <ticket>
         |
-   session   intake -> preflight -> record start -> worktrees
-   leg 1     workflow: plan
-        |    <-- checkpoint: approve the plan, or a note that replans
-   leg 2     workflow: implement -> gate rounds -> checks -> verifier
-        |    <-- checkpoint: dismiss a finding, or a note for the fixer
-   leg 3     workflow: fix rounds -> prove again
+   session    intake -> preflight -> record start -> worktrees
+   workflow   plan
+        |     <-- waits for you: approve the plan, or a note that asks the planner again
+   workflow   implement -> gate rounds -> checks -> verifier
+        |     <-- waits for you, when a fix is due: dismiss, decide, a note for the fixer, approve
+   workflow   fix rounds -> prove again
         |
-   session   publish: one commit + push + one pull request per repository -> close -> status on the ticket
+   session    publish: one commit + push + one pull request per repository -> close -> status on the ticket
 ```
 
-A plan the run refuses — a step in a repository the ticket does not touch, code before its tests — stops at the plan checkpoint even on a straight run, and the plan launched after it is handed the refusal and your note.
+The three workflow rows are one flow, written once in the workflow. Every start of it, from `run-record.mts args`, runs the flow from the top over the answers the run holds: a step that has an answer asks no agent again, and a step whose agent answers nothing ends the start. The record says what comes next by running the same flow with no agent.
+
+A plan that breaks the run's rules twice — a step in a repository the ticket does not touch, code before its tests — waits for your note even on a straight run, and the planner is asked again with the refusal and your note.
 
 The checks a change calls for are read from the files the gate round found changed: the reviewer, the rules agent, the Judge and the prover check every change, and the security check runs only when the change touches code or configuration that ships, not tests, docs or styles alone. A repository's tests are the files its `relay.json` subsystems name under `tests`, else the files named and placed like tests.
 
@@ -48,7 +50,7 @@ Every commit, push and pull request goes through `run-record.mts publish`, which
 A design may carry `### Live checks` before `### Acceptance`: one bullet per check, with indented `role:`, `environment: isolated | shared`, `access: read | write`, one or more `run:` commands in order, and `expect:` with an exit code and a regular expression over stdout.
 A check with no `expect:`, no command that drives it, or no role or access is an open point, never a live check.
 
-When a design has live checks the build leg runs a `live` node beside review, judge and prove: `relay:live-checker` runs each line through `live.mts`, which records its exit codes and output against the content of the worktrees.
+When a design has live checks the checks include a `live` node beside review, judge and prove: `relay:live-checker` runs each line through `live.mts`, which records its exit codes and output against the content of the worktrees.
 A line passes only on a recorded run on the content the gate last ran on whose output matches its oracle; an agent's word for it counts for nothing.
 A red line is a finding the fix rounds take and recheck by running it again.
 A line red by its environment — a role with no target, a missing tool, a failing setup or teardown, a write on a read-only role — goes to no fixer.
@@ -94,7 +96,7 @@ Every form above, and:
 
 ```bash
 /relay:build #12                  # stops at the plan and the findings checkpoints
-/relay:build #12 --straight       # runs the three legs without stopping
+/relay:build #12 --straight       # runs without stopping at the checkpoints
 /relay:build #12 --rounds 3       # three fix rounds per node instead of two (0 to 9)
 /relay:build #12 --straight --rounds 0   # no fix rounds: findings go under Still open
 ```
@@ -125,7 +127,7 @@ An autonomous design carries `**Autonomous:**` where a person's `**Signed off:**
 
 ### Picking a run back up
 
-A session that ended mid-run continues it with the same command: `/relay:build #12` finds the run's record and does what `run-record.mts next 'acme/api#12'` says, ingesting a leg the session never read and launching what is left, without asking any agent that already answered again.
+A session that ended mid-run, or a workflow that died, continues with the same command: `/relay:build #12` finds the run's record and does what `run-record.mts next 'acme/api#12'` says, starting the workflow again under the run's one launch id, so no agent that already answered is asked again.
 
 ### Where to start a session
 
@@ -136,10 +138,10 @@ As with `sdlc`: in the repository's checkout, or, for a ticket whose `### Reposi
 | | `/sdlc:build` | `/relay:build` |
 |---|---|---|
 | conducts the order | the session, from the skill's text | the record and a workflow, in code |
-| stops for a person | clarify questions and the design gate, before code | the plan and the findings checkpoints, between legs; the design is settled before, by `/relay:design` |
-| the agents' reports | land in the session's context | go to the record through hooks; the session reads only what `ingest` prints |
+| stops for a person | clarify questions and the design gate, before code | the plan and the findings checkpoints, where the flow waits for an answer; the design is settled before, by `/relay:design` |
+| the agents' reports | land in the session's context | go to the record through hooks; the session reads only what `next` prints |
 | the gate | the project's `AGENTS.md` command, run by the session | `relay.json`'s steps, run by `gate.mts`, which writes each round's result against the content it ran on |
-| what is measured | the findings ledger: rounds per node, findings by id | `run-record.mts status`: each leg's wall-clock, rounds per node, findings raised, refuted, fixed, dismissed and left open, posted on the ticket |
+| what is measured | the findings ledger: rounds per node, findings by id | `run-record.mts status`: each node's wall-clock, rounds per node, findings raised, refuted, fixed, dismissed and left open, posted on the ticket |
 
 To compare them, build like tickets with each and read the status `relay` posts beside the ledger `sdlc` keeps.
 
@@ -151,7 +153,7 @@ To compare them, build like tickets with each and read the status `relay` posts 
 | `gate.mts` | `preflight` checks each repository's `relay.json`, and with `--brief` the live roles a ticket names; `round` runs a gate round |
 | `live.mts` | `run` runs one live line and records the run against the content it ran on; the only way a line counts |
 | `drive.mts` | a drive's command line: `start`, `sync`, `estimate`, `next`, `status`, `signals`, `args`, `ingest`, `design-body`, `decisions-body`, `posted`, `probe`, `replan`, `run`, `approve`, `merge`, `epic-pr`, `merge-epic`, `stop`, `resume`, `end`; the only script that merges, and only through the record's rules |
-| `run-record.mts` | the run's record: `start`, `worktrees`, `args`, `ingest`, `checkpoint`, `plan`, `note`, `dismiss`, `decide`, `next`, `still-open`, `notes`, `status`, `diff`, `publish`, `close`, `abandon`; `publish` is the only writer of a run's commits |
+| `run-record.mts` | the run's record: `start`, `worktrees`, `args`, `approve`, `plan`, `note`, `dismiss`, `decide`, `next`, `still-open`, `notes`, `status`, `diff`, `publish`, `close`, `abandon`; `publish` is the only writer of a run's commits |
 
 The agents — planner, test-author, implementer, gate, reviewer, rules, security, judge, prover, live-checker, verifier, fixer — are dispatched by the `build-nodes` workflow only.
 The drive's agents — designer, clarifier, decider, epic-reviewer, verification-auditor, navigator — are dispatched by the `drive-nodes` workflow only, each answering with structured output the drive's `ingest` holds to a contract; a plugin agent runs only `drive.mts next`, `status`, `signals` and `estimate`.
