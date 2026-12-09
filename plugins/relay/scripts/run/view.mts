@@ -65,14 +65,12 @@ export interface Launch { id: string; nodes: string[]; rounds: number; started: 
 export interface View {
   key: string;
   terms: { kind: Kind; rounds: number };
-  /** Whether the latest start of the workflow ran without stopping for a person. */
-  straight: boolean;
   repos: Repo[];
   ended: 'closed' | 'abandoned' | null;
   plan: Plan | null;
   live: Live;
   launch: Launch | null;
-  /** Where the run's flow ends over the answers that stand, and what it found on the way. */
+  /** Where the run's flow ends over the answers that stand, for a start that stops for a person, and what it found on the way. */
   progress: Progress;
   /** Each answer of the launch that does not stand, with why. */
   refused: string[];
@@ -185,7 +183,6 @@ export function view(record: RunRecord): View {
   const launch: Launch | null = launchEvent
     ? { id: launchEvent.id, nodes: launchEvent.nodes, rounds: launchEvent.rounds, started: last('workflow-started', (e) => e.args?.launch === launchEvent.id) ?? null }
     : null;
-  const straight = launch?.started?.args?.straight === true;
 
   // The answers that stand, and the person's, in the order the record holds them; `where` is each one's place in the pass.
   const handed: Handed[] = [];
@@ -248,7 +245,8 @@ export function view(record: RunRecord): View {
     paths: { brief: record.paths.brief, plan: record.paths.plan, gate: record.paths.gate, ws: record.paths.ws }, live: liveLines, handed: [...handed],
   });
   const progressFor = (start: boolean) => replay(flow(input('-', start)));
-  const progress = progressFor(straight);
+  // Where a run waits is where a start that stops for a person would: every verb that answers a checkpoint reads it here.
+  const progress = progressFor(false);
 
   const findings = progress.findings;
   const openOf = (node?: string) => findings.filter((f) => f.open && (node === undefined || f.node === node));
@@ -292,7 +290,7 @@ export function view(record: RunRecord): View {
   const outcomes = new Map(pass.filter((e) => e.event === 'published' || e.event === 'unchanged').map((e) => [e.repo as string, e]));
 
   return {
-    key: record.key, terms: { kind: terms.kind, rounds: launch?.rounds ?? terms.rounds }, straight, repos, ended, plan: progress.plan, live, launch, progress, refused,
+    key: record.key, terms: { kind: terms.kind, rounds: launch?.rounds ?? terms.rounds }, repos, ended, plan: progress.plan, live, launch, progress, refused,
     planRefusal: progress.wait?.refusal ?? null, latest, findings,
     noteFindings: progress.notes,
     unchanged: latest?.changed ? repos.filter((r) => latest.changed![r.name]?.length === 0).map((r) => r.name) : [],

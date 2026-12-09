@@ -210,7 +210,7 @@ describe('a red line', () => {
     expect(raised[0]!.what).toBe('the total: expected exit 0 with stdout matching /ok/, got exit 0; the run is in live.1.json');
     expect(raised[0]!.what).not.toMatch(/bad/);
     expect(tail(r).fixable('live')).toHaveLength(1);
-    expect(tail(r).progress.next).toEqual(['fix:live:1']);
+    expect(tail(r).progressFor(true).next).toEqual(['fix:live:1']);
 
     // The recheck runs the line again; a claim of `fixed` over a line still red is not taken.
     const liar: Answerer = (_, prompt) => ({ answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: 'fixed' })) });

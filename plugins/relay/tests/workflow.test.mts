@@ -85,10 +85,11 @@ describe('one flow from the top', () => {
 
   test('the record names the next step by running the workflow\'s own flow with no agent', async () => {
     const r = started();
-    planned(r, true);
+    planned(r);
+    approve(r.record);
     const progress = view(r.record).progress;
     expect(progress.next).toEqual(['implement:0:implementer:api']);
-    expect(progress).toEqual(replay(flow(view(r.record).input('-', true))));
+    expect(progress).toEqual(replay(flow(view(r.record).input('-', false))));
     expect(next(r.record)).toMatch(/^The run goes on from the top: start relay:build-nodes with the arguments `run-record\.mts args 12` prints\. It asks implement:0:implementer:api,/);
     const first = await startRun(r, world(r), { straight: true });
     expect(first.calls[0]!.label).toBe(progress.next[0]);
@@ -134,7 +135,7 @@ describe('one flow from the top', () => {
     expect(view(r.record).progress.next).toEqual(['plan:1']);
     expect(view(r.record).refused).toEqual(['plan:1: answered by relay:implementer, not relay:planner']);
     answer(r, launch, 'plan:1', 'planner', PLANNED);
-    expect(view(r.record).progress.next).toEqual(['implement:0:implementer:api']);
+    expect(view(r.record).progressFor(true).next).toEqual(['implement:0:implementer:api']);
   });
 
   test('a launch whose script or arguments differ from what the record would print is not refused', () => {
@@ -143,7 +144,7 @@ describe('one flow from the top', () => {
     r.record.append('workflow-started', { name: 'a-copy-of-build-nodes', args: { ...printed, handed: [], straight: true, kind: 'bug', extra: 1 } });
     answer(r, printed, 'plan:1', 'planner', PLANNED);
     expect(view(r.record).plan).toMatchObject({ steps: [STEP] });
-    expect(view(r.record).progress.next).toEqual(['implement:0:implementer:api']);
+    expect(view(r.record).progressFor(true).next).toEqual(['implement:0:implementer:api']);
   });
 });
 
@@ -204,6 +205,17 @@ describe('the checkpoints', () => {
     expect(again.calls[0]!.prompt).toMatch(/keep to api[\s\S]*Your last plan broke the run's rules[\s\S]*step 0 changes web/);
     expect(view(r.record).plan).toMatchObject({ steps: [STEP] });
     expect(state(r.record)).toBe('finished');
+  });
+
+  test('a run waits where a start that stops for a person would, for every verb alike, whatever the last start was', async () => {
+    const r = started();
+    await startRun(r, world(r, { implement: () => null }), { straight: true, session: 'session-a' });
+    expect(view(r.record).waitingAt).toBe('plan');
+    expect(() => args(r.record, '/plugin/scripts', false)).toThrow(/waits at the plan checkpoint[\s\S]*run-record\.mts approve/);
+    expect(args(r.record, '/plugin/scripts', true).straight).toBe(true);
+    approve(r.record);
+    expect(view(r.record).waitingAt).toBeNull();
+    expect(args(r.record, '/plugin/scripts', false).straight).toBe(false);
   });
 
   test('a person\'s run waits at the plan until an approval or a note, and a note asks the planner again', async () => {
