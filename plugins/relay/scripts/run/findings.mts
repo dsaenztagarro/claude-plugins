@@ -20,6 +20,7 @@ export function stillOpen(record: RunRecord): string {
     ...[...v.open(), ...v.findings.filter((f) => f.dismissed !== undefined)].map(line),
     ...v.live.environment.map((e) => `- ${e.line.id} [live] ${e.line.title}: red by its environment, no fixer is sent: ${e.fault.detail}`),
     ...v.live.openPoints.map((point) => `- open point: ${point}`),
+    ...(v.proofHalt ? [`- proof: not taken again, since the prover moved the content ${v.proofHalt.times} times, last by ${v.proofHalt.files.join(', ') || 'files the gate found unchanged'}: no proof holds for the content published; make the repository ignore what the checks write, then build again`] : []),
   ];
   return lines.length ? lines.join('\n') : 'No finding is open.';
 }

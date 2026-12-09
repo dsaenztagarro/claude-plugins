@@ -106,6 +106,8 @@ export interface View {
   gateToFix: boolean;
   /** The nodes that may still have a fix round. */
   nodesToFix: string[];
+  /** The proof not taken again, the prover having moved the content more times than the run has rounds: how many, and the files its last move left. */
+  proofHalt: { times: number; files: string[] } | null;
   /** Each loop's last fix round, `verify` the gate's. */
   lastRounds: Record<string, LastRound>;
   /** A loop's rounds as its next fix round would see them. */
@@ -280,6 +282,13 @@ export function view(record: RunRecord): View {
     return { node, seconds: Math.round(total / 1000) };
   });
 
+  /** The files a move left: those the round on the moved content found changed that the round before it did not. */
+  const haltOf = (halt: Progress['proofHalt']) => {
+    if (!halt) return null;
+    const changed = (round: number | null) => Object.values(rounds.find((r) => r.round === round)?.changed ?? {}).flat();
+    const before = new Set(changed(halt.from));
+    return { times: halt.times, files: changed(halt.to).filter((file) => !before.has(file)) };
+  };
   const ended = record.ended();
   const state: State = ended ?? (progress.wait ? 'waiting' : progress.done ? 'finished' : 'open');
 
@@ -294,7 +303,7 @@ export function view(record: RunRecord): View {
     noChange: [...outcomes.entries()].filter(([, e]) => e.event === 'unchanged').map(([repo]) => repo),
     committed: of('committed').map((e) => ({ repo: e.repo as string, branch: e.branch as string, commit: e.commit as string, content: e.content as string })),
     published: [...outcomes.values()].filter((e) => e.event === 'published').map((e) => ({ repo: e.repo as string, url: e.url as string, commit: e.commit as string, content: e.content as string, draft: e.draft === true })),
-    developerNotes: progress.developerNotes, wallClock,
+    developerNotes: progress.developerNotes, wallClock, proofHalt: haltOf(progress.proofHalt),
     rounds: roundsOf, open: openOf, fixable, questions, redOnChange: red, gateToFix, nodesToFix, lastRounds, roundFacts, stop,
     waitingAt: progress.wait?.checkpoint ?? null, state, input, progressFor,
   };

@@ -39,6 +39,7 @@ A change is its content: a worktree's content id is the tree git gives its files
 Every record of a proof names the content it ran on — a gate round, a live line's run, a check's answer, taken by the hook as the answer arrives — and whether such a record holds for a content is answered by one function, `holds` in `rules/proof.mts`, for a gate round taken again, a round that moved, the proof and a live line alike; a record that names no content holds for none.
 A gate round on the content a green round before it ran on runs nothing again: it is that round's result, which moved nothing. A red one runs again, since its environment may have been mended.
 A proof stands only on a content the gate has a word on, a round the record holds having run on it, and the flow takes it again once a round moved the content since.
+A prover that moves the content each time it is asked would be asked for ever, so a proof answered on content its own check moved is counted, and once the count passes the run's fix rounds the proof is not asked again: the run publishes as a draft, with the count and the files the last move left under Still open, as a loop that stopped with no progress does.
 The workflow reads no file, so it learns the content from the gate rounds the record hands it, and asks the same rule.
 
 The base is recorded once, when `worktrees` cuts the worktree: the commit it stands on, its origin's fetch and push URLs as git expands them, and its hooks path.
