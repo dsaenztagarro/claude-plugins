@@ -187,7 +187,8 @@ var text2 = (value) => typeof value === "string" && value.length > 0;
 var texts = (value) => Array.isArray(value) && value.every((v) => typeof v === "string");
 var flag = (value) => typeof value === "boolean";
 var PEOPLE = ["approved", "note", "dismissed", "decided"];
-var handed = (value) => Array.isArray(value) && value.every((h) => object(h) && (text2(h.label) && object(h.answer) || PEOPLE.includes(h.person)));
+var result = (v) => object(v) && flag(v.green) && flag(v.moved) && flag(v.fixable) && texts(v.notNeeded) && object(v.contents);
+var handed = (value) => Array.isArray(value) && value.every((h) => object(h) && (text2(h.label) && object(h.answer) || PEOPLE.includes(h.person) || result(h.round)));
 var CHECKS = {
   key: text2,
   launch: text2,
@@ -201,8 +202,7 @@ var CHECKS = {
   repos: (v) => Array.isArray(v) && v.length > 0 && v.every((r) => object(r) && text2(r.name) && text2(r.worktree) && text2(r.base)),
   paths: (v) => object(v) && ["brief", "plan", "gate", "ws"].every((k) => text2(v[k])),
   live: (v) => Array.isArray(v) && v.every((l) => object(l) && text2(l.id) && text2(l.title) && Array.isArray(l.run)),
-  handed,
-  outside: (v) => v === null || object(v) && flag(v.green) && flag(v.moved) && flag(v.fixable) && texts(v.notNeeded) && object(v.contents)
+  handed
 };
 function validate(raw) {
   if (!object(raw)) throw new Error("relay:build-nodes is started with the arguments `run-record.mts args <key>` prints, and it was given none");
@@ -364,6 +364,7 @@ var Run = class {
   input;
   answers = /* @__PURE__ */ new Map();
   people = [];
+  rounds = [];
   used = /* @__PURE__ */ new Set();
   /** The furthest record index of an answer the flow has taken: a checkpoint is passed by an answer after it. */
   cursor = -1;
@@ -394,6 +395,7 @@ var Run = class {
     this.input = input;
     input.handed.forEach((h, at) => {
       if ("label" in h) this.answers.set(h.label, [...this.answers.get(h.label) ?? [], { answer: h.answer, at }]);
+      else if ("round" in h) this.rounds.push({ result: h.round, at });
       else this.people.push({ entry: h, at });
     });
   }
@@ -448,6 +450,14 @@ var Run = class {
   /** Whether the run holds an agent's answer recorded after the furthest one taken: the checkpoint was gone past. */
   passed() {
     return [...this.answers.values()].some((list2) => list2.some((h) => h.at > this.cursor));
+  }
+  /** The latest gate round a session ran after the furthest answer taken, taken once; none when this start asked a gate step itself, whose round is newer. */
+  takeRound() {
+    if (this.gatedLive) return null;
+    const latest = this.rounds.filter((o) => o.at > this.cursor).at(-1);
+    if (!latest) return null;
+    this.cursor = latest.at;
+    return latest.result;
   }
   stop(checkpoint, refusal = null, plan4 = null) {
     this.wait = { checkpoint, refusal, plan: plan4 };
@@ -658,7 +668,6 @@ function* again(r, line, pass) {
 }
 function* order(r) {
   const line = { at: null };
-  let outside = r.input.outside;
   yield* plan3(r, line);
   yield* implement2(r, line);
   yield* gate2(r, line);
@@ -670,9 +679,9 @@ function* order(r) {
     yield* fixRounds(r, line);
     yield* gateRounds(r, line);
     if (yield* again(r, line, pass)) continue;
-    if (outside && !r.gatedLive) {
+    const outside = r.takeRound();
+    if (outside) {
       taken(r, { ...outside, moved: !holds(outside.contents, r.content) });
-      outside = null;
       continue;
     }
     if (!r.input.drive) return;

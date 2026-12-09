@@ -66,7 +66,7 @@ The record describes no order of its own.
 To say what comes next, which findings stand and how many rounds each loop spent, it runs the same flow, imported from the source the bundle is built from, over the same answers with a driver that starts no agent; the flow is a generator, so the workflow's driver awaits each agent and the record's answers each step from what it holds.
 What an agent could misreport is taken from the record instead of the agent: a gate step's answer is the round the gate wrote just before it, which no other step took, and a live check's or a live recheck's is the lines' recorded runs on the content the gate last ran on.
 The workflow reads no file, so a start learns of a live line red by its change only from the record, at the start after the one that ran it.
-A gate round a session runs after the flow's own is taken once at the flow's end, as the gate's word on the content as it stands.
+A gate round no gate step took, which a session ran, is handed to the flow at its place in the record and taken once the flow's rounds before it are done, as the gate's word on the content as it stands.
 
 A place the run waits for a person is an input the flow reads, not a state: the plan checkpoint after a plan, unless the start is straight, and the findings checkpoint once the checks are verified and a fix round is due.
 The flow ends there while the record holds no answer of the person's: an approval or a note at the plan, an approval at the findings after any dismissals, decisions and notes.

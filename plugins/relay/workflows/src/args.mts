@@ -17,11 +17,11 @@ export type Person =
   | { person: 'dismissed'; id: string; why: string }
   | { person: 'decided'; id: string; decision: string };
 
-/** An agent's answer under its label, or a person's: the flow reads them in this order. */
-export type Handed = { label: string; answer: Record<string, any> } | Person;
-
 /** A gate round's result as the record reads it from the gate's own file. */
 export interface GateResult { green: boolean; moved: boolean; fixable: boolean; notNeeded: string[]; contents: Record<string, string> }
+
+/** An agent's answer under its label, a person's, or a gate round no gate step took, which a session ran: the flow reads them in this order. */
+export type Handed = { label: string; answer: Record<string, any> } | Person | { round: GateResult };
 
 export interface Input {
   key: string;
@@ -41,8 +41,6 @@ export interface Input {
   /** The design's live checks, which the live node runs. */
   live: LiveLine[];
   handed: Handed[];
-  /** The latest gate round run after every round a gate step took, as the session runs one on content no step left; null when none ran. */
-  outside: GateResult | null;
 }
 
 const object = (value: unknown): value is Record<string, any> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -50,8 +48,9 @@ const text = (value: unknown) => typeof value === 'string' && value.length > 0;
 const texts = (value: unknown) => Array.isArray(value) && value.every((v) => typeof v === 'string');
 const flag = (value: unknown) => typeof value === 'boolean';
 const PEOPLE = ['approved', 'note', 'dismissed', 'decided'];
+const result = (v: unknown) => object(v) && flag(v.green) && flag(v.moved) && flag(v.fixable) && texts(v.notNeeded) && object(v.contents);
 const handed = (value: unknown) => Array.isArray(value)
-  && value.every((h) => object(h) && ((text(h.label) && object(h.answer)) || PEOPLE.includes(h.person)));
+  && value.every((h) => object(h) && ((text(h.label) && object(h.answer)) || PEOPLE.includes(h.person) || result(h.round)));
 
 const CHECKS: Record<keyof Input, (value: any) => boolean> = {
   key: text,
@@ -67,7 +66,6 @@ const CHECKS: Record<keyof Input, (value: any) => boolean> = {
   paths: (v) => object(v) && ['brief', 'plan', 'gate', 'ws'].every((k) => text(v[k])),
   live: (v) => Array.isArray(v) && v.every((l) => object(l) && text(l.id) && text(l.title) && Array.isArray(l.run)),
   handed,
-  outside: (v) => v === null || (object(v) && flag(v.green) && flag(v.moved) && flag(v.fixable) && texts(v.notNeeded) && object(v.contents)),
 };
 
 /** The arguments as the record prints them; one missing or malformed is refused with what is wrong. */

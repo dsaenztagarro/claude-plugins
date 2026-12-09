@@ -10,7 +10,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { labelOf } from '../scripts/run/labels.mts';
-import { approve, args, next, note, state } from '../scripts/run/lifecycle.mts';
+import { approve, args, next, note, publicationOf, state } from '../scripts/run/lifecycle.mts';
+import { round } from '../scripts/gate.mts';
+import { contentOf } from '../scripts/run/content.mts';
 import { view } from '../scripts/run/view.mts';
 import type { Handed } from '../workflows/src/args.mts';
 import { flow } from '../workflows/src/flow.mts';
@@ -273,6 +275,29 @@ describe('the gate\'s rounds', () => {
     const played = await startRun(r, world(r, { implement: breaks, fix: tries, check: (label) => (label.parts.pass === '1' ? reviewed(label, '') : { findings: [] }) }), { straight: true });
     expect(labels(played.calls).filter((l) => l.startsWith('fix:'))).toEqual(['fix:verify:1', 'fix:review:1', 'fix:verify:2']);
     expect(view(r.record).roundFacts('verify')).toMatchObject({ spent: 2 });
+  });
+});
+
+describe('a gate round the session runs', () => {
+  test('a gate round the session runs is taken at its place in the record, whatever a later start records', async () => {
+    const r = started({ rounds: 1 });
+    await startRun(r, world(r), { straight: true });
+    write(r.worktree, { 'a.rb': 'total = 999\n' });
+    round(r.record);
+    const proved: Answerer = (label) => ({ findings: label.parts.agent === 'prover' && label.parts.pass !== '1' ? [{ severity: 'high', where: 'a.rb:1', what: 'the total is still wrong' }] : [] });
+    const second = await startRun(r, world(r, { check: proved, recheck: stillOpen }), { straight: true });
+    const v = view(r.record);
+    expect(labels(second.calls).filter((l) => !v.progress.steps.some((s) => s.label === l))).toEqual([]);
+    expect(v.findings[0]).toMatchObject({ id: 'F1', node: 'prove', open: true, verdict: 'holds' });
+    expect(v.rounds('prove')).toBe(1);
+
+    const red = started({ rounds: 2 });
+    await startRun(red, world(red), { straight: true });
+    write(red.worktree, { broken: 'x' });
+    round(red.record);
+    await startRun(red, world(red, { fix: () => ({ summary: 'tried' }) }), { straight: true });
+    expect(view(red.record).rounds('verify')).toBe(1);
+    expect(publicationOf(red.record, { api: contentOf(red.worktree) }).publish).toBe('draft');
   });
 });
 
