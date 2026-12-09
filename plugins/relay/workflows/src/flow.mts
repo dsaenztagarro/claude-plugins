@@ -347,13 +347,18 @@ function* gate(r: Run, line: Line): Flow<{ moved: boolean }> {
   return taken(r, answer);
 }
 
-/** A gate round's result taken in: whether it is red on the change, which checks it needs, and whether it moved the content. */
+/**
+ * A gate round's result taken in: whether it is red on the change, which checks it needs, and whether it moved the
+ * content. Moved is read from the content this round ran on against the content of the round the flow took before it,
+ * never from a round's own flag, which a round no step took would have measured instead.
+ */
 function taken(r: Run, answer: Record<string, any>): { moved: boolean } {
+  const moved = answer.contents && r.content ? !holds(answer.contents, r.content) : answer.moved === true;
   r.redOnChange = answer.fixable === true;
   r.triage = triageFrom(answer.notNeeded ?? []);
   r.content = answer.contents ?? null;
-  if (answer.moved) r.moves++;
-  return { moved: answer.moved === true };
+  if (moved) r.moves++;
+  return { moved };
 }
 
 /** The gate's fix rounds, each the fixer then the gate, while the rules give it one. */
@@ -453,7 +458,7 @@ function* order(r: Run): Flow<void> {
     // A round the session ran after the flow's own is the gate's word on the content as it stands.
     const outside = r.takeRound();
     if (outside) {
-      taken(r, { ...outside, moved: !holds(outside.contents, r.content) });
+      taken(r, outside);
       continue;
     }
     if (!r.input.drive) return;
