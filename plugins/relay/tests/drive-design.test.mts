@@ -20,7 +20,7 @@ import { shellWord } from '../scripts/run/model.mts';
 import { find, findDrive } from '../scripts/run/record.mts';
 import { liveDigest } from '../scripts/run/rules/live.mts';
 import { view } from '../scripts/run/view.mts';
-import { FINDING, STEP, answer, built as buildLeg, launched, planned as planLeg, run } from './run-fixture.mts';
+import { FINDING, built as buildLeg, planned as planLeg, run } from './run-fixture.mts';
 import { DESIGNED, ROADMAP, audited, call, drive, fakeGh, scene, type Spec } from './drive-fixture.mts';
 
 const [E1, A, B, DECISIONS] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#9'];
@@ -254,25 +254,11 @@ describe('points and decisions', () => {
     expect(quiet(['decide', A, 'F1', 'x'])).toBe(1);
   });
 
-  test('a drive\'s run whose point the decider answered is no longer held at the drive: its next names the start to make, on the plan and on the findings', async () => {
+  test('a drive\'s run whose point the decider answered is no longer held at the drive: its next names the start to make', async () => {
     const source = ['docs/adr/workflow-runs.md:40'];
     const decider = (decision: string) => () => [{ label: 'decide:D1', agent: 'decider', output: { decision, rationale: 'the repository is acme/api', sources: source } }];
     const clarify = (given: any) => ({ label: 'clarify', agent: 'clarifier', output: { points: [{ question: 'which repository?', from: given.raw.map((x: any) => x.id), tickets: [A], paths: [], theme: 'none' }] } });
     const spec: Spec = { epics: [{ id: E1, tickets: [{ id: A }] }] };
-
-    const plan = await begin(spec);
-    const r = run({ drive: ROADMAP, straight: true }, {}, A, plan.s.session);
-    const launch = launched(r);
-    for (const attempt of [1, 2]) answer(r, launch, `plan:${attempt}`, 'planner', { summary: 'one step', steps: [{ ...STEP, repo: 'ghost' }] });
-    plan.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
-    expect(runNext(r.record)).toContain('drive.mts next');
-    expect(runNext(r.record)).not.toContain('run-record.mts args');
-    expect(nextStep(driveView(plan.record()))).toMatchObject({ do: 'clarify', count: 1 });
-    await plan.launch('clarify', undefined, (given) => [clarify(given)]);
-    await plan.launch('decide', undefined, decider('plan it in api'));
-    expect(runNext(find(plan.s.session, A)!)).toContain(`run-record.mts args ${shellWord(A)}`);
-    expect(runNext(find(plan.s.session, A)!)).not.toContain('drive.mts next');
-    expect(view(find(plan.s.session, A)!).progress.next).toEqual(['plan:3']);
 
     const findings = await begin(spec);
     const f = run({ drive: ROADMAP, straight: true }, {}, A, findings.s.session);

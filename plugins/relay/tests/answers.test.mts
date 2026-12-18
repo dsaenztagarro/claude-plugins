@@ -14,7 +14,7 @@ import { gate } from '../scripts/run/lifecycle.mts';
 import { labelOf } from '../scripts/run/labels.mts';
 import { roundFile } from '../scripts/run/record.mts';
 import { view } from '../scripts/run/view.mts';
-import { FINDING, STEP, answer, built, git, launched, planned, run, write, type Run } from './run-fixture.mts';
+import { FINDING, PLAN, answer, built, git, implemented, launched, planned, run, write, type Run } from './run-fixture.mts';
 
 const check = (node: string, agent: string, repo: string) => labelOf('check', { node, agent, repo, pass: 1 });
 const refused = (r: Run) => view(r.record).refused;
@@ -42,10 +42,10 @@ describe('an answer', () => {
   test('an answer without the run\'s launch id is not an answer', () => {
     const r = run();
     const launch = launched(r);
-    answer(r, { launch: 'another' }, 'plan:1', 'planner', { summary: 's', steps: [STEP] });
+    answer(r, { launch: 'another' }, 'plan:1', 'planner', PLAN);
     expect(view(r.record).progress.next).toEqual(['plan:1']);
-    answer(r, launch, 'plan:1', 'planner', { summary: 's', steps: [STEP] });
-    expect(view(r.record).plan).toMatchObject({ steps: [STEP] });
+    answer(r, launch, 'plan:1', 'planner', PLAN);
+    expect(view(r.record).plan).toMatchObject(PLAN);
   });
 
   test('an answer of the wrong shape does not stand, and the rest of the run\'s answers do', () => {
@@ -77,11 +77,11 @@ describe('an answer', () => {
     expect(findings(r.record)).toEqual([]);
   });
 
-  test('a plan step names the agent that takes it and the repository it changes', () => {
+  test('a plan carries the text the test-author and the implementer read', () => {
     const r = run();
     const launch = launched(r);
-    answer(r, launch, 'plan:1', 'planner', { summary: 's', steps: [{ step: 'add the total', repo: 'api' }] });
-    expect(refused(r)).toEqual(['plan:1: steps[0].agent is missing']);
+    answer(r, launch, 'plan:1', 'planner', { summary: 's' });
+    expect(refused(r)).toEqual(['plan:1: text is missing']);
   });
 
   test('a recheck answers each finding fixed or open, and nothing else', () => {
@@ -94,7 +94,7 @@ describe('an answer', () => {
   test('a node is finished only when every agent needed in it answered', () => {
     const r = run({ straight: true });
     const l = planned(r);
-    answer(r, l, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    implemented(r, l);
     write(r.worktree, { 'a.rb': 'total = 2\n' });
     const g = round(r.record);
     answer(r, l, labelOf('gate', { round: 1 }), 'gate', { green: g.green, moved: g.moved, fixable: false, notNeeded: [] });
@@ -129,7 +129,7 @@ describe('what the record takes from itself', () => {
     const none = run({ straight: true });
     planned(none);
     const launch = launched(none);
-    answer(none, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    implemented(none, launch);
     answer(none, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
     expect(fs.existsSync(roundFile(none.record.folder, 1))).toBe(false);
     expect(refused(none)).toEqual(['gate:1: names round 0, which the record does not hold']);
@@ -141,7 +141,7 @@ describe('findings', () => {
   test('a verdict names a finding by its place in its check, since it has no id until the flow gives it one', () => {
     const r = run({ straight: true });
     const l = planned(r);
-    answer(r, l, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    implemented(r, l);
     write(r.worktree, { 'a.rb': 'total = 2\n' });
     const g = round(r.record);
     answer(r, l, labelOf('gate', { round: 1 }), 'gate', { green: g.green, moved: g.moved, fixable: false, notNeeded: [] });

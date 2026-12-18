@@ -2,12 +2,14 @@
 
 // The one script behind every hook of the plugin. It writes down what the
 // record cannot see for itself: a start of a run's or a drive's workflow,
-// each of its agents' answers and each agent stopping. And it refuses what
-// the run's rules refuse: a hand edit of a file only the scripts write, a
-// push, merge or stash write by a plugin agent, a push or pull request from
-// the session but through the record's publish while a run is open, and a
-// fixer outside the workflow. It holds no turn: a run's progress is the
-// answers its record holds, whenever they are read.
+// each of its agents' answers and each agent stopping; and, once a plan is
+// answered, the plan that stands, as the text the test-author and the
+// implementer read. And it refuses what the run's rules refuse: a hand edit
+// of a file only the scripts write, a push, merge or stash write by a plugin
+// agent, a push or pull request from the session but through the record's
+// publish while a run is open, and a fixer outside the workflow. It holds no
+// turn: a run's progress is the answers its record holds, whenever they are
+// read.
 //
 // A workflow's agents are not dispatched through the Agent tool, so an Agent
 // call that names the fixer is always the session's own. An answer is matched
@@ -93,6 +95,12 @@ function answeredOn(run: RunRecord): Record<string, string> | null {
   }
 }
 
+/** The run's plan that stands, written to the file the test-author and the implementer read. */
+function writePlan(run: RunRecord): void {
+  const plan = view(run).plan;
+  if (plan) fs.writeFileSync(run.paths.plan, `${plan.text}\n`);
+}
+
 function recorded(event: any, cwd: string): Decision {
   const input = event.tool_input ?? {};
   if (event.tool_name === 'Workflow' && !event.agent_id) {
@@ -109,9 +117,11 @@ function recorded(event: any, cwd: string): Decision {
   if (event.tool_name === 'StructuredOutput' && event.agent_id) {
     const run = launchedAs(cwd, input.launch);
     if (run) {
+      const kind = parseLabel(String(input.label ?? ''))?.kind;
       // A check is about the code as its agent read it: the content it answered on is taken as the answer arrives.
-      const content = parseLabel(String(input.label ?? ''))?.kind === 'check' ? answeredOn(run) : null;
+      const content = kind === 'check' ? answeredOn(run) : null;
       run.append('answer', { agentType: event.agent_type ?? null, agentId: event.agent_id, output: input, ...(content ? { content } : {}) });
+      if (kind === 'plan') writePlan(run);
     } else {
       driveLaunchedAs(cwd, input.launch)?.append('answer', { agentType: event.agent_type ?? null, agentId: event.agent_id, output: input });
     }

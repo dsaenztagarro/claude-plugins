@@ -32,26 +32,13 @@ const reported = (properties: Record<string, Schema>, required: readonly string[
 
 const plan = answer({
   summary: text('The plan in a sentence or two, for the developer at the plan checkpoint.'),
+  text: text('The plan the test-author and then the implementer read, as Markdown: what each writes, in which repositories and modules.'),
   why: text('What changed since the last plan, when this replans.'),
-  steps: {
-    type: 'array',
-    minItems: 1,
-    description: 'The steps in the order they land: per repository and module, the tests first.',
-    items: {
-      type: 'object',
-      properties: {
-        agent: { type: 'string', enum: ['test-author', 'implementer'], description: 'The agent that takes the step.' },
-        repo: text('The repository the step changes.'),
-        module: text('The module within it.'),
-        step: text('What the step does.'),
-      },
-      required: ['agent', 'repo', 'step'],
-    },
-  },
-}, ['summary', 'steps']);
+}, ['summary', 'text']);
 
 export const SCHEMAS: Record<LabelKind, Schema> = {
   plan,
+  test: answer({ summary }),
   implement: answer({ summary }),
   gate: answer({
     summary,
@@ -95,24 +82,6 @@ export const SCHEMAS: Record<LabelKind, Schema> = {
     },
   }, ['answers']),
 };
-
-export interface PlanStep { agent: string; repo: string; module?: string; step: string }
-
-/**
- * Where a plan breaks the run's rules, beyond its shape: every step changes one of the run's repositories, and
- * within a repository's module the tests land before the code they test. Empty when it keeps them.
- */
-export function planProblems(steps: readonly PlanStep[], repos: readonly string[]): string[] {
-  const problems: string[] = [];
-  const coded = new Set<string>();
-  steps.forEach((s, i) => {
-    if (!repos.includes(s.repo)) problems.push(`step ${i} changes ${s.repo}, which is not one of the run's repositories (${repos.join(', ')})`);
-    const where = `${s.repo}/${s.module ?? ''}`;
-    if (s.agent === 'implementer') coded.add(where);
-    else if (coded.has(where)) problems.push(`step ${i} writes tests for ${where} after code for it already landed: the tests come first`);
-  });
-  return problems;
-}
 
 const NAMES = { object: 'an object', array: 'a list', string: 'a text', boolean: 'true or false', integer: 'a whole number' } as const;
 

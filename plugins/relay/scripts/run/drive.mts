@@ -340,14 +340,12 @@ export function end(drive: DriveRecord, why: string): void {
   drive.append('ended', { why });
 }
 
-const ROLE_MAX_STEPS = 5;
-
-/** The dispatches the tickets left would cost, by role: the fewest, and the most with every fix round spent. Assumes one repository and at most five plan steps per ticket. */
+/** The dispatches the tickets left would cost, by role: the fewest, and the most with every fix round spent. Assumes one repository per ticket. */
 export function estimate(v: DriveView): { tickets: number; roles: Record<string, [number, number]> } {
   const left = v.tickets.filter((t) => !['merged', 'done', 'superseded'].includes(t.state)).length;
   const tickets = v.terms.maxTickets === null ? left : Math.min(left, v.terms.maxTickets);
   const rounds = 1 + DEFAULT_FIX_ROUNDS;
-  const per: Record<string, [number, number]> = { planner: [1, 2], implementer: [1, ROLE_MAX_STEPS], gate: [1, rounds], verifier: [0, rounds], fixer: [0, DEFAULT_FIX_ROUNDS * CHECK_NODES.length] };
+  const per: Record<string, [number, number]> = { planner: [1, 2], 'test-author': [1, 1], implementer: [1, 1], gate: [1, rounds], verifier: [0, rounds], fixer: [0, DEFAULT_FIX_ROUNDS * CHECK_NODES.length] };
   for (const agent of CHECK_NODES.flatMap((node) => NODE_AGENTS[node])) per[agent] = [1, rounds];
   return { tickets, roles: Object.fromEntries(Object.entries(per).map(([role, [min, max]]) => [role, [min * tickets, max * tickets]])) };
 }

@@ -50,8 +50,8 @@ A place the run waits for a person is an input the flow reads, not a state: the 
 The record reads where a run waits as a start that stops for a person would, whatever the last start was, and every command that answers or starts asks that one reading.
 The flow ends there while the record holds no answer of the person's: an approval or a note at the plan, an approval at the findings after any dismissals, decisions and notes.
 A checkpoint the run already went past, which the record shows by holding an answer recorded after it, is none.
-A plan that breaks the run's rules twice in a row waits for a note, on a straight start too, since asked again unchanged it would break them again.
-A drive's run never waits for a person: it waits at the plan for a note on a refused plan and at the findings while a question a check raised is open, and the decider's answer, which only the drive records, is the same input.
+A drive's run never waits for a person: it waits at the findings while a question a check raised is open, and the decider's answer, which only the drive records, is the same input.
+A plan is never refused: it is a text, and the rules a plan of steps could break — a step outside the run's repositories, code landing before its tests — have no steps left to hold, while its shape is held by its schema.
 A person's run does not stop for a question alone: it publishes with each open question under Still open.
 
 A run has one launch id, drawn by its first start with what that start fixes: the run's checking nodes and its fix rounds.

@@ -147,7 +147,7 @@ test('records a run of each kind', async () => {
     fs.writeFileSync(record.paths.brief, DESIGNED);
     const r: Run = { record, worktree: path.join(record.paths.ws, 'api'), base: record.repos()[0]!.base, straight: true };
     await startRun(r, world(r, {
-      plan: () => ({ summary: 'one step', steps: [{ repo: 'api', agent: 'implementer', step: `build ${ticket}` }] }),
+      plan: () => ({ summary: 'one change', text: `Build ${ticket} in api, its test first.` }),
       implement: () => (write(r.worktree, { [`${ticket.split('#')[1]}.rb`]: `ticket = ${ticket.split('#')[1]}\n` }), { summary: 'done' }),
     }));
     published(r, fakeGh().gh);

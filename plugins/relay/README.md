@@ -29,7 +29,7 @@ It needs Node 22.18 or later, and each repository it builds needs a `relay.json`
    session    intake -> preflight -> record start -> worktrees
    workflow   plan
         |     <-- waits for you: approve the plan, or a note that asks the planner again
-   workflow   implement -> gate rounds -> checks -> verifier
+   workflow   tests -> implement -> gate rounds -> checks -> verifier
         |     <-- waits for you, when a fix is due: dismiss, decide, a note for the fixer, approve
    workflow   fix rounds -> prove again
         |
@@ -38,7 +38,7 @@ It needs Node 22.18 or later, and each repository it builds needs a `relay.json`
 
 The three workflow rows are one flow, written once in the workflow. Every start of it, from `run-record.mts args`, runs the flow from the top over the answers the run holds: a step that has an answer asks no agent again, and a step whose agent answers nothing ends the start. The record says what comes next by running the same flow with no agent.
 
-A plan that breaks the run's rules twice — a step in a repository the ticket does not touch, code before its tests — waits for your note even on a straight run, and the planner is asked again with the refusal and your note.
+The plan is a text: one test-author writes its tests across every repository of the run, then one implementer writes the code until they pass.
 
 The checks a change calls for are read from the files the gate round found changed: the reviewer, the rules agent, the Judge and the prover check every change, and the security check runs only when the change touches code or configuration that ships, not tests, docs or styles alone. A repository's tests are the files its `relay.json` subsystems name under `tests`, else the files named and placed like tests.
 

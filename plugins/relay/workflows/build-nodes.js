@@ -48,25 +48,12 @@ var reported = (properties, required) => ({
 });
 var plan = answer({
   summary: text("The plan in a sentence or two, for the developer at the plan checkpoint."),
-  why: text("What changed since the last plan, when this replans."),
-  steps: {
-    type: "array",
-    minItems: 1,
-    description: "The steps in the order they land: per repository and module, the tests first.",
-    items: {
-      type: "object",
-      properties: {
-        agent: { type: "string", enum: ["test-author", "implementer"], description: "The agent that takes the step." },
-        repo: text("The repository the step changes."),
-        module: text("The module within it."),
-        step: text("What the step does.")
-      },
-      required: ["agent", "repo", "step"]
-    }
-  }
-}, ["summary", "steps"]);
+  text: text("The plan the test-author and then the implementer read, as Markdown: what each writes, in which repositories and modules."),
+  why: text("What changed since the last plan, when this replans.")
+}, ["summary", "text"]);
 var SCHEMAS = {
   plan,
+  test: answer({ summary }),
   implement: answer({ summary }),
   gate: answer({
     summary,
@@ -110,62 +97,19 @@ var SCHEMAS = {
     }
   }, ["answers"])
 };
-function planProblems(steps2, repos) {
-  const problems = [];
-  const coded = /* @__PURE__ */ new Set();
-  steps2.forEach((s, i) => {
-    if (!repos.includes(s.repo)) problems.push(`step ${i} changes ${s.repo}, which is not one of the run's repositories (${repos.join(", ")})`);
-    const where = `${s.repo}/${s.module ?? ""}`;
-    if (s.agent === "implementer") coded.add(where);
-    else if (coded.has(where)) problems.push(`step ${i} writes tests for ${where} after code for it already landed: the tests come first`);
-  });
-  return problems;
-}
-var NAMES = { object: "an object", array: "a list", string: "a text", boolean: "true or false", integer: "a whole number" };
-var kindOf = (value) => Array.isArray(value) ? "array" : value === null ? "null" : Number.isInteger(value) ? "integer" : typeof value;
-var either = (values) => values.join(", ").replace(/, (?=[^,]*$)/, " or ");
-function conforms(schema, value, at = "the answer") {
-  if (kindOf(value) !== schema.type) return `${at} is not ${NAMES[schema.type]}`;
-  const child = (key) => typeof key === "number" ? `${at}[${key}]` : at === "the answer" ? key : `${at}.${key}`;
-  switch (schema.type) {
-    case "string":
-      return schema.enum && !schema.enum.includes(value) ? `${at} is ${either(schema.enum)}, not ${value}` : null;
-    case "array": {
-      const list2 = value;
-      if (list2.length < (schema.minItems ?? 0)) return `${at} is empty`;
-      for (const [index, item] of list2.entries()) {
-        const wrong = conforms(schema.items, item, child(index));
-        if (wrong) return wrong;
-      }
-      return null;
-    }
-    case "object": {
-      const object2 = value;
-      const missing = (schema.required ?? []).find((key) => object2[key] === void 0);
-      if (missing) return `${child(missing)} is missing`;
-      for (const [key, item] of Object.entries(object2)) {
-        const rule = schema.properties?.[key] ?? schema.additionalProperties;
-        const wrong = rule && item !== void 0 ? conforms(rule, item, child(key)) : null;
-        if (wrong) return wrong;
-      }
-      return null;
-    }
-    default:
-      return null;
-  }
-}
 
 // ../../scripts/run/labels.mts
 var LABEL_PARTS = {
   plan: ["attempt"],
-  implement: ["step", "agent", "repo"],
+  test: [],
+  implement: [],
   gate: ["round"],
   fix: ["node", "round"],
   check: ["node", "agent", "repo", "pass"],
   recheck: ["node", "agent", "repo", "round"],
   verdict: ["pass"]
 };
-var KIND_AGENT = { plan: "planner", gate: "gate", fix: "fixer", verdict: "verifier" };
+var KIND_AGENT = { plan: "planner", test: "test-author", implement: "implementer", gate: "gate", fix: "fixer", verdict: "verifier" };
 function labelOf(kind, parts = {}) {
   return [kind, ...LABEL_PARTS[kind].map((part) => String(parts[part]))].join(":");
 }
@@ -225,7 +169,7 @@ var fixable = (f) => f.open && f.verdict === "holds" && blocking(f);
 
 // ../../scripts/run/rules/checkpoint.mts
 function waits(f) {
-  if (f.checkpoint === "plan") return f.refused || !f.drive && !f.straight;
+  if (f.checkpoint === "plan") return !f.drive && !f.straight;
   if (f.drive) return f.questions;
   return !f.straight && f.fixDue;
 }
@@ -273,27 +217,24 @@ var worktrees = (input) => lines(
 ${list(input.repos.map((r) => `${r.name}: ${r.worktree} (base ${r.base})`))}`,
   `The change, from each base to the worktree's files as they stand, committed or not: cd "${input.folder}" && node "${input.scripts}/run-record.mts" diff ${shellWord(input.key)} [<repository>] [--name-only]`
 );
-var steps = (all) => list(all.map((s, i) => `${i}. ${s.agent} in ${s.repo}${s.module ? `/${s.module}` : ""}: ${s.step}`));
 var findings = (handed2) => list(handed2.map((f) => `${f.id} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}${f.decision === void 0 ? "" : ` Decided: ${f.decision}`}`));
-var plan2 = (input, label, replaced, notes, problems) => lines(
+var plan2 = (input, label, replaced, notes) => lines(
   header(input, label),
   `The ticket and its signed-off design: ${input.paths.brief}.`,
   worktrees(input),
-  replaced && `The plan this one replaces:
-${steps(replaced.steps)}`,
+  replaced && `The plan this one replaces: ${input.paths.plan}.`,
   notes.length > 0 && `The developer's notes on the plan:
-${list(notes)}`,
-  problems.length > 0 && `Your last plan broke the run's rules; plan again so that none of these holds:
-${list(problems)}`
+${list(notes)}`
 );
-var implement = (input, label, planned, index) => lines(
+var build = (input, label, task) => lines(
   header(input, label),
   `The ticket and its signed-off design: ${input.paths.brief}.`,
   worktrees(input),
-  `The plan:
-${steps(planned.steps)}`,
-  `Take step ${index} only, in ${input.repos.find((r) => r.name === planned.steps[index].repo).worktree}.`
+  `The plan: ${input.paths.plan}.`,
+  task
 );
+var tests = (input, label) => build(input, label, "Write the tests the plan names, in every worktree it names; the implementer writes the code after you.");
+var implement = (input, label) => build(input, label, "Implement the plan in every worktree it names, until the tests the test-author wrote pass.");
 var gate = (input, label) => lines(
   header(input, label),
   `Run a gate round, with the Bash tool's longest timeout (600000): cd "${input.folder}" && node "${input.scripts}/gate.mts" round ${shellWord(input.key)}`,
@@ -317,8 +258,7 @@ ${list(input.live.map((line) => liveRun(input, line)))}`,
   header(input, label),
   `The ticket and its signed-off design: ${input.paths.brief}.`,
   worktrees(input),
-  planned && `The plan it was built to:
-${steps(planned.steps)}`,
+  planned && `The plan it was built to: ${input.paths.plan}.`,
   `Check the change as the ${node} node, ${repo === "all" ? "across every repository" : `in ${repo} only`}.`
 );
 var verdict = (input, label, fresh) => lines(
@@ -360,6 +300,7 @@ async function conduct(flow2, rt, options) {
 var isOpen = (f) => !f.fixed && f.dismissed === void 0 && f.raw !== "refuted";
 var upheld = (f) => f.decision === void 0 ? f.raw : "holds";
 function nodeOf(kind, parts) {
+  if (kind === "test") return "implement";
   if (kind === "gate" || kind === "fix" && parts.node === GATE_LOOP) return GATE_LOOP;
   if (kind === "check" || kind === "recheck" || kind === "fix") return String(parts.node);
   return kind;
@@ -470,14 +411,14 @@ var Run = class {
   wordOn(content) {
     return this.input.gate.findLast((round) => holds(round.contents, content)) ?? null;
   }
-  stop(checkpoint, refusal = null, plan4 = null) {
-    this.wait = { checkpoint, refusal, plan: plan4 };
+  stop(checkpoint) {
+    this.wait = { checkpoint };
     throw new Stopped(`waits at the ${checkpoint} checkpoint`);
   }
   /** The plan checkpoint: a note asks the planner again; an approval, or an answer recorded after it, goes on. */
-  planCheckpoint(refused, label) {
-    if (!waits({ checkpoint: "plan", straight: this.input.straight, drive: this.input.drive, refused: refused !== null, fixDue: false, questions: false })) return "go";
-    const answer2 = this.answeredAt("plan").find((p) => p.entry.person === "note" || refused === null);
+  planCheckpoint() {
+    if (!waits({ checkpoint: "plan", straight: this.input.straight, drive: this.input.drive, fixDue: false, questions: false })) return "go";
+    const [answer2] = this.answeredAt("plan");
     if (answer2) {
       this.take(answer2);
       if (answer2.entry.person !== "note") return "go";
@@ -485,7 +426,7 @@ var Run = class {
       return "note";
     }
     if (this.passed()) return "go";
-    return this.stop("plan", refused, refused ? label : null);
+    return this.stop("plan");
   }
   /** The dismissals, decisions and notes for the fixer, each read once the finding it names is raised. */
   readFindingsAnswers() {
@@ -504,7 +445,7 @@ var Run = class {
    */
   findingsCheckpoint() {
     this.readFindingsAnswers();
-    const facts = { checkpoint: "findings", straight: this.input.straight, drive: this.input.drive, refused: false, fixDue: this.fixDue(), questions: this.questions().length > 0 };
+    const facts = { checkpoint: "findings", straight: this.input.straight, drive: this.input.drive, fixDue: this.fixDue(), questions: this.questions().length > 0 };
     if (!waits(facts)) return;
     if (this.input.drive) this.stop("findings");
     const approval = this.answeredAt("findings").find((p) => p.entry.person === "approved");
@@ -574,34 +515,16 @@ var Run = class {
 };
 var recheckerOf = (f) => (isCheckNode(f.node) ? NODE_RECHECKER[f.node] : void 0) ?? f.agent;
 function* plan3(r, line) {
-  let broken = 0;
-  let problems = [];
   for (let attempt = 1; ; attempt++) {
     const replaced = r.plan;
-    const shown = problems;
-    const answer2 = yield* r.ask(line, "plan", { attempt }, (label) => plan2(r.input, label, replaced, r.planNotes, shown), "Plan");
-    const shape = conforms(SCHEMAS.plan, { ...answer2, label: labelOf("plan", { attempt }), launch: r.input.launch });
-    problems = shape ? [shape] : planProblems(answer2.steps, r.repos);
-    if (problems.length) {
-      if (++broken < 2) continue;
-      broken = 0;
-      r.planCheckpoint(problems, labelOf("plan", { attempt }));
-      continue;
-    }
-    broken = 0;
-    r.plan = { summary: answer2.summary, steps: answer2.steps, ...answer2.why ? { why: answer2.why } : {} };
-    if (r.planCheckpoint(null, labelOf("plan", { attempt })) === "go") return;
+    const answer2 = yield* r.ask(line, "plan", { attempt }, (label) => plan2(r.input, label, replaced, r.planNotes), "Plan");
+    r.plan = { summary: answer2.summary, text: answer2.text, ...answer2.why ? { why: answer2.why } : {} };
+    if (r.planCheckpoint() === "go") return;
   }
 }
 function* implement2(r, line) {
-  const planned = r.plan;
-  yield* r.all(line, r.repos.map((repo) => function* (sub) {
-    for (const [index, step] of planned.steps.entries()) {
-      if (step.repo !== repo) continue;
-      yield* r.ask(sub, "implement", { step: index, agent: step.agent, repo }, (label) => implement(r.input, label, planned, index), "Implement");
-    }
-    return true;
-  }), "the repositories' steps");
+  yield* r.ask(line, "test", {}, (label) => tests(r.input, label), "Implement");
+  yield* r.ask(line, "implement", {}, (label) => implement(r.input, label), "Implement");
 }
 function* gate2(r, line) {
   const round = ++r.gateRound;
@@ -628,7 +551,7 @@ function* gateRounds(r, line) {
 function* checks(r, line, nodes, pass) {
   const dispatched = nodes.flatMap((node) => dispatches(node, r.repos, r.triage, r.liveDue).map((d) => ({ node, ...d })));
   const stands = (node) => (answer2) => node === "prove" ? holds(answer2.content, r.content) || r.wordOn(answer2.content) !== null : node === "live" ? r.input.live.every((l) => r.ranOn(answer2, l.id)) : true;
-  const answers = yield* r.all(line, dispatched.map((d) => (sub) => r.ask(sub, "check", { ...d, pass }, (label) => check(r.input, label, d.node, d.repo, r.plan), "Check", stands(d.node))), "the checks");
+  const answers = yield* r.all(line, dispatched.map((d) => (sub) => r.ask(sub, "check", { ...d, pass }, (label) => check(r.input, label, d.node, d.repo, r.plan !== null), "Check", stands(d.node))), "the checks");
   const proof = answers[dispatched.findIndex((d) => d.node === "prove")];
   if (proof?.content && !holds(proof.content, r.content)) {
     const word = r.wordOn(proof.content);

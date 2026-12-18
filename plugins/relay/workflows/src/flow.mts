@@ -6,10 +6,10 @@
 // what comes next, where each finding stands and how many rounds each loop
 // spent; nothing else states the order.
 //
-//   plan       the planner, asked once more when a plan breaks the run's
-//              rules; then the plan checkpoint, where a note asks it again
-//   implement  the plan's steps, each repository's in order and the
-//              repositories at once
+//   plan       the planner; then the plan checkpoint, where a note asks it
+//              again
+//   implement  one test-author, then one implementer, each across every
+//              worktree of the run, reading the plan's text
 //   gate       a round on the change, then the gate's fix rounds
 //   checks     every needed checking agent at once, then the verifier on the
 //              new blocking findings; then the findings checkpoint
@@ -24,7 +24,6 @@
 // holds no answer of the person's (or, under a drive, the decider's), and a
 // checkpoint the run already went past, which the record shows by holding an
 // answer recorded after it, is none.
-import { SCHEMAS, conforms, planProblems, type PlanStep } from '../../scripts/run/answer-contract.mts';
 import { LOCATION, labelOf, placeOf, readFromFile, type LabelKind } from '../../scripts/run/labels.mts';
 import { CHECK_NODES, MAX_NOTES, NODE_RECHECKER, isCheckNode, type CheckNode, type Checkpoint } from '../../scripts/run/model.mts';
 import { blocking, fixable } from '../../scripts/run/rules/blocking.mts';
@@ -60,8 +59,8 @@ export interface Progress {
   done: boolean;
   /** The steps it asked and got no answer for: what comes next. */
   next: string[];
-  /** The checkpoint it ended at for want of an answer, and for a refused plan the problems and the plan's label. */
-  wait: { checkpoint: Checkpoint; refusal: string[] | null; plan: string | null } | null;
+  /** The checkpoint it ended at for want of an answer. */
+  wait: { checkpoint: Checkpoint } | null;
   plan: Plan | null;
   findings: Finding[];
   /** The low findings and the notes, for the pull request's Notes. */
@@ -88,6 +87,7 @@ const upheld = (f: Kept) => (f.decision === undefined ? f.raw : 'holds');
 
 /** The node a step belongs to, for its wall-clock. */
 function nodeOf(kind: LabelKind, parts: Record<string, string | number>): string {
+  if (kind === 'test') return 'implement';
   if (kind === 'gate' || (kind === 'fix' && parts.node === GATE_LOOP)) return GATE_LOOP;
   if (kind === 'check' || kind === 'recheck' || kind === 'fix') return String(parts.node);
   return kind;
@@ -216,15 +216,15 @@ class Run {
     return this.input.gate.findLast((round) => holds(round.contents, content)) ?? null;
   }
 
-  private stop(checkpoint: Checkpoint, refusal: string[] | null = null, plan: string | null = null): never {
-    this.wait = { checkpoint, refusal, plan };
+  private stop(checkpoint: Checkpoint): never {
+    this.wait = { checkpoint };
     throw new Stopped(`waits at the ${checkpoint} checkpoint`);
   }
 
   /** The plan checkpoint: a note asks the planner again; an approval, or an answer recorded after it, goes on. */
-  planCheckpoint(refused: string[] | null, label: string): 'note' | 'go' {
-    if (!waits({ checkpoint: 'plan', straight: this.input.straight, drive: this.input.drive, refused: refused !== null, fixDue: false, questions: false })) return 'go';
-    const answer = this.answeredAt('plan').find((p) => p.entry.person === 'note' || refused === null);
+  planCheckpoint(): 'note' | 'go' {
+    if (!waits({ checkpoint: 'plan', straight: this.input.straight, drive: this.input.drive, fixDue: false, questions: false })) return 'go';
+    const [answer] = this.answeredAt('plan');
     if (answer) {
       this.take(answer);
       if (answer.entry.person !== 'note') return 'go';
@@ -232,7 +232,7 @@ class Run {
       return 'note';
     }
     if (this.passed()) return 'go';
-    return this.stop('plan', refused, refused ? label : null);
+    return this.stop('plan');
   }
 
   /** The dismissals, decisions and notes for the fixer, each read once the finding it names is raised. */
@@ -253,7 +253,7 @@ class Run {
    */
   findingsCheckpoint(): void {
     this.readFindingsAnswers();
-    const facts = { checkpoint: 'findings' as const, straight: this.input.straight, drive: this.input.drive, refused: false, fixDue: this.fixDue(), questions: this.questions().length > 0 };
+    const facts = { checkpoint: 'findings' as const, straight: this.input.straight, drive: this.input.drive, fixDue: this.fixDue(), questions: this.questions().length > 0 };
     if (!waits(facts)) return;
     if (this.input.drive) this.stop('findings');
     const approval = this.answeredAt('findings').find((p) => p.entry.person === 'approved');
@@ -323,35 +323,17 @@ class Run {
 const recheckerOf = (f: Kept): string => (isCheckNode(f.node) ? NODE_RECHECKER[f.node] : undefined) ?? f.agent;
 
 function* plan(r: Run, line: Line): Flow<void> {
-  let broken = 0;
-  let problems: string[] = [];
   for (let attempt = 1; ; attempt++) {
     const replaced = r.plan;
-    const shown = problems;
-    const answer = yield* r.ask(line, 'plan', { attempt }, (label) => brief.plan(r.input, label, replaced, r.planNotes, shown), 'Plan');
-    const shape = conforms(SCHEMAS.plan, { ...answer, label: labelOf('plan', { attempt }), launch: r.input.launch });
-    problems = shape ? [shape] : planProblems(answer.steps as PlanStep[], r.repos);
-    if (problems.length) {
-      if (++broken < 2) continue;
-      broken = 0;
-      r.planCheckpoint(problems, labelOf('plan', { attempt }));
-      continue;
-    }
-    broken = 0;
-    r.plan = { summary: answer.summary, steps: answer.steps, ...(answer.why ? { why: answer.why } : {}) };
-    if (r.planCheckpoint(null, labelOf('plan', { attempt })) === 'go') return;
+    const answer = yield* r.ask(line, 'plan', { attempt }, (label) => brief.plan(r.input, label, replaced, r.planNotes), 'Plan');
+    r.plan = { summary: answer.summary, text: answer.text, ...(answer.why ? { why: answer.why } : {}) };
+    if (r.planCheckpoint() === 'go') return;
   }
 }
 
 function* implement(r: Run, line: Line): Flow<void> {
-  const planned = r.plan!;
-  yield* r.all(line, r.repos.map((repo) => function* (sub: Line): Flow<boolean> {
-    for (const [index, step] of planned.steps.entries()) {
-      if (step.repo !== repo) continue;
-      yield* r.ask(sub, 'implement', { step: index, agent: step.agent, repo }, (label) => brief.implement(r.input, label, planned, index), 'Implement');
-    }
-    return true;
-  }), 'the repositories\' steps');
+  yield* r.ask(line, 'test', {}, (label) => brief.tests(r.input, label), 'Implement');
+  yield* r.ask(line, 'implement', {}, (label) => brief.implement(r.input, label), 'Implement');
 }
 
 /** One gate round: the flow learns whether it is red on the change, which checks it needs, and whether it moved the content. */
@@ -394,7 +376,7 @@ function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number):
   const stands = (node: CheckNode) => (answer: Record<string, any>) => (node === 'prove' ? holds(answer.content, r.content) || r.wordOn(answer.content) !== null
     : node === 'live' ? r.input.live.every((l) => r.ranOn(answer, l.id)) : true);
   const answers = yield* r.all(line, dispatched.map((d) => (sub: Line) =>
-    r.ask(sub, 'check', { ...d, pass }, (label) => brief.check(r.input, label, d.node, d.repo, r.plan), 'Check', stands(d.node))), 'the checks');
+    r.ask(sub, 'check', { ...d, pass }, (label) => brief.check(r.input, label, d.node, d.repo, r.plan !== null), 'Check', stands(d.node))), 'the checks');
   const proof = answers[dispatched.findIndex((d) => d.node === 'prove')];
   if (proof?.content && !holds(proof.content, r.content)) {
     const word = r.wordOn(proof.content)!;

@@ -1,12 +1,11 @@
 // The brief each agent is handed: the data of this run only. How an agent
 // works, and what it must never do, is in its file under agents/.
-import type { PlanStep } from '../../scripts/run/answer-contract.mts';
 import { shellWord } from '../../scripts/run/model.mts';
 import type { Input } from './args.mts';
 
 export interface Fresh { place: string; node: string; agent: string; repo: string; severity: string; where: string; what: string }
 export interface Handed { id: string; agent: string; severity: string; where: string; what: string; decision?: string }
-export interface Plan { summary: string; steps: PlanStep[]; why?: string }
+export interface Plan { summary: string; text: string; why?: string }
 
 const lines = (...parts: (string | false | null | undefined)[]) => parts.filter((p): p is string => typeof p === 'string').join('\n');
 const list = (items: string[]) => items.map((item) => `- ${item}`).join('\n');
@@ -19,26 +18,27 @@ const worktrees = (input: Input) => lines(
   `The change, from each base to the worktree's files as they stand, committed or not: cd "${input.folder}" && node "${input.scripts}/run-record.mts" diff ${shellWord(input.key)} [<repository>] [--name-only]`,
 );
 
-const steps = (all: readonly PlanStep[]) => list(all.map((s, i) => `${i}. ${s.agent} in ${s.repo}${s.module ? `/${s.module}` : ''}: ${s.step}`));
-
 const findings = (handed: readonly Handed[]) => list(handed.map((f) => `${f.id} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}${f.decision === undefined ? '' : ` Decided: ${f.decision}`}`));
 
-export const plan = (input: Input, label: string, replaced: Plan | null, notes: string[], problems: string[]) => lines(
+export const plan = (input: Input, label: string, replaced: Plan | null, notes: string[]) => lines(
   header(input, label),
   `The ticket and its signed-off design: ${input.paths.brief}.`,
   worktrees(input),
-  replaced && `The plan this one replaces:\n${steps(replaced.steps)}`,
+  replaced && `The plan this one replaces: ${input.paths.plan}.`,
   notes.length > 0 && `The developer's notes on the plan:\n${list(notes)}`,
-  problems.length > 0 && `Your last plan broke the run's rules; plan again so that none of these holds:\n${list(problems)}`,
 );
 
-export const implement = (input: Input, label: string, planned: Plan, index: number) => lines(
+const build = (input: Input, label: string, task: string) => lines(
   header(input, label),
   `The ticket and its signed-off design: ${input.paths.brief}.`,
   worktrees(input),
-  `The plan:\n${steps(planned.steps)}`,
-  `Take step ${index} only, in ${input.repos.find((r) => r.name === planned.steps[index]!.repo)!.worktree}.`,
+  `The plan: ${input.paths.plan}.`,
+  task,
 );
+
+export const tests = (input: Input, label: string) => build(input, label, 'Write the tests the plan names, in every worktree it names; the implementer writes the code after you.');
+
+export const implement = (input: Input, label: string) => build(input, label, 'Implement the plan in every worktree it names, until the tests the test-author wrote pass.');
 
 export const gate = (input: Input, label: string) => lines(
   header(input, label),
@@ -57,7 +57,7 @@ export const fixGate = (input: Input, label: string, notes: string[]) => lines(
 const liveRun = (input: Input, line: { id: string; title: string }) =>
   `${line.id}, ${line.title}: cd "${input.folder}" && node "${input.scripts}/live.mts" run ${shellWord(input.key)} ${line.id}`;
 
-export const check = (input: Input, label: string, node: string, repo: string, planned: Plan | null) => node === 'live' ? lines(
+export const check = (input: Input, label: string, node: string, repo: string, planned: boolean) => node === 'live' ? lines(
   header(input, label),
   `Run each live line of the design once, with the Bash tool's longest timeout (600000), and answer only from the JSON each run printed:\n${list(input.live.map((line) => liveRun(input, line)))}`,
   'The record reads each run from the file `live.mts` wrote; report no finding of your own, and say in notRun any line that printed no JSON.',
@@ -65,7 +65,7 @@ export const check = (input: Input, label: string, node: string, repo: string, p
   header(input, label),
   `The ticket and its signed-off design: ${input.paths.brief}.`,
   worktrees(input),
-  planned && `The plan it was built to:\n${steps(planned.steps)}`,
+  planned && `The plan it was built to: ${input.paths.plan}.`,
   `Check the change as the ${node} node, ${repo === 'all' ? 'across every repository' : `in ${repo} only`}.`,
 );
 

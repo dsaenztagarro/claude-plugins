@@ -522,7 +522,7 @@ describe('signals', () => {
     d.record.append('decided', { point: 'D1', decision: 'x', rationale: 'y', sources: SOURCE, dismiss: false, launch: 'L2' });
     d.record.append('point', { id: 'D2', from: [], question: 'q2', tickets: [B], paths: ['a.rb:9', 'b.rb:2'], theme: 'cart.md', launch: 'L1' });
     d.record.append('decided', { point: 'D2', decision: 'x', rationale: 'y', sources: SOURCE, dismiss: false, launch: 'L2' });
-    d.record.append('point', { id: 'D3', from: [`${A}:plan:L7`], question: 'q3', tickets: [A], paths: [], theme: 'none', launch: 'L1' });
+    d.record.append('point', { id: 'D3', from: [`${A}:F1`], question: 'q3', tickets: [A], paths: [], theme: 'none', launch: 'L1' });
     d.record.append('point-refused', { point: 'D3', why: 'the decision has no source' });
     d.record.append('point', { id: 'D4', from: [], question: 'q4', tickets: [], touches: [B], plan: true, paths: [], theme: 'none', launch: 'L1' });
     d.record.append('point-refused', { point: 'D4', why: 'B carries a design a person signed off' });
@@ -534,7 +534,7 @@ describe('signals', () => {
     ]);
     expect(s.themes).toEqual({ 'cart.md': ['D1', 'D2'] });
     expect(s.paths).toEqual({ 'a.rb': ['D1', 'D2'], 'b.rb': ['D2'] });
-    expect(s.refusedPlans).toEqual([expect.objectContaining({ point: 'D3', tickets: [A] }), expect.objectContaining({ point: 'D4', tickets: [B] })]);
+    expect(s.refusedPlans).toEqual([expect.objectContaining({ point: 'D4', tickets: [B] })]);
     expect(driveView(d.record).tickets.map((t) => [t.id, t.state])).toEqual([[A, 'blocked'], [B, 'planned']]);
   });
 });

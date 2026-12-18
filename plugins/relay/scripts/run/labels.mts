@@ -3,8 +3,9 @@
 // reads them back, so both import the grammar from here. Bundled into the
 // workflow, so it imports nothing but the run's vocabulary.
 //
-//   plan:<attempt>                                 the plan, asked again after a note or a refusal
-//   implement:<step>:<agent>:<repo>                one step of the plan
+//   plan:<attempt>                                 the plan, asked again after a note
+//   test                                           the test-author, across every worktree
+//   implement                                      the implementer, across every worktree
 //   gate:<round>                                   one gate round of the flow
 //   fix:<node>:<round>                             one fix round of a node, or of the gate's loop
 //   check:<node>:<agent>:<repo>:<pass>             one checking agent on the change
@@ -15,7 +16,8 @@ import { PLUGIN } from './model.mts';
 
 export const LABEL_PARTS = {
   plan: ['attempt'],
-  implement: ['step', 'agent', 'repo'],
+  test: [],
+  implement: [],
   gate: ['round'],
   fix: ['node', 'round'],
   check: ['node', 'agent', 'repo', 'pass'],
@@ -24,7 +26,7 @@ export const LABEL_PARTS = {
 } as const;
 export type LabelKind = keyof typeof LABEL_PARTS;
 /** The agent that answers a label of a kind whose label does not name one. */
-export const KIND_AGENT: Partial<Record<LabelKind, string>> = { plan: 'planner', gate: 'gate', fix: 'fixer', verdict: 'verifier' };
+export const KIND_AGENT: Partial<Record<LabelKind, string>> = { plan: 'planner', test: 'test-author', implement: 'implementer', gate: 'gate', fix: 'fixer', verdict: 'verifier' };
 
 export interface Label { kind: LabelKind; parts: Record<string, string> }
 

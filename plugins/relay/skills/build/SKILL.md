@@ -19,7 +19,7 @@ The order of the middle is written once, in the workflow's flow: every start of 
 | stage | what the workflow runs | then |
 |---|---|---|
 | plan | `relay:planner`, on the brief and the code | the plan checkpoint |
-| implement | `relay:test-author` and `relay:implementer`, step by step, each repository's in order and the repositories at once | |
+| implement | one `relay:test-author`, then one `relay:implementer`, each across every worktree and reading the plan's text | |
 | gate | `relay:gate`'s round, and the gate's fix rounds while it is red on the change | |
 | checks | `relay:reviewer` per repository, `relay:rules`, `relay:security`, `relay:judge`, `relay:prover` at once; `relay:verifier` on every blocking finding | the findings checkpoint, when a fix round is due |
 | fix | the fix rounds the gate and each check still have, each a fixer the workflow alone dispatches, rechecked by id; the proof made again when a fix moved the code | |
@@ -28,8 +28,6 @@ When the design has `### Live checks`, the checks also run the `live` node: `rel
 Targets are named by the variables `relay.json`'s `live` roles declare, or by the uncommitted `relay.local.json`, which supplies targets only.
 
 The session dispatches none of these: the workflow does, and the hooks record each answer as it arrives.
-
-A plan that breaks the run's rules twice in a row stops at the `plan` checkpoint, on a straight start as well: asked again unchanged, it would break them again.
 
 ## 0. A run already started
 
@@ -46,7 +44,7 @@ Stop, and say why, at the first of these that fails:
 - **Every repository's gate can run, and the ticket's live checks can:** write the ticket as resolved to a file outside every checkout with `item.mts resolve --for build <argument> --brief <file>`, then `gate.mts preflight --brief <file> <checkout>...`; on exit 1, show the problems, and the starter `relay.json` it prints for a repository that has none. It fails only for a live role a line of the ticket names; any other role with no target on this machine is printed and does not stop the run.
 - **Each checkout is clean.** The worktrees are cut from freshly fetched bases, not from a checkout's local work.
 
-Say what the run costs before it starts: a planner, a test-author or implementer per step, a gate round per change, a reviewer per repository and a rules, security, judge and prover agent, a verifier, and a fixer and a recheck per fix round.
+Say what the run costs before it starts: a planner, a test-author and an implementer, a gate round per change, a reviewer per repository and a rules, security, judge and prover agent, a verifier, and a fixer and a recheck per fix round.
 
 ## 2. Start the record
 
@@ -72,7 +70,7 @@ A worktree already at `ws/<name>` is one of two things:
 
 When `next` names a checkpoint, stop for the developer and ask with `AskUserQuestion`:
 
-- **At `plan`:** show `run-record.mts plan <key>`, or, after a refused plan, the refusal `next` prints. Approved, `run-record.mts approve <key>`. A change is `run-record.mts note <key> "<what to change>"`, which the planner is handed. Then start the workflow again.
+- **At `plan`:** show `run-record.mts plan <key>`. Approved, `run-record.mts approve <key>`. A change is `run-record.mts note <key> "<what to change>"`, which the planner is handed. Then start the workflow again.
 - **At `findings`:** show `run-record.mts still-open <key>`. A finding the developer leaves unfixed is `run-record.mts dismiss <key> <id> "<why>"`; a question under `needs design` is answered with `run-record.mts decide <key> <id> "<decision>"`, which the fixer is handed when a fix round is left; what the fixer should know is a `note`. Then `run-record.mts approve <key>`, and start the workflow again.
 
 Repeat until `next` says nothing is left for the workflow. A refusal from a script is followed, never worked around: it names the step that is due.
@@ -103,6 +101,6 @@ The pull requests, the status the run posted, what is still open and why, and th
 A ticket the drive runs (`/relay:drive`) is built by this skill's workflow, and everything around it belongs to the drive:
 
 - **Intake, `start`, the live approval and every checkpoint are the drive's.** §0 to §3 are not run here: the drive skill takes `drive.mts run`'s `start` line, `run-record.mts worktrees`, the brief written by `item.mts resolve --for build --drive <roadmap>` and `drive.mts approve`, in that order. The drive's run never stops for a person, takes no answer from the command line, and its design may be autonomous, which this skill's plain intake refuses.
-- **The drive answers a checkpoint.** A drive's run waits only for the decider: when the run's `next` names a checkpoint, it names `drive.mts next`, which says when the drive's clarify and decide agents answer a question the verifier sent back or a refused plan. Never stop for a person; `approve`, `note`, `dismiss` and `decide` are refused on a drive's run.
+- **The drive answers a checkpoint.** A drive's run waits only for the decider: when the run's `next` names a checkpoint, it names `drive.mts next`, which says when the drive's clarify and decide agents answer a question the verifier sent back. Never stop for a person; `approve`, `note`, `dismiss` and `decide` are refused on a drive's run.
 - **§4's workflow, §5's publish and §6's close run as written.** Publish opens each pull request against the base branch the run's record holds, which is the epic's branch, and the ticket's `Closes` line closes nothing until the epic's own pull request, which carries its own, merges.
 - **Merging is `drive.mts merge`, never a person's or the session's.** It joins the commit publish wrote to the epic's branch only when the record's merge rule allows it, and the guard refuses every other spelling of a merge while the drive is open.

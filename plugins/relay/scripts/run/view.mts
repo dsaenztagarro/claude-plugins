@@ -75,8 +75,6 @@ export interface View {
   progress: Progress;
   /** Each answer of the launch that does not stand, with why. */
   refused: string[];
-  /** Why the latest plan was refused, while the run waits for a note on it; null otherwise. */
-  planRefusal: string[] | null;
   /** The latest gate round of the pass, whoever ran it, or null. */
   latest: GateRound | null;
   findings: Finding[];
@@ -297,7 +295,7 @@ export function view(record: RunRecord): View {
 
   return {
     key: record.key, terms: { kind: terms.kind, rounds: launch?.rounds ?? terms.rounds }, repos, ended, plan: progress.plan, live, launch, progress, refused,
-    planRefusal: progress.wait?.refusal ?? null, latest, findings,
+    latest, findings,
     noteFindings: progress.notes,
     unchanged: latest?.changed ? repos.filter((r) => latest.changed![r.name]?.length === 0).map((r) => r.name) : [],
     noChange: [...outcomes.entries()].filter(([, e]) => e.event === 'unchanged').map(([repo]) => repo),

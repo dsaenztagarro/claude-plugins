@@ -20,7 +20,7 @@ import { DRIVE_SCHEMAS, parseDriveLabel, driveAgentOf } from './drive-contract.m
 import { decisionsBody as renderDecisions, designBlock, spliceDesign } from './drive-render.mts';
 import { driveView, rawOrigin, type DriveView } from './drive-view.mts';
 import { liveBody, next, nextStep, trackerOf, type Deps } from './drive.mts';
-import { Refused, decide, dismiss, note } from './lifecycle.mts';
+import { Refused, decide, dismiss } from './lifecycle.mts';
 import { cloneDir, decisionsBodyFile, designBodyFile, driveLayout, type DriveRecord } from './record.mts';
 import { auditArgs, brief, navigateArgs, neverBuilt, takeAudit, takeNavigate, takeReplan } from './drive-audit.mts';
 import { sameHeads } from './rules/merge.mts';
@@ -116,9 +116,8 @@ function toRun(drive: DriveRecord, v: DriveView, from: string[], out: { decision
     if (!origin || !run) continue;
     const text = `${out.decision} (${out.rationale})`;
     try {
-      if (origin.plan) note(run, text, 'relay:decider');
-      else if (out.dismiss) dismiss(run, origin.finding!, text, 'relay:decider');
-      else decide(run, origin.finding!, text, 'relay:decider');
+      if (out.dismiss) dismiss(run, origin.finding, text, 'relay:decider');
+      else decide(run, origin.finding, text, 'relay:decider');
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
       refused.push(`${raw}: the run was not taken: ${error.message}`);

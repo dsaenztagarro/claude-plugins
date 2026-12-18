@@ -34,25 +34,12 @@ var reported = (properties, required) => ({
 });
 var plan = answer({
   summary: text("The plan in a sentence or two, for the developer at the plan checkpoint."),
-  why: text("What changed since the last plan, when this replans."),
-  steps: {
-    type: "array",
-    minItems: 1,
-    description: "The steps in the order they land: per repository and module, the tests first.",
-    items: {
-      type: "object",
-      properties: {
-        agent: { type: "string", enum: ["test-author", "implementer"], description: "The agent that takes the step." },
-        repo: text("The repository the step changes."),
-        module: text("The module within it."),
-        step: text("What the step does.")
-      },
-      required: ["agent", "repo", "step"]
-    }
-  }
-}, ["summary", "steps"]);
+  text: text("The plan the test-author and then the implementer read, as Markdown: what each writes, in which repositories and modules."),
+  why: text("What changed since the last plan, when this replans.")
+}, ["summary", "text"]);
 var SCHEMAS = {
   plan,
+  test: answer({ summary }),
   implement: answer({ summary }),
   gate: answer({
     summary,
