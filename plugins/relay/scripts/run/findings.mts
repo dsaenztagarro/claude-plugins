@@ -5,9 +5,6 @@ import { view, type Finding } from './view.mts';
 
 export type { Finding };
 
-/** A path and a line: a name with an extension, or a path with a folder, never a time, a port or a URL. */
-export const LOCATION = /(?<![\w/:.-])\/?(?:(?:[\w.-]+\/)+[\w.-]+|[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w*):\d+/;
-
 export const findings = (record: RunRecord): Finding[] => view(record).findings;
 export const open = (record: RunRecord, node?: string): Finding[] => view(record).open(node);
 export const fixable = (record: RunRecord, node?: string): Finding[] => view(record).fixable(node);
@@ -23,6 +20,7 @@ export function stillOpen(record: RunRecord): string {
     ...[...v.open(), ...v.findings.filter((f) => f.dismissed !== undefined)].map(line),
     ...v.live.environment.map((e) => `- ${e.line.id} [live] ${e.line.title}: red by its environment, no fixer is sent: ${e.fault.detail}`),
     ...v.live.openPoints.map((point) => `- open point: ${point}`),
+    ...(v.proofHalt ? [`- proof: not taken again, since the prover moved the content ${v.proofHalt.times} times, last by ${v.proofHalt.files.join(', ') || 'files the gate found unchanged'}: no proof holds for the content published; make the repository ignore what the checks write, then build again`] : []),
   ];
   return lines.length ? lines.join('\n') : 'No finding is open.';
 }

@@ -1,6 +1,6 @@
 // The drive's verification audit, its navigator and its re-plans: probing an
-// epic's live lines itself, the arguments of the audit and navigate legs, the
-// vouched answers of those legs, and the writes a re-plan asks the session to
+// epic's live lines itself, what the auditor and the navigator are handed,
+// their answers once taken, and the writes a re-plan asks the session to
 // make and `posted` reads back. The decisions are the rules': rules/verifiable,
 // rules/navigate and rules/replan; this module hands them facts and records
 // what they answer.
@@ -60,7 +60,7 @@ export async function probeEpic(drive: DriveRecord, epicId: string, deps: Deps):
   return out;
 }
 
-/** A ticket closed in the tracker that the drive did not merge: nothing of it is built or judged, so no leg reads it. */
+/** A ticket closed in the tracker that the drive did not merge: nothing of it is built or judged, so no agent reads it. */
 export const neverBuilt = (t: { state: string; merged: boolean }): boolean => t.state === 'done' && !t.merged;
 
 export async function auditArgs(drive: DriveRecord, epic: EpicView, deps: Deps) {

@@ -30,8 +30,8 @@ test('an answer that breaks its shape is told where, in words', () => {
   expect(conforms(check, [])).toBe('the answer is not an object');
 });
 
-test('ingest reads an answer\'s shape from the contract alone', () => {
-  const source = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'scripts', 'run', 'ingest.mts'), 'utf-8');
-  expect(source).toMatch(/conforms\(SCHEMAS\[kind\], out\)/);
+test('the record reads an answer\'s shape from the contract alone', () => {
+  const source = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'scripts', 'run', 'view.mts'), 'utf-8');
+  expect(source).toMatch(/conforms\(SCHEMAS\[label\.kind\], e\.output\)/);
   expect(source).not.toMatch(/typeof out\b|Array\.isArray\(out/);
 });

@@ -1,9 +1,9 @@
 // The answer contract: the shape of each agent's answer, per label kind, as
 // JSON Schema. The workflow hands an agent its kind's schema, so the answer
-// comes back in that shape, and ingest holds every answer to the same schema
-// before it records any of it. One table serves both ends: an answer shape
-// kept in the workflow and again in ingest would drift, and an answer the
-// agent was allowed to give would be refused, or one it was not, taken.
+// comes back in that shape, and the record hands the flow only an answer held
+// to the same schema. One table serves both ends: an answer shape kept in the
+// workflow and again in the record would drift, and an answer the agent was
+// allowed to give would be refused, or one it was not, taken.
 import { SEVERITIES } from './model.mts';
 import { type LabelKind } from './labels.mts';
 
@@ -17,7 +17,7 @@ export type Schema =
 export const text = (description: string): Schema => ({ type: 'string', description });
 const summary = text('What was done, in a sentence or two.');
 
-/** Every answer carries the label it answers and the launch it belongs to; ingest takes no other. */
+/** Every answer carries the label it answers and the launch it belongs to; the record takes no other. */
 export const answer = (properties: Record<string, Schema> = {}, required: readonly string[] = []): Schema => ({
   type: 'object',
   properties: { label: text('The label this answer was asked for, verbatim.'), launch: text('The launch id this answer was asked for, verbatim.'), ...properties },
@@ -32,35 +32,22 @@ const reported = (properties: Record<string, Schema>, required: readonly string[
 
 const plan = answer({
   summary: text('The plan in a sentence or two, for the developer at the plan checkpoint.'),
+  text: text('The plan the test-author and then the implementer read, as Markdown: what each writes, in which repositories and modules.'),
   why: text('What changed since the last plan, when this replans.'),
-  steps: {
-    type: 'array',
-    minItems: 1,
-    description: 'The steps in the order they land: per repository and module, the tests first.',
-    items: {
-      type: 'object',
-      properties: {
-        agent: { type: 'string', enum: ['test-author', 'implementer'], description: 'The agent that takes the step.' },
-        repo: text('The repository the step changes.'),
-        module: text('The module within it.'),
-        step: text('What the step does.'),
-      },
-      required: ['agent', 'repo', 'step'],
-    },
-  },
-}, ['summary', 'steps']);
+}, ['summary', 'text']);
 
 export const SCHEMAS: Record<LabelKind, Schema> = {
   plan,
-  replan: plan,
+  test: answer({ summary }),
   implement: answer({ summary }),
   gate: answer({
     summary,
+    round: { type: 'integer', description: 'The round the gate printed: the record reads its result from the gate\'s own file.' },
     green: { type: 'boolean', description: 'Whether the round the gate printed is green.' },
     moved: { type: 'boolean', description: 'Whether the round the gate printed moved any worktree\'s content.' },
     fixable: { type: 'boolean', description: 'Whether a step of the round is red on the change and green on its base: one a fixer can mend.' },
     notNeeded: { type: 'array', items: { type: 'string' }, description: 'The checking agents the round printed as not needed for the change.' },
-  }, ['green', 'moved', 'fixable', 'notNeeded']),
+  }, ['round', 'green', 'moved', 'fixable', 'notNeeded']),
   fix: answer({ summary }),
   check: answer({
     findings: {
@@ -95,24 +82,6 @@ export const SCHEMAS: Record<LabelKind, Schema> = {
     },
   }, ['answers']),
 };
-
-export interface PlanStep { agent: string; repo: string; module?: string; step: string }
-
-/**
- * Where a plan breaks the run's rules, beyond its shape: every step changes one of the run's repositories, and
- * within a repository's module the tests land before the code they test. Empty when it keeps them.
- */
-export function planProblems(steps: readonly PlanStep[], repos: readonly string[]): string[] {
-  const problems: string[] = [];
-  const coded = new Set<string>();
-  steps.forEach((s, i) => {
-    if (!repos.includes(s.repo)) problems.push(`step ${i} changes ${s.repo}, which is not one of the run's repositories (${repos.join(', ')})`);
-    const where = `${s.repo}/${s.module ?? ''}`;
-    if (s.agent === 'implementer') coded.add(where);
-    else if (coded.has(where)) problems.push(`step ${i} writes tests for ${where} after code for it already landed: the tests come first`);
-  });
-  return problems;
-}
 
 const NAMES = { object: 'an object', array: 'a list', string: 'a text', boolean: 'true or false', integer: 'a whole number' } as const;
 
