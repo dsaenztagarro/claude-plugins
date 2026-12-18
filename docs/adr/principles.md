@@ -21,8 +21,8 @@ It becomes a check when a record shows it broken and nothing that already runs c
 
 A change that fixes a failure where it starts removes the checks that guarded against it.
 
-One kind of check is kept though no run has shown its failure: one that guards what leaves the machine and cannot be taken back, such as a push, a merge or a write to a tracker.
-Each is listed below with that reason.
+Two kinds of check are kept though no run has shown their failure: one that guards what leaves the machine and cannot be taken back, such as a push, a merge or a write to a tracker; and one that guards what speaks for a person or steers an unattended run, which nothing later can tell from an agent's own word.
+Each is listed below with its reason.
 
 ### A change says what it removes
 
@@ -46,6 +46,7 @@ How a position changed over time is git's to tell.
 
 - **The session's raw push, pull request and merge are refused while a run or a drive is open.** What they would publish or merge no gate proved, and a merge cannot be taken back.
 - **A plugin agent never pushes and never merges.** The same reason, with nobody watching the agent.
+- **A plugin agent never records a person's word, and never writes a run's record or the gate's results.** An approval or a fact an agent forged would read as the person's or the gate's, and every later step trusts it.
 - **A drive builds only from text whose every writer may write on the repositories it touches.** The text steers commands a drive runs unattended with a person's whole environment.
 
 ## Checks removed
