@@ -77,12 +77,18 @@ export function answer(r: Run, launch: Record<string, any>, label: string, agent
   r.record.append('answer', { agentType: `${PLUGIN}:${agent}`, output: { label, launch: launch.launch, ...output }, ...content });
 }
 
-export const STEP = { repo: 'api', module: 'core', agent: 'implementer', step: 'add the total' };
+export const PLAN = { summary: 'one change', text: 'Add the total in api, its test first.' };
+
+/** The test-author's answer, then the implementer's. */
+export function implemented(r: Run, launch: Record<string, any>): void {
+  answer(r, launch, labelOf('test'), 'test-author', { summary: 'wrote the test' });
+  answer(r, launch, labelOf('implement'), 'implementer', { summary: 'done' });
+}
 
 /** The plan answered: a person's run then waits at the plan checkpoint. */
 export function planned(r: Run, straight = r.straight): Record<string, any> {
   const launch = launched(r, straight);
-  answer(r, launch, labelOf('plan', { attempt: 1 }), 'planner', { summary: 'one step', steps: [STEP] });
+  answer(r, launch, labelOf('plan', { attempt: 1 }), 'planner', PLAN);
   return launch;
 }
 
@@ -95,7 +101,7 @@ export interface Reported { severity: string; where: string; what: string }
 export function built(r: Run, reported: Reported[] = [], verdicts?: Record<string, unknown>, straight = r.straight): Record<string, any> {
   if (view(r.record).waitingAt === 'plan') approve(r.record);
   const launch = launched(r, straight);
-  answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+  implemented(r, launch);
   write(r.worktree, { 'a.rb': 'total = 2\n' });
   const gate = round(r.record);
   answer(r, launch, labelOf('gate', { round: 1 }), 'gate', { green: gate.green, moved: gate.moved, fixable: gate.problems.length > 0, notNeeded: notNeeded(triageOf(gate)) });
@@ -118,8 +124,8 @@ export const FINDING: Reported = { severity: 'high', where: 'a.rb:1', what: 'the
 export function raised(r: Run, where: string, what = 'x'): void {
   if (!r.record.last('launch')) r.record.append('launch', { id: 'L1', nodes: ['review', 'judge', 'prove'], rounds: 2 });
   const launch = { launch: r.record.last('launch')!.id };
-  answer(r, launch, labelOf('plan', { attempt: 1 }), 'planner', { summary: 'one step', steps: [STEP] });
-  answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+  answer(r, launch, labelOf('plan', { attempt: 1 }), 'planner', PLAN);
+  implemented(r, launch);
   if (!r.record.last('gate-ran')) {
     fs.mkdirSync(r.record.paths.gate, { recursive: true });
     fs.writeFileSync(roundFile(r.record.folder, 1), JSON.stringify({ round: 1, green: true, problems: [], environment: [], contents: contents(r.record.repos()), moved: true }));

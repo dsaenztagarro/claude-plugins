@@ -21,7 +21,7 @@ import { labelOf } from '../scripts/run/labels.mts';
 import { dispatches } from '../scripts/run/rules/triage.mts';
 import { gate as gatePrompt } from '../workflows/src/prompts.mts';
 import { inputFor, startRun, world } from './workflow-harness.mts';
-import { FINDING, answer, built, folder, git, launched, planned, run, write } from './run-fixture.mts';
+import { FINDING, answer, built, folder, git, implemented, launched, planned, run, write } from './run-fixture.mts';
 
 
 const quiet = <T,>(fn: () => T): T => {
@@ -292,7 +292,7 @@ describe('closing', () => {
   test('close is refused while the pass has work left', () => {
     const r = run({ straight: true });
     const launch = planned(r);
-    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    implemented(r, launch);
     write(r.worktree, { 'a.rb': 'total = 2\n' });
     round(r.record);
     answer(r, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
@@ -316,7 +316,7 @@ describe('closing', () => {
   test('a gate fix round that moved nothing ends the gate\'s rounds', () => {
     const r = run({ straight: true }, { 'relay.json': JSON.stringify({ version: 1, steps: { check: 'test ! -f broken' } }) });
     const launch = planned(r);
-    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    implemented(r, launch);
     write(r.worktree, { broken: '', 'a.rb': 'total = 2\n' });
     round(r.record);
     answer(r, launch, labelOf('gate', { round: 1 }), 'gate', { green: false, moved: true, fixable: true, notNeeded: [] });
@@ -331,7 +331,7 @@ describe('closing', () => {
   test('a gate fix round no gate round followed is not one that moved nothing', () => {
     const r = run({ straight: true });
     const launch = planned(r);
-    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    implemented(r, launch);
     write(r.worktree, { broken: '', 'a.rb': 'total = 2\n' });
     round(r.record);
     answer(r, launch, labelOf('gate', { round: 1 }), 'gate', { green: false, moved: true, fixable: true, notNeeded: [] });
@@ -345,7 +345,7 @@ describe('closing', () => {
   test('a gate still red with its rounds spent closes only with each red step under Still open', () => {
     const r = run({ straight: true, rounds: 0 });
     const launch = planned(r);
-    answer(r, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer', { summary: 'done' });
+    implemented(r, launch);
     write(r.worktree, { broken: '', 'a.rb': 'total = 2\n' });
     git(r.worktree, 'add', 'broken');
     round(r.record);
@@ -359,7 +359,7 @@ describe('closing', () => {
   test('a proof recorded with no content does not stand', () => {
     const unnamed = run({ straight: true });
     const launch = planned(unnamed);
-    answer(unnamed, launch, labelOf('implement', { step: 0, agent: 'implementer', repo: 'api' }), 'implementer');
+    implemented(unnamed, launch);
     write(unnamed.worktree, { 'a.rb': 'total = 2\n' });
     round(unnamed.record);
     answer(unnamed, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });

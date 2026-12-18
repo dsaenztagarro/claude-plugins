@@ -19,12 +19,11 @@ import type { Handed } from '../workflows/src/args.mts';
 import { flow } from '../workflows/src/flow.mts';
 import { replay } from '../workflows/src/runtime.mts';
 import { start } from '../workflows/src/start.mts';
-import { FINDING, answer, launched, planned, run as started, write } from './run-fixture.mts';
+import { FINDING, PLAN, answer, launched, planned, run as started, write } from './run-fixture.mts';
 import { driveDispatched, inputFor, kinds, labels, runtime, startAll, startRun, world, type Answerer } from './workflow-harness.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
-const STEP = { agent: 'implementer', repo: 'api', step: 'add the total' };
-const PLANNED = { summary: 'one step', steps: [STEP] };
+const PLANNED = PLAN;
 
 const RED = { green: false, moved: true, fixable: true, notNeeded: [] };
 const STILL = { green: false, moved: false, fixable: true, notNeeded: [] };
@@ -63,7 +62,8 @@ const ON = { api: 'c1' };
 /** The answers of a run planned and implemented, with its first gate round as `gate` says. */
 const builtTo = (gate = GREEN): Handed[] => [
   { label: 'plan:1', answer: PLANNED },
-  { label: 'implement:0:implementer:api', answer: {} },
+  { label: 'test', answer: {} },
+  { label: 'implement', answer: {} },
   { label: 'gate:1', answer: { ...gate, contents: ON } },
 ];
 
@@ -72,16 +72,16 @@ describe('one flow from the top', () => {
     const r = started();
     planned(r, true);
     const resumed = await startRun(r, world(r), { straight: true });
-    expect(resumed.printed.handed).toContainEqual({ label: 'plan:1', answer: expect.objectContaining({ steps: [expect.objectContaining({ repo: 'api' })] }) });
+    expect(resumed.printed.handed).toContainEqual({ label: 'plan:1', answer: expect.objectContaining({ text: PLAN.text }) });
     expect(labels(resumed.calls)).not.toContain('plan:1');
-    expect(labels(resumed.calls)[0]).toBe('implement:0:implementer:api');
+    expect(labels(resumed.calls)[0]).toBe('test');
   });
 
   test('a step that answers nothing ends the launch', async () => {
     const played = runtime(scripted([], { implement: () => null }));
     const result = await startAll(inputFor(), played.rt);
-    expect(labels(played.calls)).toEqual(['plan:1', 'implement:0:implementer:api']);
-    expect(result).toMatchObject({ done: false, next: ['implement:0:implementer:api'] });
+    expect(labels(played.calls)).toEqual(['plan:1', 'test', 'implement']);
+    expect(result).toMatchObject({ done: false, next: ['implement'] });
   });
 
   test('the record names the next step by running the workflow\'s own flow with no agent', async () => {
@@ -89,9 +89,9 @@ describe('one flow from the top', () => {
     planned(r);
     approve(r.record);
     const progress = view(r.record).progress;
-    expect(progress.next).toEqual(['implement:0:implementer:api']);
+    expect(progress.next).toEqual(['test']);
     expect(progress).toEqual(replay(flow(view(r.record).input('-', false))));
-    expect(next(r.record)).toMatch(/^The run goes on from the top: start relay:build-nodes with the arguments `run-record\.mts args 12` prints\. It asks implement:0:implementer:api,/);
+    expect(next(r.record)).toMatch(/^The run goes on from the top: start relay:build-nodes with the arguments `run-record\.mts args 12` prints\. It asks test,/);
     const first = await startRun(r, world(r), { straight: true });
     expect(first.calls[0]!.label).toBe(progress.next[0]);
   });
@@ -136,7 +136,7 @@ describe('one flow from the top', () => {
     expect(view(r.record).progress.next).toEqual(['plan:1']);
     expect(view(r.record).refused).toEqual(['plan:1: answered by relay:implementer, not relay:planner']);
     answer(r, launch, 'plan:1', 'planner', PLANNED);
-    expect(view(r.record).progressFor(true).next).toEqual(['implement:0:implementer:api']);
+    expect(view(r.record).progressFor(true).next).toEqual(['test']);
   });
 
   test('a launch whose script or arguments differ from what the record would print is not refused', () => {
@@ -144,8 +144,8 @@ describe('one flow from the top', () => {
     const printed = args(r.record, '/plugin/scripts', true);
     r.record.append('workflow-started', { name: 'a-copy-of-build-nodes', args: { ...printed, handed: [], straight: true, kind: 'bug', extra: 1 } });
     answer(r, printed, 'plan:1', 'planner', PLANNED);
-    expect(view(r.record).plan).toMatchObject({ steps: [STEP] });
-    expect(view(r.record).progressFor(true).next).toEqual(['implement:0:implementer:api']);
+    expect(view(r.record).plan).toMatchObject(PLANNED);
+    expect(view(r.record).progressFor(true).next).toEqual(['test']);
   });
 });
 
@@ -153,64 +153,32 @@ describe('the order of a run', () => {
   test('the flow plans, implements, gates, checks, verifies, then fixes', async () => {
     const r = started();
     const played = await startRun(r, world(r, { check: (label) => (label.parts.pass === '1' ? reviewed(label, '') : { findings: [] }) }), { straight: true });
-    expect([...new Set(kinds(played.calls))]).toEqual(['plan', 'implement', 'gate', 'check', 'verdict', 'fix', 'recheck']);
+    expect([...new Set(kinds(played.calls))]).toEqual(['plan', 'test', 'implement', 'gate', 'check', 'verdict', 'fix', 'recheck']);
     expect(labels(played.calls).slice(-4)).toEqual(['fix:review:1', 'gate:2', 'recheck:review:reviewer:api:1', 'check:prove:prover:all:2']);
     expect(view(r.record).refused).toEqual([]);
     expect(state(r.record)).toBe('finished');
   });
 
-  test('a plan that breaks a rule is asked for once more, then waits for a note', async () => {
-    const elsewhere = { summary: 'web too', steps: [{ ...STEP, repo: 'web' }] };
-    const once = runtime(scripted([], { plan: (() => { let n = 0; return () => (n++ ? PLANNED : elsewhere); })() }));
-    expect((await startAll(inputFor(), once.rt)).done).toBe(true);
-    expect(labels(once.calls).slice(0, 2)).toEqual(['plan:1', 'plan:2']);
-    expect(once.calls[1]!.prompt).toContain('step 0 changes web, which is not one of the run\'s repositories');
-
-    const twice = runtime(scripted([], { plan: () => elsewhere }));
-    expect(await startAll(inputFor(), twice.rt)).toMatchObject({ done: false, wait: 'plan' });
-    expect(labels(twice.calls)).toEqual(['plan:1', 'plan:2']);
-  });
-
-  test('a repository\'s steps run in order, and repositories run together', async () => {
-    const steps = [{ ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }, { ...STEP, repo: 'api' }, { ...STEP, repo: 'web' }];
-    const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }];
-    const played = runtime(scripted([], { plan: () => ({ summary: 'four', steps }) }));
-    await startAll(inputFor({ repos }), played.rt);
+  test('a run asks one test-author, then one implementer, whatever its repositories', async () => {
+    const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }, { name: 'app', worktree: '/ws/app', base: 'b2' }];
+    const played = runtime(scripted());
+    expect((await startAll(inputFor({ repos }), played.rt)).done).toBe(true);
+    const writers = played.calls.filter((c) => ['relay:test-author', 'relay:implementer'].includes(c.options.agentType!));
     const at = (event: string) => played.timeline.indexOf(event);
 
-    expect(at('end implement:0:implementer:api')).toBeLessThan(at('start implement:2:implementer:api'));
-    expect(at('end implement:1:implementer:web')).toBeLessThan(at('start implement:3:implementer:web'));
-    expect(at('start implement:1:implementer:web')).toBeLessThan(at('end implement:0:implementer:api'));
+    expect(writers.map((c) => c.options.agentType)).toEqual(['relay:test-author', 'relay:implementer']);
+    expect(at(`end ${writers[0]!.label}`)).toBeLessThan(at(`start ${writers[1]!.label}`));
+    for (const writer of writers) {
+      expect(writer.prompt).toContain('/runs/12/plan');
+      for (const repo of repos) expect(writer.prompt).toContain(repo.worktree);
+    }
   });
 });
 
 describe('the checkpoints', () => {
-  const elsewhere: Answerer = () => ({ summary: 'web too', steps: [{ ...STEP, repo: 'web' }] });
-
-  test('a refused plan waits at the plan checkpoint, even on a straight start', async () => {
-    const r = started();
-    await startRun(r, world(r, { plan: elsewhere }), { straight: true });
-    expect(state(r.record)).toBe('waiting');
-    expect(view(r.record).planRefusal).toEqual([expect.stringMatching(/^step 0 changes web/)]);
-    expect(next(r.record)).toMatch(/^Waiting at the plan checkpoint\. The plan was refused: step 0 changes web.*`run-record\.mts note 12/);
-    expect(() => args(r.record, '/plugin/scripts', true)).toThrow(/waits at the plan checkpoint/);
-    expect(() => approve(r.record)).toThrow(/approving it would have it refused again/);
-  });
-
-  test('a note on a refused plan asks the planner again with the refusal and the note', async () => {
-    const r = started();
-    await startRun(r, world(r, { plan: elsewhere }), { straight: true });
-    note(r.record, 'keep to api', 'developer');
-    const again = await startRun(r, world(r), { straight: true });
-    expect(again.calls[0]!.label).toBe('plan:3');
-    expect(again.calls[0]!.prompt).toMatch(/keep to api[\s\S]*Your last plan broke the run's rules[\s\S]*step 0 changes web/);
-    expect(view(r.record).plan).toMatchObject({ steps: [STEP] });
-    expect(state(r.record)).toBe('finished');
-  });
-
   test('a run waits where a start that stops for a person would, for every verb alike, whatever the last start was', async () => {
     const r = started();
-    await startRun(r, world(r, { implement: () => null }), { straight: true, session: 'session-a' });
+    await startRun(r, world(r, { test: () => null }), { straight: true, session: 'session-a' });
     expect(view(r.record).waitingAt).toBe('plan');
     expect(() => args(r.record, '/plugin/scripts', false)).toThrow(/waits at the plan checkpoint[\s\S]*run-record\.mts approve/);
     expect(args(r.record, '/plugin/scripts', true).straight).toBe(true);
@@ -230,7 +198,7 @@ describe('the checkpoints', () => {
     expect(replanned.calls[0]!.prompt).toMatch(/The plan this one replaces[\s\S]*name it total/);
     approve(r.record);
     const built = await startRun(r, world(r));
-    expect(labels(built.calls)[0]).toBe('implement:0:implementer:api');
+    expect(labels(built.calls)[0]).toBe('test');
     expect(state(r.record)).toBe('finished');
   });
 
@@ -253,7 +221,7 @@ describe('the checkpoints', () => {
 describe('the gate\'s rounds', () => {
   const gated = async (gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[], rounds = 2) => {
     const played = runtime(scripted(gates));
-    await startAll(inputFor({ rounds, handed: builtTo().slice(0, 2) }), played.rt);
+    await startAll(inputFor({ rounds, handed: builtTo().slice(0, 3) }), played.rt);
     return labels(played.calls).filter((l) => l.startsWith('gate') || l.startsWith('fix:verify')).slice(0, 5);
   };
 
@@ -303,7 +271,7 @@ describe('a step whose result the record reads from a file', () => {
   test('a step whose result the record reads from a file ends the start once an agent answered it', async () => {
     const lying: Answerer = (label, prompt) => (label.kind === 'gate' ? { ...RED, green: true, fixable: false } : scripted()(label, prompt));
     const gate = runtime(lying);
-    expect(await start(inputFor({ handed: builtTo().slice(0, 2) }), gate.rt)).toMatchObject({ done: false, next: [], read: ['gate:1'] });
+    expect(await start(inputFor({ handed: builtTo().slice(0, 3) }), gate.rt)).toMatchObject({ done: false, next: [], read: ['gate:1'] });
     expect(labels(gate.calls)).toEqual(['gate:1']);
 
     const reported = runtime(scripted([], { check: (label) => ({ findings: label.parts.agent === 'reviewer' ? [FINDING] : [] }) }));
@@ -441,7 +409,7 @@ describe('the checks', () => {
         : label.parts.agent === 'judge' ? [{ severity: 'low', where: 'a.rb:4', what: 'four' }] : [],
     });
     const played = runtime(scripted([], { check: reported }));
-    await startAll(inputFor({ repos, handed: [{ label: 'plan:1', answer: PLANNED }, { label: 'implement:0:implementer:api', answer: {} }, { label: 'gate:1', answer: GREEN }] }), played.rt);
+    await startAll(inputFor({ repos, handed: [...builtTo().slice(0, 3), { label: 'gate:1', answer: GREEN }] }), played.rt);
 
     const checks = played.timeline.filter((e) => e.includes(' check:'));
     expect(checks.slice(0, 6).every((e) => e.startsWith('start'))).toBe(true);
@@ -575,10 +543,9 @@ describe('the agents', () => {
   const dispatched = async () => {
     const r = started();
     const reported: Answerer = (label) => ({ findings: label.parts.agent === 'reviewer' && label.parts.pass === '1' ? [FINDING] : [] });
-    const testsFirst: Answerer = () => ({ summary: 'tests first', steps: [{ ...STEP, agent: 'test-author' }, STEP] });
     const live = runtime(scripted());
     await startAll(inputFor({ nodes: ['review', 'judge', 'prove', 'live'], live: [LIVE_LINE] }), live.rt);
-    return [...(await startRun(r, world(r, { plan: testsFirst, check: reported }), { straight: true })).calls, ...live.calls];
+    return [...(await startRun(r, world(r, { check: reported }), { straight: true })).calls, ...live.calls];
   };
 
   test('every agent either workflow dispatches has a file, and every file is dispatched', async () => {

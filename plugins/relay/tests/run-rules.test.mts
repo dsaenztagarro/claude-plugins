@@ -167,11 +167,10 @@ describe('proof.mts', () => {
 });
 
 describe('checkpoint.mts', () => {
-  const at = (over: Partial<WaitFacts>): boolean => waits({ checkpoint: 'plan', straight: false, drive: false, refused: false, fixDue: false, questions: false, ...over });
+  const at = (over: Partial<WaitFacts>): boolean => waits({ checkpoint: 'plan', straight: false, drive: false, fixDue: false, questions: false, ...over });
 
-  test('the plan waits on a person\'s run unless the start is straight, and on any run once the plan was refused', () => {
+  test('the plan waits on a person\'s run unless the start is straight', () => {
     expect([at({}), at({ straight: true }), at({ drive: true })]).toEqual([true, false, false]);
-    expect([at({ refused: true, straight: true }), at({ refused: true, drive: true })]).toEqual([true, true]);
   });
 
   test('the findings wait on a person\'s run while a fix round is due, and on a drive\'s run while a question is open', () => {

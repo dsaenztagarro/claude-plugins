@@ -46,7 +46,6 @@ export function approve(record: RunRecord): void {
   drivenRefusal(record, 'developer', 'the drive answers its checkpoints');
   const v = view(record);
   if (!v.waitingAt) throw new Refused(`${record.key} waits at no checkpoint: ${lowerFirst(next(record))}`);
-  if (v.planRefusal) throw new Refused(`the plan was refused, so approving it would have it refused again: \`run-record.mts note ${shellWord(record.key)} "<what the planner should do>"\` answers it`);
   record.append('approved', { checkpoint: v.waitingAt, by: 'developer' });
 }
 
@@ -205,11 +204,9 @@ export function next(record: RunRecord): string {
   if (noBrief) return `${noBrief[0]!.toUpperCase()}${noBrief.slice(1)}.`;
   const launch = `start ${PLUGIN}:${WORKFLOW} with the arguments \`run-record.mts args ${named}\` prints`;
   const wait = v.progress.wait;
-  const refused = v.planRefusal && `The plan was refused: ${v.planRefusal.join('; ')}.`;
   if (wait && record.drive !== null) {
     return `Waiting at the ${wait.checkpoint} checkpoint of the drive ${record.drive}, which answers it${wait.checkpoint === 'findings' ? `:\n${stillOpen(record)}\n` : '. '}\`drive.mts next ${shellWord(record.drive)}\` says what is due.`;
   }
-  if (wait?.checkpoint === 'plan' && refused) return `Waiting at the plan checkpoint. ${refused} With the developer's answer, \`run-record.mts note ${named} "<what the planner should do>"\`; then ${launch}.`;
   const straight = `; a start with \`--straight\` goes on without the developer's answer`;
   if (wait?.checkpoint === 'plan') return `Waiting at the plan checkpoint: \`run-record.mts plan ${named}\` shows it. Approved, \`run-record.mts approve ${named}\`; otherwise \`run-record.mts note ${named} "<what to change>"\`. Then ${launch}${straight}.`;
   if (wait?.checkpoint === 'findings') return `Waiting at the findings checkpoint:\n${stillOpen(record)}\n\`run-record.mts dismiss ${named} <id> "<why>"\`, \`decide ${named} <id> "<decision>"\` for a question, or \`note\` for the fixer; then \`run-record.mts approve ${named}\` and ${launch}${straight}.`;

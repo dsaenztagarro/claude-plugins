@@ -1,9 +1,6 @@
 // Where the flow waits for an answer it cannot ask an agent for:
 //
-//   the plan       on a person's run, unless the start is straight; on any
-//                  run, straight or a drive's, once the plan broke the run's
-//                  rules twice in a row, since asked again unchanged it would
-//                  break them again: only a note answers that one
+//   the plan       on a person's run, unless the start is straight
 //   the findings   on a person's run, unless the start is straight, when a fix
 //                  round is due; on a drive's run whenever a question the
 //                  verifier sent back is open, with a fix round due or none,
@@ -22,8 +19,6 @@ export interface WaitFacts {
   /** This start runs without stopping for a person. */
   straight: boolean;
   drive: boolean;
-  /** The plan broke the run's rules twice in a row. */
-  refused: boolean;
   /** A fix round of the gate or of a node is due. */
   fixDue: boolean;
   /** A finding the verifier sent back as a question is open. */
@@ -32,7 +27,7 @@ export interface WaitFacts {
 
 /** Whether the flow waits at the checkpoint for an answer. */
 export function waits(f: WaitFacts): boolean {
-  if (f.checkpoint === 'plan') return f.refused || (!f.drive && !f.straight);
+  if (f.checkpoint === 'plan') return !f.drive && !f.straight;
   if (f.drive) return f.questions;
   return !f.straight && f.fixDue;
 }

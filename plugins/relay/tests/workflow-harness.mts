@@ -14,7 +14,7 @@ import type { Input } from '../workflows/src/args.mts';
 import { startDrive } from '../workflows/src/drive-flow.mts';
 import type { AgentOptions, Runtime } from '../workflows/src/runtime.mts';
 import { start as conduct, type Result } from '../workflows/src/start.mts';
-import { STEP, write, type Run } from './run-fixture.mts';
+import { PLAN, write, type Run } from './run-fixture.mts';
 
 export type Answerer = (label: Label, prompt: string) => Record<string, unknown> | null;
 
@@ -71,7 +71,8 @@ let edits = 1;
 export function world(r: Run, overrides: Partial<Record<Label['kind'], Answerer>> = {}): Answerer {
   const change = () => write(r.worktree, { 'a.rb': `total = ${++edits}\n` });
   const base: Record<Label['kind'], Answerer> = {
-    plan: () => ({ summary: 'one step', steps: [STEP] }),
+    plan: () => PLAN,
+    test: () => ({ summary: 'wrote the test' }),
     implement: () => (change(), { summary: 'done' }),
     gate: () => {
       const g = round(r.record);

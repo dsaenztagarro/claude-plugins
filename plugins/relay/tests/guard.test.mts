@@ -41,7 +41,7 @@ describe('recording a launch', () => {
   test('a workflow agent\'s answer is recorded with its label, its launch and its agent type', () => {
     const r = run();
     const printed = started(r);
-    const answer = { label: 'plan:1', launch: printed.launch, summary: 'one step', steps: [{ agent: 'implementer', repo: 'api', step: 'add the total' }] };
+    const answer = { label: 'plan:1', launch: printed.launch, summary: 'one change', text: 'Add the total in api, its test first.' };
     hook(r, { ...fixture('post-tool-use-structured-output'), cwd: r.record.folder, agent_type: 'relay:planner', tool_input: answer });
     hook(r, { ...fixture('post-tool-use-structured-output'), cwd: r.record.folder, agent_type: 'relay:planner', tool_input: { ...answer, launch: 'another' } });
     hook(r, { ...fixture('subagent-stop-workflow-agent'), cwd: r.record.folder, agent_type: 'relay:planner' });
@@ -50,7 +50,18 @@ describe('recording a launch', () => {
     expect(recorded).toEqual([expect.objectContaining({ agentType: 'relay:planner', output: answer })]);
     expect(r.record.events.filter((e) => e.event === 'agent-stopped')).toEqual([expect.objectContaining({ agentType: 'relay:planner' })]);
     expect(view(r.record).refused).toEqual([]);
-    expect(view(r.record).plan).toMatchObject({ summary: 'one step' });
+    expect(view(r.record).plan).toMatchObject({ summary: 'one change' });
+  });
+
+  test('the plan that stands is written to the file the test-author and the implementer read', () => {
+    const r = run();
+    const printed = started(r);
+    const answer = (text: string, attempt: number) => hook(r, { ...fixture('post-tool-use-structured-output'), cwd: r.record.folder, agent_type: 'relay:planner', tool_input: { label: `plan:${attempt}`, launch: printed.launch, summary: 'one change', text } });
+    answer('Add the total in api, its test first.', 1);
+    expect(fs.readFileSync(r.record.paths.plan, 'utf-8')).toBe('Add the total in api, its test first.\n');
+    r.record.append('developer-note', { checkpoint: 'plan', text: 'name it sum', by: 'developer' });
+    answer('Add the sum in api, its test first.', 2);
+    expect(fs.readFileSync(r.record.paths.plan, 'utf-8')).toBe('Add the sum in api, its test first.\n');
   });
 });
 

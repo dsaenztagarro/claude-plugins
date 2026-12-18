@@ -7,7 +7,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { PlanStep } from './run/answer-contract.mts';
 import { notes, stillOpen } from './run/findings.mts';
 import { contents, diffOf } from './run/content.mts';
 import { GitFailure, defaultBranch, fetch, hooksOf, originOf } from './run/git.mts';
@@ -156,7 +155,7 @@ export function main(argv: string[], cwd = process.cwd()): number {
       case 'plan': {
         const plan = view(record).plan;
         if (!plan) return fail(`${record.key} has no plan yet: ${next(record)}`);
-        out([plan.summary, ...(plan.why ? [`Why it changed: ${plan.why}`] : []), '', ...(plan.steps as PlanStep[]).map((s, i) => `${i}. ${s.agent} in ${s.repo}${s.module ? `/${s.module}` : ''}: ${s.step}`)].join('\n'));
+        out([plan.summary, ...(plan.why ? [`Why it changed: ${plan.why}`] : []), '', plan.text].join('\n'));
         return 0;
       }
       case 'status':

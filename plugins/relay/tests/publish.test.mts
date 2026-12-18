@@ -514,10 +514,11 @@ function twoRepositories(): Run {
 /** A run on two repositories, planned and built through the workflow, finished and ready to publish. */
 async function builtOnTwo(): Promise<Run> {
   const r = twoRepositories();
-  const steps = ['api', 'web'].map((repo) => ({ repo, agent: 'implementer', step: `add the total in ${repo}` }));
   const answerer = world(r, {
-    plan: () => ({ summary: 'two steps', steps }),
-    implement: (label) => (write(path.join(r.record.paths.ws, label.parts.repo!), { [`${label.parts.repo}.rb`]: 'total = 1\n' }), { summary: 'done' }),
+    implement: () => {
+      for (const repo of ['api', 'web']) write(path.join(r.record.paths.ws, repo), { [`${repo}.rb`]: 'total = 1\n' });
+      return { summary: 'done' };
+    },
   });
   await startRun(r, answerer);
   expect(state(r.record)).toBe('finished');
@@ -527,7 +528,6 @@ async function builtOnTwo(): Promise<Run> {
 test('a repository of the run that holds no change is left out of publish, and the others\' pull requests and the status say so', async () => {
   const r = twoRepositories();
   const answerer = world(r, {
-    plan: () => ({ summary: 'one step', steps: [{ repo: 'api', agent: 'implementer', step: 'add the total' }] }),
     implement: () => (write(path.join(r.record.paths.ws, 'api'), { 'api.rb': 'total = 1\n' }), { summary: 'done' }),
   });
   await startRun(r, answerer);
@@ -544,11 +544,9 @@ test('a repository of the run that holds no change is left out of publish, and t
 
 test('a run whose agents never commit publishes one commit per repository', async () => {
   const r = twoRepositories();
-  const steps = ['api', 'web'].map((repo) => ({ repo, agent: 'implementer', step: `add the total in ${repo}` }));
   const edit = (repo: string, text: string) => write(path.join(r.record.paths.ws, repo), { [`${repo}.rb`]: text });
   const answerer: Answerer = world(r, {
-    plan: () => ({ summary: 'two steps', steps }),
-    implement: (label) => (edit(label.parts.repo!, 'total = 1\n'), { summary: 'done' }),
+    implement: () => (['api', 'web'].forEach((repo) => edit(repo, 'total = 1\n')), { summary: 'done' }),
   });
   await startRun(r, answerer);
   expect(view(r.record).refused).toEqual([]);

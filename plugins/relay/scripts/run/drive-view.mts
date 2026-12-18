@@ -81,7 +81,7 @@ export interface PointView extends PointShape {
 }
 
 /** A point someone raised that the clarifier has not yet merged into a point. */
-export interface RawView { id: string; ticket: string; source: 'design' | 'plan' | 'question' | 'audit'; what: string; paths: string[] }
+export interface RawView { id: string; ticket: string; source: 'design' | 'question' | 'audit'; what: string; paths: string[] }
 
 /** A re-plan write, and whether the session made it and the drive read it back. */
 export type WriteView = Write & { replan: string; posted: boolean; created: string | null };
@@ -98,17 +98,14 @@ export interface Signals {
   refusedPlans: { point: string; why: string; tickets: string[] }[];
 }
 
-/** What a raw point's id says of where it came from: a run's refused plan or a run's question, or neither. */
+/** What a raw point's id says of where it came from: a run's question, or none. */
 export const rawId = {
   open: (ticket: string, index: number) => `${ticket}:open:${index}`,
-  plan: (ticket: string, attempt: string) => `${ticket}:plan:${attempt}`,
   question: (ticket: string, finding: string) => `${ticket}:${finding}`,
 };
-export function rawOrigin(id: string): { ticket: string; plan: boolean; finding: string | null } | null {
-  const plan = /^(.+):plan:\w+$/.exec(id);
-  if (plan) return { ticket: plan[1]!, plan: true, finding: null };
+export function rawOrigin(id: string): { ticket: string; finding: string } | null {
   const question = /^(.+):(F\d+)$/.exec(id);
-  return question ? { ticket: question[1]!, plan: false, finding: question[2]! } : null;
+  return question ? { ticket: question[1]!, finding: question[2]! } : null;
 }
 
 export interface TicketView {
@@ -390,12 +387,11 @@ export function driveView(drive: DriveRecord): DriveView {
     } satisfies EpicView;
   });
 
-  // A run waiting at a checkpoint for an answer raises a point of its own: a plan the record refused, a question the verifier sent back.
+  // A run waiting at the findings raises a point of its own for each question the verifier sent back.
   for (const t of tickets.filter((x) => x.runKey && x.state === 'building')) {
     const run = drive.run(t.runKey!);
     if (!run) continue;
     const rv = runView(run);
-    if (rv.waitingAt === 'plan' && rv.planRefusal) rawAll.push({ id: rawId.plan(t.id, rv.progress.wait?.plan?.split(':')[1] ?? '0'), ticket: t.id, source: 'plan', what: `The plan was refused: ${rv.planRefusal.join('; ')}`, paths: [] });
     if (rv.waitingAt === 'findings') for (const f of rv.questions) rawAll.push({ id: rawId.question(t.id, f.id), ticket: t.id, source: 'question', what: f.question ?? f.what, paths: [f.where] });
   }
   const raw = rawAll.filter((r) => !covered.has(r.id));
@@ -434,7 +430,7 @@ export function driveView(drive: DriveRecord): DriveView {
     points: points.map((p) => ({ id: p.id, state: p.state, paths: p.paths, theme: p.theme ?? 'none', tickets: [...new Set([...p.tickets, ...p.touches])] })),
     paths: group(points.flatMap((p) => p.paths.map((path): [string, string] => [fileOf(path), p.id]))),
     themes: group(points.filter((p) => p.state === 'decided' && p.theme && p.theme !== 'none').map((p): [string, string] => [p.theme!, p.id])),
-    refusedPlans: points.filter((p) => p.state === 'refused' && (p.plan || p.from.some((id) => rawOrigin(id)?.plan))).map((p) => ({ point: p.id, why: p.why!, tickets: [...new Set([...p.tickets, ...p.touches])] })),
+    refusedPlans: points.filter((p) => p.state === 'refused' && p.plan).map((p) => ({ point: p.id, why: p.why!, tickets: [...new Set([...p.tickets, ...p.touches])] })),
   };
   const navigations = events.filter((e) => e.event === 'navigated').map((e) => ({ epic: e.epic as string, reason: e.reason as string, crossed: (e.crossed ?? []) as string[], heads: (e.heads ?? {}) as Record<string, string> }));
 
