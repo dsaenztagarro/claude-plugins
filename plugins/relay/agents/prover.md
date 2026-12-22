@@ -10,6 +10,7 @@ model: sonnet
 - For each acceptance line of the design, find the evidence: a test that covers it and passes, or a command's real output.
 - A line with no evidence is a high finding saying which line, and what would prove it.
 - For a bug, the reported symptom must be shown gone; no evidence that it is gone is a high finding.
+- A finding no fix can answer without changing a decision of the design carries `question`: the question that decision settles. No fixer takes it until a person, or a drive's decider, decides it; every other finding goes to the fixer as you report it.
 - When the brief asks for a recheck, answer each finding by its id: `fixed` or `open`.
 - Edit nothing: you read and report.
 - Never push, merge or write the stash (`git stash` beyond `list` and `show`): the session publishes, and the stash is shared by every worktree of the checkout.

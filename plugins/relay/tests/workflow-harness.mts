@@ -59,12 +59,11 @@ export function runtime(answerer: Answerer, r: Run | null = null) {
   return { rt, calls, timeline };
 }
 
-const places = (prompt: string) => [...prompt.matchAll(/^- (\S+:\S+:\S+:\d+|F\d+) \(/gm)].map((m) => m[1]!);
 const ids = (prompt: string) => [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => m[1]!);
 
 /**
  * A run where every agent does its job: one step that changes `a.rb`, the gate run for real, no finding unless
- * `overrides` reports one, every finding upheld, and every fix taking.
+ * `overrides` reports one, and every fix taking.
  */
 let edits = 1;
 
@@ -79,7 +78,6 @@ export function world(r: Run, overrides: Partial<Record<Label['kind'], Answerer>
       return { summary: g.green ? 'green' : 'red', round: g.round, green: g.green, moved: g.moved, fixable: g.problems.length > 0, notNeeded: notNeeded(triageOf(g)) };
     },
     check: () => ({ findings: [], notes: [] }),
-    verdict: (_, prompt) => ({ verdicts: Object.fromEntries(places(prompt).map((place) => [place, {}])) }),
     fix: () => (change(), { summary: 'fixed' }),
     recheck: (_, prompt) => ({ answers: ids(prompt).map((id) => ({ id, status: 'fixed' })) }),
   };

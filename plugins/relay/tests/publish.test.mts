@@ -480,15 +480,15 @@ test('publish is refused while a check before it has not finished, or its title 
 test('the status a run posts carries each node\'s wall-clock, its rounds per node and its findings by outcome', async () => {
   const r = run({ straight: true });
   planLeg(r);
-  const second = { severity: 'medium', where: 'a.rb:1', what: 'the name is unclear' };
-  buildLeg(r, [FINDING, second], { 'review:reviewer:api:0': {}, 'review:reviewer:api:1': { refutedBy: 'a.rb:1' } });
+  const second = { severity: 'medium', where: 'a.rb:1', what: 'the name is unclear', question: 'which name does the domain use?' };
+  buildLeg(r, [FINDING, second]);
   await startRun(r, world(r, { fix: () => (write(r.worktree, { 'a.rb': 'total = 100\n' }), { summary: 'fixed' }) }));
 
   const posted = status(r.record).split('\n');
   expect(posted[0]).toBe('### relay run 12: finished');
-  expect(posted.filter((line) => /^\| [a-z]+ \| \d+s \|$/.test(line)).map((line) => line.split(' | ')[0])).toEqual(['| plan', '| implement', '| verify', '| review', '| judge', '| prove', '| verdict']);
+  expect(posted.filter((line) => /^\| [a-z]+ \| \d+s \|$/.test(line)).map((line) => line.split(' | ')[0])).toEqual(['| plan', '| implement', '| verify', '| review', '| judge', '| prove']);
   expect(posted).toContain('Fix rounds: verify 0, review 1, judge 0, prove 0.');
-  expect(posted).toContain('Findings: 2 raised: 1 fixed, 1 refuted, 0 dismissed, 0 open.');
+  expect(posted).toContain('Findings: 2 raised: 1 fixed, 0 dismissed, 1 open.');
 }, 20_000);
 
 /** Two origins with a checkout each, as a session's folder holds them, and a run started on both and cut by `worktrees`. */

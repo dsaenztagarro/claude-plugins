@@ -209,7 +209,7 @@ describe('points and decisions', () => {
     const b = await begin(spec);
     const r = run({ drive: ROADMAP, straight: true }, {}, A, b.s.session);
     planLeg(r);
-    buildLeg(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+    buildLeg(r, [{ ...FINDING, question: 'should an empty cart total zero?' }]);
     b.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
     expect(nextStep(driveView(b.record()))).toMatchObject({ do: 'clarify', count: 1 });
 
@@ -231,7 +231,7 @@ describe('points and decisions', () => {
     const second = await begin(spec);
     const r2 = run({ drive: ROADMAP, straight: true }, {}, A, second.s.session);
     planLeg(r2);
-    buildLeg(r2, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+    buildLeg(r2, [{ ...FINDING, question: 'should an empty cart total zero?' }]);
     second.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
     await second.launch('clarify', undefined, (given) => [point(given)]);
     const decided = await second.launch('decide', undefined, () => [{ label: 'decide:D1', agent: 'decider', output: { decision: 'zero', rationale: 'a total of nothing is zero', sources: source } }]);
@@ -263,7 +263,7 @@ describe('points and decisions', () => {
     const findings = await begin(spec);
     const f = run({ drive: ROADMAP, straight: true }, {}, A, findings.s.session);
     planLeg(f);
-    buildLeg(f, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+    buildLeg(f, [{ ...FINDING, question: 'should an empty cart total zero?' }]);
     findings.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
     expect(runNext(f.record)).toContain('drive.mts next');
     await findings.launch('clarify', undefined, (given) => [clarify(given)]);
@@ -280,7 +280,7 @@ describe('points and decisions', () => {
       const b = await begin({ epics: [{ id: E1, tickets: [{ id: A }] }] });
       const r = run({ drive: ROADMAP, straight: true }, {}, A, b.s.session);
       planLeg(r);
-      buildLeg(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+      buildLeg(r, [{ ...FINDING, question: 'should an empty cart total zero?' }]);
         b.record().append('run-started', { ticket: A, key: A, epic: E1, repos: ['api'] });
       await b.launch('clarify', undefined, (given) => [{ label: 'clarify', agent: 'clarifier', output: { points: [{ question: 'zero or an error?', from: given.raw.map((x: any) => x.id), tickets: [A], paths: ['a.rb:1'], theme: 'none' }] } }]);
       const printed = await call(['args', ROADMAP], b.s.session, b.deps);

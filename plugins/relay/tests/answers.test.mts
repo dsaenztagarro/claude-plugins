@@ -1,5 +1,5 @@
 // What an answer stands as: how the answers the hooks write down as they
-// arrive become the run's plan, findings, verdicts and rounds when the record
+// arrive become the run's plan, findings and rounds when the record
 // runs its flow over them.
 // Contract: nothing an agent could misreport is taken from the agent. An
 // answer carries the run's launch, comes from the agent its label names and
@@ -14,16 +14,16 @@ import { gate } from '../scripts/run/lifecycle.mts';
 import { labelOf } from '../scripts/run/labels.mts';
 import { roundFile } from '../scripts/run/record.mts';
 import { view } from '../scripts/run/view.mts';
-import { FINDING, PLAN, answer, built, git, implemented, launched, planned, run, write, type Run } from './run-fixture.mts';
+import { FINDING, PLAN, answer, built, git, implemented, launched, planned, run, write, type Reported, type Run } from './run-fixture.mts';
 
 const check = (node: string, agent: string, repo: string) => labelOf('check', { node, agent, repo, pass: 1 });
 const refused = (r: Run) => view(r.record).refused;
 
-/** A run whose verifier upheld F1, at the fix round the flow asks next. */
-function fixing(reported = [FINDING], verdicts?: Record<string, unknown>): { r: Run; launch: Record<string, any> } {
+/** A run whose reviewer reported `reported`, at the fix round the flow asks next. */
+function fixing(reported: Reported[] = [FINDING]): { r: Run; launch: Record<string, any> } {
   const r = run({ straight: true });
   planned(r);
-  return { r, launch: built(r, reported, verdicts) };
+  return { r, launch: built(r, reported) };
 }
 
 /** The reviewer's fix round: the fixer's answer, the content moved or not, and the gate round after it. */
@@ -35,7 +35,7 @@ function fixRound(r: Run, launch: Record<string, any>, move: boolean): void {
   answer(r, launch, labelOf('gate', { round: 2 }), 'gate', { green: g.green, moved: g.moved, fixable: g.problems.length > 0, notNeeded: [] });
 }
 
-const recheck = (r: Run, launch: Record<string, any>, answers: unknown[], agent = 'reviewer') =>
+const recheck = (r: Run, launch: Record<string, any>, answers: unknown[], agent = 'verifier') =>
   answer(r, launch, labelOf('recheck', { node: 'review', agent, repo: 'api', round: 1 }), agent, { answers });
 
 describe('an answer', () => {
@@ -54,8 +54,8 @@ describe('an answer', () => {
     const launch = built(r);
     answer(r, launch, check('review', 'reviewer', 'api'), 'reviewer', { findings: [FINDING] });
     answer(r, launch, check('review', 'rules', 'all'), 'rules', { findings: {} });
-    answer(r, launch, labelOf('verdict', { pass: 1 }), 'verifier', { verdicts: { 'review:reviewer:api:0': null } });
-    expect(refused(r)).toEqual(['check:review:rules:all:1: findings is not a list', 'verdict:1: verdicts.review:reviewer:api:0 is not an object']);
+    answer(r, launch, check('review', 'security', 'all'), 'security', { findings: [{ ...FINDING, question: 7 }] });
+    expect(refused(r)).toEqual(['check:review:rules:all:1: findings is not a list', 'check:review:security:all:1: findings[0].question is not a text']);
     expect(findings(r.record).map((f) => f.id)).toEqual([]);
   });
 
@@ -88,7 +88,7 @@ describe('an answer', () => {
     const { r, launch } = fixing();
     fixRound(r, launch, true);
     recheck(r, launch, [{ id: 'F1', status: 'maybe' }]);
-    expect(refused(r)).toEqual(['recheck:review:reviewer:api:1: answers[0].status is fixed or open, not maybe']);
+    expect(refused(r)).toEqual(['recheck:review:verifier:api:1: answers[0].status is fixed or open, not maybe']);
   });
 
   test('a node is finished only when every agent needed in it answered', () => {
@@ -138,33 +138,8 @@ describe('what the record takes from itself', () => {
 });
 
 describe('findings', () => {
-  test('a verdict names a finding by its place in its check, since it has no id until the flow gives it one', () => {
-    const r = run({ straight: true });
-    const l = planned(r);
-    implemented(r, l);
-    write(r.worktree, { 'a.rb': 'total = 2\n' });
-    const g = round(r.record);
-    answer(r, l, labelOf('gate', { round: 1 }), 'gate', { green: g.green, moved: g.moved, fixable: false, notNeeded: [] });
-    answer(r, l, check('review', 'rules', 'all'), 'rules', { findings: [FINDING] });
-    answer(r, l, check('review', 'reviewer', 'api'), 'reviewer', { findings: [{ ...FINDING, severity: 'low' }, { ...FINDING, what: 'the name is wrong' }] });
-    for (const [node, agent] of [['review', 'security'], ['judge', 'judge'], ['prove', 'prover']]) answer(r, l, check(node!, agent!, 'all'), agent!, { findings: [] });
-    answer(r, l, labelOf('verdict', { pass: 1 }), 'verifier', { verdicts: { 'review:reviewer:api:1': { refutedBy: 'lib/total.rb:4 names it' }, 'review:rules:all:0': {} } });
-    expect(findings(r.record).map((f) => [f.id, f.agent, f.verdict])).toEqual([['F1', 'reviewer', 'refuted'], ['F2', 'rules', 'holds']]);
-  });
-
-  test('a place names a finding only within the pass that raised it', () => {
-    const { r, launch } = fixing();
-    answer(r, launch, labelOf('verdict', { pass: 2 }), 'verifier', { verdicts: { 'review:reviewer:api:0': { refutedBy: 'a.rb:1' } } });
-    expect(findings(r.record).map((f) => [f.id, f.verdict, f.open])).toEqual([['F1', 'holds', true]]);
-  });
-
-  test('a refutation counts only with the file and line that refute it', () => {
-    const { r } = fixing([FINDING, { ...FINDING, what: 'the name is wrong' }], { F1: { refutedBy: 'the code is fine' }, F2: { refutedBy: 'lib/total.rb:4 names it' } });
-    expect(findings(r.record).map((f) => [f.id, f.verdict, f.open])).toEqual([['F1', 'holds', true], ['F2', 'refuted', false]]);
-  });
-
-  test('a finding the verifier cannot settle is a question, and no fixer takes it', () => {
-    const { r } = fixing([FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+  test('a finding its check marked as a question is open, and no fixer takes it', () => {
+    const { r } = fixing([{ ...FINDING, question: 'should an empty cart total zero?' }]);
     expect(open(r.record).map((f) => f.question)).toEqual(['should an empty cart total zero?']);
     expect(fixable(r.record)).toEqual([]);
   });
@@ -179,12 +154,12 @@ describe('findings', () => {
     const { r, launch } = fixing();
     fixRound(r, launch, true);
     recheck(r, launch, [{ id: 'F1', status: 'fixed' }], 'fixer');
-    expect(refused(r)).toEqual(['recheck:review:fixer:api:1: review is rechecked by relay:reviewer, not relay:fixer']);
+    expect(refused(r)).toEqual(['recheck:review:fixer:api:1: review is rechecked by relay:verifier, not relay:fixer']);
     expect(open(r.record).map((f) => f.id)).toEqual(['F1']);
   });
 
   test('a recheck answers the ids it was handed and adds none', () => {
-    const { r, launch } = fixing([FINDING, { ...FINDING, what: 'the name is wrong' }], { F1: {}, F2: { needsDesign: 'which name?' } });
+    const { r, launch } = fixing([FINDING, { ...FINDING, what: 'the name is wrong', question: 'which name?' }]);
     fixRound(r, launch, true);
     recheck(r, launch, [{ id: 'F1', status: 'fixed' }, { id: 'F2', status: 'fixed' }]);
     expect(findings(r.record).map((f) => [f.id, f.open])).toEqual([['F1', false], ['F2', true]]);

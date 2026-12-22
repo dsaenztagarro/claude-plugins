@@ -69,7 +69,7 @@ A tracker write the drive prints is made with the printed command and nothing el
 3. The brief: `item.mts resolve --for build --drive '<roadmap>' '<ticket>' --brief <run folder>/brief.md`, the run folder being the one `start` printed. An autonomous design resolves only here, while the drive is open and building that ticket.
 4. `drive.mts approve '<roadmap>' '<ticket>'`, when the drive posted live lines for the ticket. A run that refuses to launch for want of an approval names this command; `run-record.mts approve-live` is refused on a drive's run.
 
-When the run waits at a checkpoint, its `next` names `drive.mts next '<roadmap>'`: follow it, since a question the verifier sent back or a plan the record refused is a raw point the drive's clarify and decide agents answer. The session never stops for a person at a drive's checkpoint, and never runs `approve`, `note`, `dismiss` or `decide`.
+When the run waits at a checkpoint, its `next` names `drive.mts next '<roadmap>'`: follow it, since a question a check asked or a plan the record refused is a raw point the drive's clarify and decide agents answer. The session never stops for a person at a drive's checkpoint, and never runs `approve`, `note`, `dismiss` or `decide`.
 
 Then the run is conducted as `/relay:build` §4 to §6 say, under its "Under a drive" section: every start of the workflow, the publication and the close, with the run's own `run-record.mts next '<ticket>'` naming what is due.
 When the run is closed, `drive.mts next` names its merge.

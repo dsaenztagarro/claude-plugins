@@ -387,7 +387,7 @@ export function driveView(drive: DriveRecord): DriveView {
     } satisfies EpicView;
   });
 
-  // A run waiting at the findings raises a point of its own for each question the verifier sent back.
+  // A run waiting at the findings raises a point of its own for each question a check asked.
   for (const t of tickets.filter((x) => x.runKey && x.state === 'building')) {
     const run = drive.run(t.runKey!);
     if (!run) continue;

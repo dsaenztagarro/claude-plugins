@@ -75,7 +75,7 @@ The test-author stays apart from the implementer: the tests are what proves a ru
 
 A blocking finding goes to the fix rounds as its check reported it.
 A check that finds a problem no fix can answer without changing a decision of the design says so on the finding, with its question; no fix round takes it, and it waits for a person, or under a drive for the decider.
-The verifier answers only after a fix round, whether each open finding is fixed.
+The verifier answers only after a fix round, whether each open finding of the review and the judge is fixed, from the code as it stands; a proof and a live line are answered again by their own agent, since only taking them again shows them fixed.
 A verifier asked about every finding before its fix gave 34 verdicts and refuted none across that pipeline's six recorded runs, at one serial agent per run; it reopens when a run's record shows a fix round spent on a finding the code refutes.
 
 A checking agent answers one of three ways: that the check ran, with what it found; that it was not needed, with why; or that it did not run, with why.
@@ -94,7 +94,7 @@ A schema holds no union, which the API refuses at the top level of a tool's inpu
 
 An approval, a note, a dismissal and a decision carry who gave it: `developer` from the command line, which cannot name anyone else, or `relay:decider` from a drive alone.
 A drive's run takes no answer from the command line at all, the approval of its live lines included: nobody is present in an unattended drive, so `developer` would record a word nobody gave.
-A decision turns a question into an upheld finding and hands the decision to the fixer.
+A decision turns a question into a finding the fix rounds take, and hands the decision to the fixer.
 The round cap does not move for it: a decided question with no fix round left stays under Still open, where the drive's merge rule refuses its ticket, since a decision that bought a round would be a second place deciding whether a loop gets one.
 A question whose decision is to leave it as it is is dismissed instead, which clears it.
 
@@ -191,7 +191,7 @@ The drive's record and result files are script-owned like a run's, and a plugin 
 
 A ticket with no signed-off design is designed by `relay:designer`, which follows the design skill's procedure and answers with structured output instead of asking; what only a decision settles it returns as an open point.
 `drive.mts design-body` renders the design block with `**Autonomous:** relay:drive <roadmap>, <date>` where a person's `**Signed off:**` would stand, so an autonomous design is never read as signed off.
-`relay:clarifier` merges the raw points (a design's open points, a plan the record refused, a question the verifier sent back) and attaches every ticket each affects; each point carries the `path:line` of the code it touches and a theme, the file name of one of the adopter's decision records or `none`, so that a later look across the epic can count them.
+`relay:clarifier` merges the raw points (a design's open points, a plan the record refused, a question a check asked) and attaches every ticket each affects; each point carries the `path:line` of the code it touches and a theme, the file name of one of the adopter's decision records or `none`, so that a later look across the epic can count them.
 `relay:decider` decides each point with a rationale and sources, researching the code, the records and the web, and `relay:epic-reviewer` reviews an epic's diff against every ticket's design.
 Agents that write and agents that judge run on different models.
 

@@ -3,7 +3,7 @@
 // the starts that follow must finish its work from what the record holds.
 // Contract: whichever agent stops, the run still reaches the end with every
 // rule held: no agent that answered asked again, no round past the cap, no
-// blocking finding left without a verdict, and a proof made after the last
+// blocking finding left open, and a proof made after the last
 // fix that moved the code. Without it, each fact only the stopped workflow
 // held was lost, one review finding at a time.
 import { describe, expect, test } from 'vitest';
@@ -31,7 +31,7 @@ function expectHeld(r: Run): void {
   expect(state(r.record)).toBe('finished');
   const reported = v.findings.map((f) => `${f.node}:${f.agent}:${f.where}:${f.what}`);
   expect(new Set(reported).size).toBe(reported.length);
-  expect(v.findings.filter((f) => f.open && f.verdict === undefined)).toEqual([]);
+  expect(v.open()).toEqual([]);
   for (const node of ['verify', ...CHECK_NODES]) expect(v.rounds(node)).toBeLessThanOrEqual(v.terms.rounds);
   const answers = r.record.pass().flatMap((e) => (e.event === 'answer' ? [String(e.output?.label)] : []));
   expect(new Set(answers).size, 'no agent that answered was asked again').toBe(answers.length);

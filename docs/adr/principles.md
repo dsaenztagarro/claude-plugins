@@ -51,8 +51,11 @@ How a position changed over time is git's to tell.
 
 ## Checks removed
 
-None yet.
 Each change that removes one adds a line here: the check, why no run needed it, and what reopens it.
+
+- **Vouching for a launch by the script's identity and the arguments the record printed.** It refused honest launches, a checkout's line endings among them, and the launch id alone ties an answer to its run. Reopens when a run's record shows an answer taken from a launch that was not the run's.
+- **A Stop hook holding the session's turn while a launch is unread.** Nothing is unread once the record reads the answers whenever it is asked. Reopens when a run's record shows an answer the record never read.
+- **A verifier asked about every finding before its fix.** It gave 34 verdicts and refuted none across a sibling pipeline's six recorded runs, at one serial agent per run. Reopens when a run's record shows a fix round spent on a finding the code refutes.
 
 ## Rejected
 

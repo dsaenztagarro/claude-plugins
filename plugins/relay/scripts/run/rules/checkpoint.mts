@@ -2,8 +2,8 @@
 //
 //   the plan       on a person's run, unless the start is straight
 //   the findings   on a person's run, unless the start is straight, when a fix
-//                  round is due; on a drive's run whenever a question the
-//                  verifier sent back is open, with a fix round due or none,
+//                  round is due; on a drive's run whenever a question a
+//                  check asked is open, with a fix round due or none,
 //                  since a decider answers a question there and a run that
 //                  published with it open would leave it to the merge rule
 //
@@ -21,7 +21,7 @@ export interface WaitFacts {
   drive: boolean;
   /** A fix round of the gate or of a node is due. */
   fixDue: boolean;
-  /** A finding the verifier sent back as a question is open. */
+  /** A finding its check marked as a question is open, undecided. */
   questions: boolean;
 }
 

@@ -110,17 +110,17 @@ describe('the launch', () => {
     expect(find(cwd, 'acme/api#12')).toBeNull();
   });
 
-  test('the fix rounds follow only a finding the verifier upheld', () => {
-    const upheld = run({ straight: true });
-    planned(upheld);
-    built(upheld, [FINDING]);
-    expect(view(upheld.record).progressFor(true).next).toEqual(['fix:review:1']);
+  test('the fix rounds follow a blocking finding as its check reported it, and never a low one', () => {
+    const blocking = run({ straight: true });
+    planned(blocking);
+    built(blocking, [FINDING]);
+    expect(view(blocking.record).progressFor(true).next).toEqual(['fix:review:1']);
 
-    const refuted = run({ straight: true });
-    planned(refuted);
-    built(refuted, [FINDING], { F1: { refutedBy: 'a.rb:1 already totals' } });
-    expect(view(refuted.record).progress.done).toBe(true);
-    expect(state(refuted.record)).toBe('finished');
+    const low = run({ straight: true });
+    planned(low);
+    built(low, [{ ...FINDING, severity: 'low' }]);
+    expect(view(low.record).progress.done).toBe(true);
+    expect(state(low.record)).toBe('finished');
   });
 });
 
@@ -176,7 +176,7 @@ describe('the checkpoints', () => {
 function questioned(terms: Parameters<typeof run>[0]) {
   const r = run({ straight: true, ...terms });
   planned(r);
-  built(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+  built(r, [{ ...FINDING, question: 'should an empty cart total zero?' }]);
   return r;
 }
 
@@ -202,11 +202,11 @@ describe('the findings checkpoint and a question', () => {
     expect(stillOpen(r.record)).toContain('needs design: should an empty cart total zero?');
   });
 
-  test('a person\'s run that dismisses its last upheld finding while a question stays open is past its checkpoint', () => {
+  test('a person\'s run that dismisses its last fixable finding while a question stays open is past its checkpoint', () => {
     const r = run({});
     planned(r);
     approve(r.record);
-    built(r, [FINDING, { ...FINDING, what: 'the name is wrong' }], { F1: {}, F2: { needsDesign: 'which name?' } });
+    built(r, [FINDING, { ...FINDING, what: 'the name is wrong', question: 'which name?' }]);
     expect(view(r.record).waitingAt).toBe('findings');
     dismiss(r.record, 'F1', 'out of scope', 'developer');
     expect(state(r.record)).toBe('finished');
@@ -243,7 +243,7 @@ describe('the findings checkpoint and a question', () => {
     const r = run({});
     planned(r);
     approve(r.record);
-    built(r, [FINDING, { ...FINDING, what: 'the name is wrong' }], { F1: { needsDesign: 'should an empty cart total zero?' }, F2: {} });
+    built(r, [{ ...FINDING, question: 'should an empty cart total zero?' }, { ...FINDING, what: 'the name is wrong' }]);
     return r;
   }
 

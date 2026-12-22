@@ -23,7 +23,7 @@ export function status(record: RunRecord): string {
     return stop ? [`${loop}, ${why[stop]}`] : [];
   });
   const outcome = (f: (typeof v.findings)[number]) =>
-    f.dismissed !== undefined ? 'dismissed' : f.verdict === 'refuted' ? 'refuted' : f.open ? 'open' : 'fixed';
+    f.dismissed !== undefined ? 'dismissed' : f.open ? 'open' : 'fixed';
   const count = (which: string) => v.findings.filter((f) => outcome(f) === which).length;
   return [
     `### relay run ${record.key}: ${v.state}`,
@@ -36,6 +36,6 @@ export function status(record: RunRecord): string {
     `Fix rounds: ${rounds}.`,
     ...(stopped.length ? [`Stopped with something open: ${stopped.join('; ')}.`] : []),
     ...(v.proofHalt ? [`The proof was not taken again: the prover moved the content ${v.proofHalt.times} times.`] : []),
-    `Findings: ${v.findings.length} raised: ${['fixed', 'refuted', 'dismissed', 'open'].map((w) => `${count(w)} ${w}`).join(', ')}.`,
+    `Findings: ${v.findings.length} raised: ${['fixed', 'dismissed', 'open'].map((w) => `${count(w)} ${w}`).join(', ')}.`,
   ].join('\n');
 }
