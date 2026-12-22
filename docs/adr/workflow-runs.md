@@ -33,8 +33,6 @@ A round that changed nothing showed no progress, whether or not a recheck answer
 
 ### One flow, run from the top over the answers a run holds
 
-_Built by #127._
-
 A run's order is written once, in the workflow's flow: the plan, the tests, the implementation, the gate's round and its fix rounds, the checks, then the fix rounds with their rechecks and the proof taken again.
 A run's progress is the set of its step labels that have an answer that stands: from the agent type its label names, in the shape the answer contract gives its kind, for a gate step naming a round the record holds, and, for a proof, on a content a round ran on.
 Every start of the workflow is handed the answers the run holds and runs the flow from its first stage: a step that has an answer starts no agent, and a step that answers nothing ends the start, since every later step reads its answer.
@@ -66,8 +64,6 @@ Records of real runs, with every secret and machine path removed, are kept with 
 
 ### A run has one test-author and one implementer, and a finding goes to its fix as its check reported it
 
-_Built by #127._
-
 The planner plans every run and answers a summary and the plan's text, which the record writes to the file the writing agents read.
 A run then has exactly one test-author, then one implementer, each working across every worktree of the run; the plan is a text they read, not a list of steps the workflow dispatches.
 A split per repository and module bought nothing: on a sibling pipeline's largest recorded run, one test-author and eight implementers spent 313 requests and 39.7M cache-read tokens, no step compiled on its own, steps edited each other's files, and the first fix round repaired the seams between them.
@@ -82,8 +78,6 @@ A checking agent answers one of three ways: that the check ran, with what it fou
 One rule decides whether a check's answer stands: a first miss — a check that did not run, or a not-needed the gate round's triage contradicts — is no answer, so the next start asks the check again; a second finishes its node as not run, and the run publishes as a draft with it under Still open.
 
 ### An answer's shape is declared once, and its readers' type is derived from it
-
-_Built by #127._
 
 Each kind of answer is declared once, as the JSON schema its agent answers in, and the type its readers use is derived from that schema at the type level, adding nothing at run time.
 A field, an enum value or whether a field is required is changed in the schema alone, and a reader that no longer fits fails the type check; the record still holds each answer to its schema when it reads it, since an agent's output is data.
