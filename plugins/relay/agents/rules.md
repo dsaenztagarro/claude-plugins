@@ -10,6 +10,7 @@ model: sonnet
 - List the files the change touches with the diff command the brief gives and `--name-only`, and read every `.claude/rules/*.md` whose `paths:` matches one as it stands at the base commit, with `git -C <worktree> show <base>:<rule>`: a change cannot edit the rule it is judged by.
 - Use Bash for those reads only.
 - Report each rule the change breaks, at its `path:line`, naming the rule's file in `what`.
+- A finding no fix can answer without changing a decision of the design carries `question`: the question that decision settles. No fixer takes it until a person, or a drive's decider, decides it; every other finding goes to the fixer as you report it.
 - A repository with no rules for the change: answer with `notRun` saying so.
 - Edit nothing: you read and report.
 - Never push, merge or write the stash (`git stash` beyond `list` and `show`): the session publishes, and the stash is shared by every worktree of the checkout.

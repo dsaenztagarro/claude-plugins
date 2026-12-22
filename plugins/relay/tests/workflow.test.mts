@@ -4,8 +4,8 @@
 // the top, a step with an answer starts no agent, and the record says what
 // comes next by running the same flow with no agent. Without these rules the
 // order would be written again beside the flow, a run that stopped would ask
-// its agents twice, and a fix round could run on a finding nobody checked or
-// past the run's cap.
+// its agents twice, and a fix round could run on a question only a decision
+// answers, or past the run's cap.
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -43,8 +43,6 @@ function scripted(gates: { green: boolean; moved: boolean; fixable?: boolean; no
         return gates[gate++] ?? GREEN;
       case 'check':
         return { findings: [] };
-      case 'verdict':
-        return { verdicts: {} };
       case 'recheck':
         return { answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: 'fixed' })) };
       default:
@@ -150,11 +148,11 @@ describe('one flow from the top', () => {
 });
 
 describe('the order of a run', () => {
-  test('the flow plans, implements, gates, checks, verifies, then fixes', async () => {
+  test('the flow plans, implements, gates, checks, then fixes and verifies the fix', async () => {
     const r = started();
     const played = await startRun(r, world(r, { check: (label) => (label.parts.pass === '1' ? reviewed(label, '') : { findings: [] }) }), { straight: true });
-    expect([...new Set(kinds(played.calls))]).toEqual(['plan', 'test', 'implement', 'gate', 'check', 'verdict', 'fix', 'recheck']);
-    expect(labels(played.calls).slice(-4)).toEqual(['fix:review:1', 'gate:2', 'recheck:review:reviewer:api:1', 'check:prove:prover:all:2']);
+    expect([...new Set(kinds(played.calls))]).toEqual(['plan', 'test', 'implement', 'gate', 'check', 'fix', 'recheck']);
+    expect(labels(played.calls).slice(-4)).toEqual(['fix:review:1', 'gate:2', 'recheck:review:verifier:api:1', 'check:prove:prover:all:2']);
     expect(view(r.record).refused).toEqual([]);
     expect(state(r.record)).toBe('finished');
   });
@@ -276,7 +274,7 @@ describe('a step whose result the record reads from a file', () => {
 
     const reported = runtime(scripted([], { check: (label) => ({ findings: label.parts.agent === 'reviewer' ? [FINDING] : [] }) }));
     expect(await start(inputFor({ ...live, handed: builtTo() }), reported.rt)).toMatchObject({ done: false, read: ['check:live:live-checker:all:1'] });
-    expect(labels(reported.calls)).not.toContain('verdict:1');
+    expect(labels(reported.calls)).not.toContain('fix:review:1');
 
     const fixed: Handed[] = [...checked([{ line: 'L1', what: 'red' }]), { label: 'fix:live:1', answer: {} }, { label: 'gate:2', answer: { ...GREEN, contents: { api: 'c2' } } }];
     const recheck = runtime(scripted());
@@ -359,7 +357,7 @@ describe('a gate round the session runs', () => {
     await startRun(r, world(r, { check: proved, gate }), { straight: true });
     const v = view(r.record);
     expect(v.refused).toContain('gate:2: names round 99, which the record does not hold');
-    expect(v.findings[0]).toMatchObject({ id: 'F1', node: 'prove', verdict: 'holds' });
+    expect(v.findings[0]).toMatchObject({ id: 'F1', node: 'prove' });
     expect(v.progress.steps.map((s) => s.label)).toContain('gate:2');
   });
 
@@ -372,7 +370,7 @@ describe('a gate round the session runs', () => {
     const second = await startRun(r, world(r, { check: proved, recheck: stillOpen }), { straight: true });
     const v = view(r.record);
     expect(labels(second.calls).filter((l) => !v.progress.steps.some((s) => s.label === l))).toEqual([]);
-    expect(v.findings[0]).toMatchObject({ id: 'F1', node: 'prove', open: true, verdict: 'holds' });
+    expect(v.findings[0]).toMatchObject({ id: 'F1', node: 'prove', open: true });
     expect(v.rounds('prove')).toBe(1);
 
     const red = started({ rounds: 2 });
@@ -401,7 +399,7 @@ describe('the checks', () => {
     expect(labels(built.calls)).toContain('check:review:security:all:1');
   });
 
-  test('every needed check starts at once, and the verifier sees only new high and medium findings', async () => {
+  test('every needed check starts at once, and the fixer is handed only the high and medium findings', async () => {
     const repos = [{ name: 'api', worktree: '/ws/api', base: 'b0' }, { name: 'web', worktree: '/ws/web', base: 'b1' }];
     const reported: Answerer = (label) => ({
       findings: label.parts.agent === 'reviewer' && label.parts.repo === 'api'
@@ -417,10 +415,10 @@ describe('the checks', () => {
       'check:judge:judge:all:1', 'check:prove:prover:all:1', 'check:review:reviewer:api:1', 'check:review:reviewer:web:1',
       'check:review:rules:all:1', 'check:review:security:all:1',
     ]);
-    const verifier = played.calls.filter((c) => c.label === 'verdict:1');
-    expect(verifier).toHaveLength(1);
-    const named = [...verifier[0]!.prompt.matchAll(/^- (\S+) \(/gm)].map((m) => m[1]);
-    expect(named).toEqual(['review:reviewer:api:0', 'review:reviewer:api:2']);
+    const fixer = played.calls.filter((c) => c.label === 'fix:review:1');
+    expect(fixer).toHaveLength(1);
+    const named = [...fixer[0]!.prompt.matchAll(/^- (F\d+) \(\S+, \S+\) (\S+):/gm)].map((m) => `${m[1]} ${m[2]}`);
+    expect(named).toEqual(['F1 a.rb:1', 'F2 a.rb:3']);
   });
 
   test('a proof answered on other content than the gate last ran on does not stand, and is asked again', async () => {
@@ -437,41 +435,39 @@ describe('the checks', () => {
     expect(view(s.record).progress.next).toEqual(['check:prove:prover:all:1']);
   });
 
-  test('a verdict reaches the finding its own pass raised, even at a place an earlier finding had', async () => {
+  test('a blocking finding goes to a fix round with no verdict before it', async () => {
     const r = started();
-    const proved = (label: { parts: Record<string, string> }) => ({ findings: label.parts.agent === 'prover' ? [{ severity: 'high', where: 'a.rb:1', what: label.parts.pass === '1' ? 'the total is wrong' : 'the name is wrong' }] : [] });
-    const refuteSecond: Answerer = (label, prompt) => ({ verdicts: Object.fromEntries([...prompt.matchAll(/^- (\S+) \(/gm)].map((m) => [m[1], label.parts.pass === '2' ? { refutedBy: 'a.rb:1' } : {}])) });
-    await startRun(r, world(r, { check: proved, recheck: stillOpen, verdict: refuteSecond }), { straight: true });
-    expect(view(r.record).findings.map((f) => [f.id, f.place, f.verdict, f.open])).toEqual([
-      ['F1', 'prove:prover:all:0', 'holds', true],
-      ['F2', 'prove:prover:all:0', 'refuted', false],
-    ]);
+    const played = await startRun(r, world(r, { check: (label) => (label.parts.pass === '1' ? reviewed(label, '') : { findings: [] }) }), { straight: true });
+    const asked = labels(played.calls);
+    const fixAt = asked.indexOf('fix:review:1');
+    expect(asked.slice(0, fixAt).every((l) => /^(?:plan|test|implement|gate|check)\b/.test(l))).toBe(true);
+    expect(played.calls[fixAt]!.prompt).toContain('F1 (high, reviewer) a.rb:1: the total is wrong');
+    expect(played.calls.filter((c) => c.options.agentType === 'relay:verifier').map((c) => c.label)).toEqual(['recheck:review:verifier:api:1']);
+    expect(asked.indexOf('recheck:review:verifier:api:1')).toBeGreaterThan(fixAt);
   });
 
-  test('only what the verifier upheld reaches the fixer', async () => {
+  test('a finding its check marked as a question is taken by no fix round', async () => {
     const r = started();
-    const two = [FINDING, { ...FINDING, where: 'a.rb:2', what: 'the name is wrong' }];
-    const reported: Answerer = (label) => ({ findings: label.parts.agent === 'reviewer' && label.parts.pass === '1' ? two : [] });
-    const refuteSecond: Answerer = (_, prompt) => ({
-      verdicts: Object.fromEntries([...prompt.matchAll(/^- (\S+) \(/gm)].map((m) => [m[1], m[1]!.endsWith(':1') ? { refutedBy: 'a.rb:1' } : {}])),
-    });
-    const played = await startRun(r, world(r, { check: reported, verdict: refuteSecond }), { straight: true });
+    const asking = [{ ...FINDING, question: 'should an empty cart total zero?' }, { ...FINDING, where: 'a.rb:2', what: 'the name is wrong' }];
+    const played = await startRun(r, world(r, { check: (label) => ({ findings: label.parts.agent === 'reviewer' && label.parts.pass === '1' ? asking : [] }) }), { straight: true });
     const fixers = played.calls.filter((c) => c.label.startsWith('fix:review'));
     expect(fixers).toHaveLength(1);
-    expect(fixers[0]!.prompt).toContain('F1 (high, reviewer) a.rb:1: the total is wrong');
-    expect(fixers[0]!.prompt).not.toContain('F2');
+    expect(fixers[0]!.prompt).toContain('F2 (high, reviewer) a.rb:2: the name is wrong');
+    expect(fixers[0]!.prompt).not.toContain('F1');
+    expect(view(r.record).questions.map((f) => [f.id, f.question])).toEqual([['F1', 'should an empty cart total zero?']]);
+    expect(stillOpenText(r.record)).toContain('F1 [high] review: a.rb:1: the total is wrong — needs design: should an empty cart total zero?');
+    expect(state(r.record)).toBe('finished');
   });
 });
 
 describe('the fix rounds', () => {
-  const finding = (node: string, agent: string, repo = 'all') => ({ check: `check:${node}:${agent}:${repo}:1`, place: `${node}:${agent}:${repo}:0` });
+  const finding = (node: string, agent: string, repo = 'all') => ({ check: `check:${node}:${agent}:${repo}:1` });
   /** A run built and verified, its checks having raised one high finding each at `raised`, every check of the run answered. */
-  const fixing = async (raised: { check: string; place: string }[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[] = [], rounds = 3) => {
+  const fixing = async (raised: { check: string }[], more: Partial<Record<string, Answerer>> = {}, gates: { green: boolean; moved: boolean; fixable?: boolean; notNeeded?: string[] }[] = [], rounds = 3) => {
     const checks = ['check:review:reviewer:api:1', 'check:review:rules:all:1', 'check:review:security:all:1', 'check:judge:judge:all:1', 'check:prove:prover:all:1'];
     const handed: Handed[] = [
       ...builtTo(),
       ...checks.map((label) => ({ label, answer: { findings: raised.filter((x) => x.check === label).map(() => ({ severity: 'high', where: 'a.rb:1', what: 'wrong' })), content: ON } })),
-      { label: 'verdict:1', answer: { verdicts: Object.fromEntries(raised.map((x) => [x.place, {}])) } },
     ];
     const played = runtime(scripted(gates, more));
     await startAll(inputFor({ rounds, handed }), played.rt);
@@ -482,15 +478,15 @@ describe('the fix rounds', () => {
     const calls = await fixing([finding('review', 'rules'), finding('review', 'reviewer', 'api'), finding('judge', 'judge'), finding('prove', 'prover')]);
     const rechecks = calls.filter((c) => c.label.startsWith('recheck'));
     expect(rechecks.map((c) => [c.label, c.options.agentType])).toEqual([
-      ['recheck:review:reviewer:api:1', 'relay:reviewer'],
-      ['recheck:review:reviewer:all:1', 'relay:reviewer'],
-      ['recheck:judge:judge:all:1', 'relay:judge'],
+      ['recheck:review:verifier:api:1', 'relay:verifier'],
+      ['recheck:review:verifier:all:1', 'relay:verifier'],
+      ['recheck:judge:verifier:all:1', 'relay:verifier'],
       ['recheck:prove:prover:all:1', 'relay:prover'],
     ]);
   });
 
   test('a node\'s rounds stop when nothing blocking is open, when a round fixed none, or at the cap', async () => {
-    const two = [{ check: 'check:review:reviewer:api:1', place: 'review:reviewer:api:0' }, { check: 'check:review:reviewer:api:1', place: 'review:reviewer:api:1' }];
+    const two = [{ check: 'check:review:reviewer:api:1' }, { check: 'check:review:reviewer:api:1' }];
     const fixes = (calls: { label: string }[]) => labels(calls as any).filter((l) => l.startsWith('fix:'));
     const onlyF1: Answerer = (_, prompt) => ({ answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: m[1] === 'F1' ? 'fixed' : 'open' })) });
 
@@ -509,9 +505,9 @@ describe('the fix rounds', () => {
   test('a fix round cut short before its recheck is taken up by the next start, its round spent', async () => {
     const r = started();
     const cut = await startRun(r, world(r, { check: (label) => (label.parts.pass === '1' ? reviewed(label, '') : { findings: [] }), recheck: () => null }), { straight: true });
-    expect(cut.result.next).toEqual(['recheck:review:reviewer:api:1']);
+    expect(cut.result.next).toEqual(['recheck:review:verifier:api:1']);
     const resumed = await startRun(r, world(r));
-    expect(labels(resumed.calls)[0]).toBe('recheck:review:reviewer:api:1');
+    expect(labels(resumed.calls)[0]).toBe('recheck:review:verifier:api:1');
     expect(labels(resumed.calls).filter((l) => l.startsWith('fix:'))).toEqual([]);
     expect(state(r.record)).toBe('finished');
   });

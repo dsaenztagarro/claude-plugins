@@ -27,7 +27,7 @@ var NODE_AGENTS = {
   prove: ["prover"],
   live: ["live-checker"]
 };
-var NODE_RECHECKER = { review: "reviewer", judge: "judge", prove: "prover", live: "live-checker" };
+var NODE_RECHECKER = { review: "verifier", judge: "verifier", prove: "prover", live: "live-checker" };
 var PER_REPOSITORY = ["reviewer"];
 var ALL_REPOSITORIES = "all";
 var SEVERITIES = ["high", "medium", "low"];
@@ -68,24 +68,14 @@ var SCHEMAS = {
     findings: {
       type: "array",
       description: "What the change breaks; a high or medium finding blocks, a low one is a note.",
-      items: reported({ severity: { type: "string", enum: SEVERITIES } }, ["severity"])
+      items: reported({
+        severity: { type: "string", enum: SEVERITIES },
+        question: text("Only when no fix can answer the finding without changing a decision of the design: the question that decision settles.")
+      }, ["severity"])
     },
     notes: { type: "array", description: "What a reader of the pull request should know, blocking nothing.", items: reported({}, []) },
     notRun: text("Why the check did not apply to this change, when it did not.")
   }),
-  verdict: answer({
-    verdicts: {
-      type: "object",
-      description: "Per finding, by its id or its place: empty when it holds.",
-      additionalProperties: {
-        type: "object",
-        properties: {
-          refutedBy: text("The path:line of the code that makes the finding false."),
-          needsDesign: text("The question only the developer can answer.")
-        }
-      }
-    }
-  }, ["verdicts"]),
   recheck: answer({
     answers: {
       type: "array",
@@ -106,10 +96,9 @@ var LABEL_PARTS = {
   gate: ["round"],
   fix: ["node", "round"],
   check: ["node", "agent", "repo", "pass"],
-  recheck: ["node", "agent", "repo", "round"],
-  verdict: ["pass"]
+  recheck: ["node", "agent", "repo", "round"]
 };
-var KIND_AGENT = { plan: "planner", test: "test-author", implement: "implementer", gate: "gate", fix: "fixer", verdict: "verifier" };
+var KIND_AGENT = { plan: "planner", test: "test-author", implement: "implementer", gate: "gate", fix: "fixer" };
 function labelOf(kind, parts = {}) {
   return [kind, ...LABEL_PARTS[kind].map((part) => String(parts[part]))].join(":");
 }
@@ -124,8 +113,6 @@ function agentTypeOf(label) {
   return `${PLUGIN}:${label.parts.agent ?? KIND_AGENT[label.kind]}`;
 }
 var readFromFile = (label) => label.kind === "gate" || (label.kind === "check" || label.kind === "recheck") && label.parts.node === "live";
-var placeOf = (parts) => [parts.node, parts.agent, parts.repo, parts.index].join(":");
-var LOCATION = /(?<![\w/:.-])\/?(?:(?:[\w.-]+\/)+[\w.-]+|[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w*):\d+/;
 
 // args.mts
 var object = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -165,7 +152,8 @@ function validate(raw) {
 // ../../scripts/run/rules/blocking.mts
 var BLOCKING = ["high", "medium"];
 var blocking = (f) => BLOCKING.includes(f.severity);
-var fixable = (f) => f.open && f.verdict === "holds" && blocking(f);
+var asks = (f) => f.open && f.question !== void 0 && f.decision === void 0;
+var fixable = (f) => f.open && blocking(f) && !asks(f);
 
 // ../../scripts/run/rules/checkpoint.mts
 function waits(f) {
@@ -261,12 +249,6 @@ ${list(input.live.map((line) => liveRun(input, line)))}`,
   planned && `The plan it was built to: ${input.paths.plan}.`,
   `Check the change as the ${node} node, ${repo === "all" ? "across every repository" : `in ${repo} only`}.`
 );
-var verdict = (input, label, fresh) => lines(
-  header(input, label),
-  worktrees(input),
-  `Verify each finding against the code, named by its place:
-${list(fresh.map((f) => `${f.place} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}`))}`
-);
 var fix = (input, label, node, handed2, notes) => lines(
   header(input, label),
   worktrees(input),
@@ -297,8 +279,7 @@ async function conduct(flow2, rt, options) {
 }
 
 // flow.mts
-var isOpen = (f) => !f.fixed && f.dismissed === void 0 && f.raw !== "refuted";
-var upheld = (f) => f.decision === void 0 ? f.raw : "holds";
+var isOpen = (f) => !f.fixed && f.dismissed === void 0;
 function nodeOf(kind, parts) {
   if (kind === "test") return "implement";
   if (kind === "gate" || kind === "fix" && parts.node === GATE_LOOP) return GATE_LOOP;
@@ -434,7 +415,7 @@ var Run = class {
       if (this.used.has(at)) continue;
       if (entry.person === "note" && entry.checkpoint === "findings") this.fixNotes.push(entry.text);
       else if (entry.person === "dismissed" && this.byId(entry.id)) this.byId(entry.id).dismissed = entry.why;
-      else if (entry.person === "decided" && this.byId(entry.id)?.raw === "needs-design") this.byId(entry.id).decision = entry.decision;
+      else if (entry.person === "decided" && this.asking(entry.id)) this.byId(entry.id).decision = entry.decision;
       else continue;
       this.used.add(at);
     }
@@ -457,36 +438,33 @@ var Run = class {
     return this.kept.find((f) => f.id === id);
   }
   fixable(node) {
-    return this.kept.filter((f) => fixable({ open: isOpen(f), severity: f.severity, ...upheld(f) ? { verdict: upheld(f) } : {} }) && (node === void 0 || f.node === node));
+    return this.kept.filter((f) => fixable({ ...f, open: isOpen(f) }) && (node === void 0 || f.node === node));
   }
   questions() {
-    return this.kept.filter((f) => isOpen(f) && f.raw === "needs-design" && f.decision === void 0);
+    return this.kept.filter((f) => asks({ ...f, open: isOpen(f) }));
+  }
+  asking(id) {
+    return this.questions().some((f) => f.id === id);
   }
   fixDue() {
     return gateMayFix(this.redOnChange, this.facts(GATE_LOOP), this.input.rounds) || CHECK_NODES.some((node) => nodeMayFix(this.fixable(node).length > 0, this.facts(node), this.input.rounds));
   }
-  /** The findings a check's answer raises: the blocking ones, which await the verifier, and the rest kept as notes. */
+  /** The findings a check's answer raises: the blocking ones, for the fix rounds, and the rest kept as notes. */
   raise(d, answer2) {
     if (d.node === "live") {
       const reds = Object.entries(answer2.runs ?? {}).filter(([, run]) => run.state === "red").map(([line, run]) => ({ line, what: run.what }));
       for (const red of reds) {
         if (this.kept.some((f) => isOpen(f) && f.line === red.line)) continue;
-        const index = this.kept.filter((f) => f.node === "live").length;
-        this.kept.push({ id: `F${this.kept.length + 1}`, place: placeOf({ ...d, index }), ...d, severity: "high", where: `live line ${red.line}`, what: red.what, line: red.line, raw: "holds", fixed: false });
+        this.kept.push({ id: `F${this.kept.length + 1}`, ...d, severity: "high", where: `live line ${red.line}`, what: red.what, line: red.line, fixed: false });
       }
-      return [];
+      return;
     }
     const reported2 = answer2.findings ?? [];
-    const fresh = [];
-    reported2.forEach((r, index) => {
-      if (!blocking(r)) return;
-      const f = { id: `F${this.kept.length + 1}`, place: placeOf({ ...d, index }), ...d, severity: r.severity, where: r.where, what: r.what, fixed: false };
-      this.kept.push(f);
-      fresh.push({ place: f.place, node: d.node, agent: d.agent, repo: d.repo, severity: r.severity, where: r.where, what: r.what });
-    });
+    for (const r of reported2.filter(blocking)) {
+      this.kept.push({ id: `F${this.kept.length + 1}`, ...d, severity: r.severity, where: r.where, what: r.what, ...r.question ? { question: r.question } : {}, fixed: false });
+    }
     const low = [...reported2.filter((r) => !blocking(r)), ...answer2.notes ?? []];
     for (const n of low.slice(0, MAX_NOTES)) this.notes.push({ node: d.node, where: n.where, what: n.what });
-    return fresh;
   }
   progress() {
     const developerNotes = { plan: [...this.planNotes], findings: [...this.fixNotes] };
@@ -496,10 +474,8 @@ var Run = class {
       wait: this.wait,
       plan: this.plan,
       findings: this.kept.map((k) => {
-        const { raw: _raw, fixed: _fixed, asked, ...f } = k;
-        const verdict2 = upheld(k);
-        const open = isOpen(k);
-        return { ...f, open, ...verdict2 ? { verdict: verdict2 } : {}, ...open && verdict2 === "needs-design" ? { question: asked ?? f.what } : {} };
+        const { fixed: _fixed, ...f } = k;
+        return { ...f, open: isOpen(k) };
       }),
       notes: [...this.notes],
       rounds: { ...this.spent },
@@ -560,20 +536,7 @@ function* checks(r, line, nodes, pass) {
   }
   if (nodes.includes("prove")) r.provedAt = r.moves;
   if (nodes.includes("live")) r.livedAt = r.moves;
-  return dispatched.flatMap((d, k) => r.raise(d, answers[k]));
-}
-function* verdicts(r, line, fresh, pass) {
-  if (!fresh.length) return;
-  const answer2 = yield* r.ask(line, "verdict", { pass }, (label) => verdict(r.input, label, fresh), "Verify");
-  for (const [named, v] of Object.entries(answer2.verdicts ?? {})) {
-    const found = r.byId(named) ?? r.kept.findLast((f) => f.place === named && fresh.some((x) => x.place === named));
-    if (!found || !isOpen(found)) continue;
-    if (v.refutedBy && LOCATION.test(String(v.refutedBy))) found.raw = "refuted";
-    else if (v.needsDesign) {
-      found.raw = "needs-design";
-      found.asked = String(v.needsDesign);
-    } else found.raw = "holds";
-  }
+  dispatched.forEach((d, k) => r.raise(d, answers[k]));
 }
 function* recheck2(r, line, node, round, handed2) {
   const groups = /* @__PURE__ */ new Map();
@@ -610,7 +573,7 @@ function* again(r, line, pass) {
     prove = false;
   }
   const live = r.liveDue && r.livedAt !== null && r.livedAt !== r.moves;
-  if (prove) yield* verdicts(r, line, yield* checks(r, line, ["prove"], pass), pass);
+  if (prove) yield* checks(r, line, ["prove"], pass);
   if (live) yield* checks(r, line, ["live"], pass);
   return prove || live;
 }
@@ -620,7 +583,7 @@ function* order(r) {
   yield* implement2(r, line);
   yield* gate2(r, line);
   yield* gateRounds(r, line);
-  yield* verdicts(r, line, yield* checks(r, line, CHECK_NODES, 1), 1);
+  yield* checks(r, line, CHECK_NODES, 1);
   r.findingsCheckpoint();
   for (let pass = 2; ; pass++) {
     yield* gateRounds(r, line);

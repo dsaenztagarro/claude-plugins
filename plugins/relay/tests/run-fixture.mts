@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { round } from '../scripts/gate.mts';
 import { approve, args } from '../scripts/run/lifecycle.mts';
 import { CHECK_NODES, PLUGIN, WORKFLOW } from '../scripts/run/model.mts';
-import { labelOf, placeOf } from '../scripts/run/labels.mts';
+import { labelOf } from '../scripts/run/labels.mts';
 import { contents } from '../scripts/run/content.mts';
 import { hooksOf, originOf } from '../scripts/run/git.mts';
 import { roundFile, start, type RunRecord, type Start } from '../scripts/run/record.mts';
@@ -92,13 +92,13 @@ export function planned(r: Run, straight = r.straight): Record<string, any> {
   return launch;
 }
 
-export interface Reported { severity: string; where: string; what: string }
+export interface Reported { severity: string; where: string; what: string; question?: string }
 
 /**
- * The plan approved, then the step done, one gate round on a change to `a.rb`, every needed check answered, and the
- * reviewer's findings upheld by the verifier unless `verdicts` says otherwise.
+ * The plan approved, then the step done, one gate round on a change to `a.rb`, and every needed check answered, the
+ * reviewer with `reported`.
  */
-export function built(r: Run, reported: Reported[] = [], verdicts?: Record<string, unknown>, straight = r.straight): Record<string, any> {
+export function built(r: Run, reported: Reported[] = [], straight = r.straight): Record<string, any> {
   if (view(r.record).waitingAt === 'plan') approve(r.record);
   const launch = launched(r, straight);
   implemented(r, launch);
@@ -110,8 +110,6 @@ export function built(r: Run, reported: Reported[] = [], verdicts?: Record<strin
       answer(r, launch, labelOf('check', { node, ...d, pass: 1 }), d.agent, { findings: d.agent === 'reviewer' ? reported : [], notes: [] });
     }
   }
-  const places = Object.fromEntries(reported.map((_, index) => [placeOf({ node: 'review', agent: 'reviewer', repo: 'api', index }), {}]));
-  if (reported.some((f) => f.severity !== 'low')) answer(r, launch, labelOf('verdict', { pass: 1 }), 'verifier', { verdicts: verdicts ?? places });
   return launch;
 }
 

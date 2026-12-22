@@ -40,8 +40,8 @@ export const NODE_AGENTS: Record<CheckNode, readonly string[]> = {
   prove: ['prover'],
   live: ['live-checker'],
 };
-/** The agent that answers a node's findings again after a fix round. */
-export const NODE_RECHECKER: Record<CheckNode, string> = { review: 'reviewer', judge: 'judge', prove: 'prover', live: 'live-checker' };
+/** The agent that answers a node's findings again after a fix round: the verifier reads the code, and a proof or a live line is taken again by its own agent. */
+export const NODE_RECHECKER: Record<CheckNode, string> = { review: 'verifier', judge: 'verifier', prove: 'prover', live: 'live-checker' };
 /** The agents dispatched once per repository; every other one reads the change whole. */
 export const PER_REPOSITORY: readonly string[] = ['reviewer'];
 export const ALL_REPOSITORIES = 'all';

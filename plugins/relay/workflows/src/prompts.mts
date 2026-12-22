@@ -3,7 +3,6 @@
 import { shellWord } from '../../scripts/run/model.mts';
 import type { Input } from './args.mts';
 
-export interface Fresh { place: string; node: string; agent: string; repo: string; severity: string; where: string; what: string }
 export interface Handed { id: string; agent: string; severity: string; where: string; what: string; decision?: string }
 export interface Plan { summary: string; text: string; why?: string }
 
@@ -67,12 +66,6 @@ export const check = (input: Input, label: string, node: string, repo: string, p
   worktrees(input),
   planned && `The plan it was built to: ${input.paths.plan}.`,
   `Check the change as the ${node} node, ${repo === 'all' ? 'across every repository' : `in ${repo} only`}.`,
-);
-
-export const verdict = (input: Input, label: string, fresh: readonly Fresh[]) => lines(
-  header(input, label),
-  worktrees(input),
-  `Verify each finding against the code, named by its place:\n${list(fresh.map((f) => `${f.place} (${f.severity}, ${f.agent}) ${f.where}: ${f.what}`))}`,
 );
 
 export const fix = (input: Input, label: string, node: string, handed: readonly Handed[], notes: string[]) => lines(

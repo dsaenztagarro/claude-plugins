@@ -324,7 +324,7 @@ describe('a ticket\'s run', () => {
     const d = drive({ epics: [{ id: E1, tickets: [{ id: A }] }] });
     const r = ticketRun(d, A, E1, 'building')!;
     planLeg(r);
-    buildLeg(r, [FINDING], { F1: { needsDesign: 'should an empty cart total zero?' } });
+    buildLeg(r, [{ ...FINDING, question: 'should an empty cart total zero?' }]);
     expect(() => args(r.record, '/plugin/scripts')).toThrow(new RegExp(`drive\\.mts next ${at}`));
     expect(() => args(r.record, '/plugin/scripts')).not.toThrow(/developer/);
     const waiting = runNext(r.record);

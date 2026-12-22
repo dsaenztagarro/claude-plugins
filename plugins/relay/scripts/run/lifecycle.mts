@@ -59,7 +59,7 @@ export function dismiss(record: RunRecord, id: string, why: string, by: By): voi
 }
 
 /**
- * Answer a question the verifier sent back: the finding is then upheld and the fixer is handed the decision. With no fix
+ * Answer a question a check marked its finding with: the fixer is then handed the finding with the decision. With no fix
  * round left it stays under Still open, since the rounds are the rounds rule's to give.
  */
 export function decide(record: RunRecord, id: string, decision: string, by: By): void {
@@ -125,7 +125,7 @@ export function args(record: RunRecord, scripts: string, straight = false): Reco
   return { ...input, handed: input.handed.map(projected) };
 }
 
-/** What the flow steers by in an answer, and no more: the workflow is handed it in its arguments. A low finding keeps its place, which names each finding after it. */
+/** What the flow steers by in an answer, and no more: the workflow is handed it in its arguments. */
 function projected(h: Handed): Handed {
   if (!('label' in h)) return h;
   const { notes: _notes, notRun: _notRun, why: _why, summary, ...rest } = h.answer;

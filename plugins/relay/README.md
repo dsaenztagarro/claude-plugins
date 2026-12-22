@@ -29,9 +29,9 @@ It needs Node 22.18 or later, and each repository it builds needs a `relay.json`
    session    intake -> preflight -> record start -> worktrees
    workflow   plan
         |     <-- waits for you: approve the plan, or a note that asks the planner again
-   workflow   tests -> implement -> gate rounds -> checks -> verifier
-        |     <-- waits for you, when a fix is due: dismiss, decide, a note for the fixer, approve
-   workflow   fix rounds -> prove again
+   workflow   tests -> implement -> gate rounds -> checks
+        |     <-- waits for you, when a fix is due: dismiss, decide a question, a note for the fixer, approve
+   workflow   fix rounds, each rechecked by the verifier -> prove again
         |
    session    publish: one commit + push + one pull request per repository -> close -> status on the ticket
 ```
@@ -142,7 +142,7 @@ As with `sdlc`: in the repository's checkout, or, for a ticket whose `### Reposi
 | the agents' reports | land in the session's context | go to the record through hooks; the session reads only what `next` prints |
 | the gate | the project's `AGENTS.md` command, run by the session | `relay.json`'s steps, run by `gate.mts`, which writes each round's result against the content it ran on |
 | what holds the rules | the skills' text, which a session keeps | hooks and the record, which refuse |
-| what is measured | the `FINDINGS:` comment on the ticket: rounds per checking agent, findings by id | `run-record.mts status`: each node's wall-clock, rounds per node, findings raised, refuted, fixed, dismissed and left open, posted on the ticket |
+| what is measured | the `FINDINGS:` comment on the ticket: rounds per checking agent, findings by id | `run-record.mts status`: each node's wall-clock, rounds per node, findings raised, fixed, dismissed and left open, posted on the ticket |
 
 To compare them, build like tickets with each and read the status `relay` posts beside the `FINDINGS:` comment `sdlc` keeps.
 

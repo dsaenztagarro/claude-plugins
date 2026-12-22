@@ -19,7 +19,7 @@ import { SCHEMAS, conforms } from './answer-contract.mts';
 import { agentTypeOf, parseLabel, readFromFile } from './labels.mts';
 import { CHECK_NODES, NODE_RECHECKER, PLUGIN, isCheckNode, shellWord, type Checkpoint, type Kind } from './model.mts';
 import { liveFile, roundFile, type Event, type Repo, type RunRecord } from './record.mts';
-import { fixable as isFixable } from './rules/blocking.mts';
+import { asks, fixable as isFixable } from './rules/blocking.mts';
 import { redOnChange } from './rules/fault.mts';
 import { holds } from './rules/proof.mts';
 import { describeRed, lineState, type Fault, type LineState, type LiveLine, type LiveRun } from './rules/live.mts';
@@ -94,9 +94,9 @@ export interface View {
   wallClock: { node: string; seconds: number }[];
   rounds(node: string): number;
   open(node?: string): Finding[];
-  /** The open findings a fixer may take: the verifier upheld each, or the question it sent back was decided. */
+  /** The open findings a fixer may take: each as its check reported it, or with the question it was marked with decided. */
   fixable(node?: string): Finding[];
-  /** The open findings the verifier sent back as a question for the developer, none of them decided yet. */
+  /** The open findings their check marked as a question, none of them decided yet. */
   questions: Finding[];
   /** The latest round is red by a step of the change's own. */
   redOnChange: boolean;
@@ -248,7 +248,7 @@ export function view(record: RunRecord): View {
   const findings = progress.findings;
   const openOf = (node?: string) => findings.filter((f) => f.open && (node === undefined || f.node === node));
   const fixable = (node?: string) => findings.filter((f) => isFixable(f) && (node === undefined || f.node === node));
-  const questions = findings.filter((f) => f.open && f.verdict === 'needs-design');
+  const questions = findings.filter(asks);
   const spent = progress.rounds;
   const roundsOf = (loop: string) => spent[loop] ?? 0;
   const lastRounds = progress.last;

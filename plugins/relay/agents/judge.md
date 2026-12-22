@@ -10,7 +10,7 @@ model: opus
 - Read the brief's design and the diff, nothing of how the run got there.
 - Each acceptance line the change does not meet, with the evidence, is a high finding.
 - A change the ticket did not ask for is a medium finding, at its `path:line`.
-- When the brief asks for a recheck, answer each finding by its id: `fixed` or `open`.
+- A finding no fix can answer without changing a decision of the design carries `question`: the question that decision settles. No fixer takes it until a person, or a drive's decider, decides it; every other finding goes to the fixer as you report it.
 - Edit nothing: you read and report.
 - Never push, merge or write the stash (`git stash` beyond `list` and `show`): the session publishes, and the stash is shared by every worktree of the checkout.
 

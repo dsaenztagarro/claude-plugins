@@ -11,38 +11,38 @@
 //   implement  one test-author, then one implementer, each across every
 //              worktree of the run, reading the plan's text
 //   gate       a round on the change, then the gate's fix rounds
-//   checks     every needed checking agent at once, then the verifier on the
-//              new blocking findings; then the findings checkpoint
-//   fix        the gate's fix rounds, each node's, the gate's again for what
-//              they left red; then the proof and the live lines taken again
-//              when a round moved the content since they answered, and the
-//              rounds again for what that raised; and the latest gate round
-//              the record holds, when it ran on other content than the flow's
-//              last, as the gate's word on the content as it stands
+//   checks     every needed checking agent at once; then the findings
+//              checkpoint
+//   fix        the gate's fix rounds, each node's with its recheck, the
+//              gate's again for what they left red; then the proof and the
+//              live lines taken again when a round moved the content since
+//              they answered, and the rounds again for what that raised; and
+//              the latest gate round the record holds, when it ran on other
+//              content than the flow's last, as the gate's word on the content
+//              as it stands
 //
 // A checkpoint is an input, not a state: the flow ends there while the run
 // holds no answer of the person's (or, under a drive, the decider's), and a
 // checkpoint the run already went past, which the record shows by holding an
 // answer recorded after it, is none.
-import { LOCATION, labelOf, placeOf, readFromFile, type LabelKind } from '../../scripts/run/labels.mts';
+import { labelOf, readFromFile, type LabelKind } from '../../scripts/run/labels.mts';
 import { CHECK_NODES, MAX_NOTES, NODE_RECHECKER, isCheckNode, type CheckNode, type Checkpoint } from '../../scripts/run/model.mts';
-import { blocking, fixable } from '../../scripts/run/rules/blocking.mts';
+import { asks, blocking, fixable } from '../../scripts/run/rules/blocking.mts';
 import { waits } from '../../scripts/run/rules/checkpoint.mts';
 import { holds } from '../../scripts/run/rules/proof.mts';
 import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, proofMayRepeat, type LastRound, type RoundFacts } from '../../scripts/run/rules/rounds.mts';
 import { dispatches, triageFrom, type Triage } from '../../scripts/run/rules/triage.mts';
 import type { GateResult, Handed, Input, Person } from './args.mts';
 import * as brief from './prompts.mts';
-import type { Fresh, Plan } from './prompts.mts';
+import type { Plan } from './prompts.mts';
 import { Stopped, type Flow } from './runtime.mts';
 
 export type { Plan };
 
 export interface Finding {
-  id: string; place: string; node: string; agent: string; repo: string; severity: string; where: string; what: string;
+  id: string; node: string; agent: string; repo: string; severity: string; where: string; what: string;
   open: boolean;
-  /** The verifier's answer, or `holds` once a question it sent back was decided. */
-  verdict?: 'holds' | 'refuted' | 'needs-design';
+  /** The question its check marked it with: no fix round takes it until a decision answers it. */
   question?: string;
   decision?: string;
   dismissed?: string;
@@ -80,10 +80,9 @@ export interface Progress {
   developerNotes: Record<Checkpoint, string[]>;
 }
 
-interface Kept extends Omit<Finding, 'open' | 'verdict' | 'question'> { raw?: 'holds' | 'refuted' | 'needs-design'; asked?: string; fixed: boolean }
+interface Kept extends Omit<Finding, 'open'> { fixed: boolean }
 
-const isOpen = (f: Kept) => !f.fixed && f.dismissed === undefined && f.raw !== 'refuted';
-const upheld = (f: Kept) => (f.decision === undefined ? f.raw : 'holds');
+const isOpen = (f: Kept) => !f.fixed && f.dismissed === undefined;
 
 /** The node a step belongs to, for its wall-clock. */
 function nodeOf(kind: LabelKind, parts: Record<string, string | number>): string {
@@ -241,7 +240,7 @@ class Run {
       if (this.used.has(at)) continue;
       if (entry.person === 'note' && entry.checkpoint === 'findings') this.fixNotes.push(entry.text);
       else if (entry.person === 'dismissed' && this.byId(entry.id)) this.byId(entry.id)!.dismissed = entry.why;
-      else if (entry.person === 'decided' && this.byId(entry.id)?.raw === 'needs-design') this.byId(entry.id)!.decision = entry.decision;
+      else if (entry.person === 'decided' && this.asking(entry.id)) this.byId(entry.id)!.decision = entry.decision;
       else continue;
       this.used.add(at);
     }
@@ -267,11 +266,15 @@ class Run {
   }
 
   fixable(node?: string): Kept[] {
-    return this.kept.filter((f) => fixable({ open: isOpen(f), severity: f.severity, ...(upheld(f) ? { verdict: upheld(f) } : {}) }) && (node === undefined || f.node === node));
+    return this.kept.filter((f) => fixable({ ...f, open: isOpen(f) }) && (node === undefined || f.node === node));
   }
 
   questions(): Kept[] {
-    return this.kept.filter((f) => isOpen(f) && f.raw === 'needs-design' && f.decision === undefined);
+    return this.kept.filter((f) => asks({ ...f, open: isOpen(f) }));
+  }
+
+  private asking(id: string): boolean {
+    return this.questions().some((f) => f.id === id);
   }
 
   fixDue(): boolean {
@@ -279,29 +282,23 @@ class Run {
       || CHECK_NODES.some((node) => nodeMayFix(this.fixable(node).length > 0, this.facts(node), this.input.rounds));
   }
 
-  /** The findings a check's answer raises: the blocking ones, which await the verifier, and the rest kept as notes. */
-  raise(d: { node: CheckNode; agent: string; repo: string }, answer: Record<string, any>): Fresh[] {
+  /** The findings a check's answer raises: the blocking ones, for the fix rounds, and the rest kept as notes. */
+  raise(d: { node: CheckNode; agent: string; repo: string }, answer: Record<string, any>): void {
     if (d.node === 'live') {
       // A live finding is what the record's own runs show, one per line red by its change with none open: the agent's account raises none.
       const reds = Object.entries((answer.runs ?? {}) as Record<string, { state: string; what?: string }>).filter(([, run]) => run.state === 'red').map(([line, run]) => ({ line, what: run.what! }));
       for (const red of reds) {
         if (this.kept.some((f) => isOpen(f) && f.line === red.line)) continue;
-        const index = this.kept.filter((f) => f.node === 'live').length;
-        this.kept.push({ id: `F${this.kept.length + 1}`, place: placeOf({ ...d, index }), ...d, severity: 'high', where: `live line ${red.line}`, what: red.what, line: red.line, raw: 'holds', fixed: false });
+        this.kept.push({ id: `F${this.kept.length + 1}`, ...d, severity: 'high', where: `live line ${red.line}`, what: red.what, line: red.line, fixed: false });
       }
-      return [];
+      return;
     }
-    const reported = (answer.findings ?? []) as { severity: string; where: string; what: string }[];
-    const fresh: Fresh[] = [];
-    reported.forEach((r, index) => {
-      if (!blocking(r)) return;
-      const f: Kept = { id: `F${this.kept.length + 1}`, place: placeOf({ ...d, index }), ...d, severity: r.severity, where: r.where, what: r.what, fixed: false };
-      this.kept.push(f);
-      fresh.push({ place: f.place, node: d.node, agent: d.agent, repo: d.repo, severity: r.severity, where: r.where, what: r.what });
-    });
+    const reported = (answer.findings ?? []) as { severity: string; where: string; what: string; question?: string }[];
+    for (const r of reported.filter(blocking)) {
+      this.kept.push({ id: `F${this.kept.length + 1}`, ...d, severity: r.severity, where: r.where, what: r.what, ...(r.question ? { question: r.question } : {}), fixed: false });
+    }
     const low = [...reported.filter((r) => !blocking(r)), ...((answer.notes ?? []) as { where: string; what: string }[])];
     for (const n of low.slice(0, MAX_NOTES)) this.notes.push({ node: d.node, where: n.where, what: n.what });
-    return fresh;
   }
 
   progress(): Progress {
@@ -309,10 +306,8 @@ class Run {
     return {
       done: this.done, next: [...this.next], wait: this.wait, plan: this.plan,
       findings: this.kept.map((k) => {
-        const { raw: _raw, fixed: _fixed, asked, ...f } = k;
-        const verdict = upheld(k);
-        const open = isOpen(k);
-        return { ...f, open, ...(verdict ? { verdict } : {}), ...(open && verdict === 'needs-design' ? { question: asked ?? f.what } : {}) };
+        const { fixed: _fixed, ...f } = k;
+        return { ...f, open: isOpen(k) };
       }),
       notes: [...this.notes], rounds: { ...this.spent }, last: { ...this.last }, redOnChange: this.redOnChange,
       steps: [...this.steps], asked: [...this.asked], read: [...this.read], proofHalt: this.proofHalt, developerNotes,
@@ -368,8 +363,8 @@ function* gateRounds(r: Run, line: Line): Flow<void> {
   }
 }
 
-/** The given nodes' needed agents at once; the blocking findings they raise, each at its place. */
-function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number): Flow<Fresh[]> {
+/** The given nodes' needed agents at once, and the findings they raise. */
+function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number): Flow<void> {
   const dispatched = nodes.flatMap((node) => dispatches(node, r.repos, r.triage, r.liveDue).map((d) => ({ node, ...d })));
   // A proof stands only on a content the gate has a word on: the one its last round in the flow ran on, or another a round the record holds ran on.
   // A live check stands only once every line has a run on the content the gate last ran on before it.
@@ -385,23 +380,7 @@ function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number):
   }
   if (nodes.includes('prove')) r.provedAt = r.moves;
   if (nodes.includes('live')) r.livedAt = r.moves;
-  return dispatched.flatMap((d, k) => r.raise(d, answers[k]!));
-}
-
-/** One verifier on the new blocking findings, when there are any. */
-function* verdicts(r: Run, line: Line, fresh: readonly Fresh[], pass: number): Flow<void> {
-  if (!fresh.length) return;
-  const answer = yield* r.ask(line, 'verdict', { pass }, (label) => brief.verdict(r.input, label, fresh), 'Verify');
-  for (const [named, v] of Object.entries<any>(answer.verdicts ?? {})) {
-    // A place is the same in every pass that runs the check: it names only a finding this pass raised.
-    const found = r.byId(named) ?? r.kept.findLast((f) => f.place === named && fresh.some((x) => x.place === named));
-    if (!found || !isOpen(found)) continue;
-    if (v.refutedBy && LOCATION.test(String(v.refutedBy))) found.raw = 'refuted';
-    else if (v.needsDesign) {
-      found.raw = 'needs-design';
-      found.asked = String(v.needsDesign);
-    } else found.raw = 'holds';
-  }
+  dispatched.forEach((d, k) => r.raise(d, answers[k]!));
 }
 
 /** Each finding answered again by its rechecker, by id; the ids that stand fixed, which a live line's recorded run alone answers. */
@@ -447,7 +426,7 @@ function* again(r: Run, line: Line, pass: number): Flow<boolean> {
     prove = false;
   }
   const live = r.liveDue && r.livedAt !== null && r.livedAt !== r.moves;
-  if (prove) yield* verdicts(r, line, yield* checks(r, line, ['prove'], pass), pass);
+  if (prove) yield* checks(r, line, ['prove'], pass);
   if (live) yield* checks(r, line, ['live'], pass);
   return prove || live;
 }
@@ -458,7 +437,7 @@ function* order(r: Run): Flow<void> {
   yield* implement(r, line);
   yield* gate(r, line);
   yield* gateRounds(r, line);
-  yield* verdicts(r, line, yield* checks(r, line, CHECK_NODES, 1), 1);
+  yield* checks(r, line, CHECK_NODES, 1);
   r.findingsCheckpoint();
   for (let pass = 2; ; pass++) {
     yield* gateRounds(r, line);

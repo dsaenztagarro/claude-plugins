@@ -13,7 +13,7 @@ import { DRIVE_WORKFLOW } from './drive-contract.mts';
 import { liveDigest } from './rules/live.mts';
 import { reviewCovers } from './rules/merge.mts';
 import { beforeMerge, crossed, navigateDue } from './rules/navigate.mts';
-import { CHECK_NODES, NODE_AGENTS, DEFAULT_FIX_ROUNDS, PLUGIN, shellWord } from './model.mts';
+import { CHECK_NODES, NODE_AGENTS, NODE_RECHECKER, DEFAULT_FIX_ROUNDS, PLUGIN, shellWord } from './model.mts';
 import { cloneDir, type DriveRecord } from './record.mts';
 import { writersOf } from './drive-intake.mts';
 import { bodyRefusal, intakeRefusal } from './rules/intake.mts';
@@ -345,7 +345,7 @@ export function estimate(v: DriveView): { tickets: number; roles: Record<string,
   const left = v.tickets.filter((t) => !['merged', 'done', 'superseded'].includes(t.state)).length;
   const tickets = v.terms.maxTickets === null ? left : Math.min(left, v.terms.maxTickets);
   const rounds = 1 + DEFAULT_FIX_ROUNDS;
-  const per: Record<string, [number, number]> = { planner: [1, 2], 'test-author': [1, 1], implementer: [1, 1], gate: [1, rounds], verifier: [0, rounds], fixer: [0, DEFAULT_FIX_ROUNDS * CHECK_NODES.length] };
+  const per: Record<string, [number, number]> = { planner: [1, 2], 'test-author': [1, 1], implementer: [1, 1], gate: [1, rounds], verifier: [0, DEFAULT_FIX_ROUNDS * CHECK_NODES.filter((node) => NODE_RECHECKER[node] === 'verifier').length], fixer: [0, DEFAULT_FIX_ROUNDS * CHECK_NODES.length] };
   for (const agent of CHECK_NODES.flatMap((node) => NODE_AGENTS[node])) per[agent] = [1, rounds];
   return { tickets, roles: Object.fromEntries(Object.entries(per).map(([role, [min, max]]) => [role, [min * tickets, max * tickets]])) };
 }

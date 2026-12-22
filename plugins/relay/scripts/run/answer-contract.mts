@@ -53,24 +53,14 @@ export const SCHEMAS: Record<LabelKind, Schema> = {
     findings: {
       type: 'array',
       description: 'What the change breaks; a high or medium finding blocks, a low one is a note.',
-      items: reported({ severity: { type: 'string', enum: SEVERITIES } }, ['severity']),
+      items: reported({
+        severity: { type: 'string', enum: SEVERITIES },
+        question: text('Only when no fix can answer the finding without changing a decision of the design: the question that decision settles.'),
+      }, ['severity']),
     },
     notes: { type: 'array', description: 'What a reader of the pull request should know, blocking nothing.', items: reported({}, []) },
     notRun: text('Why the check did not apply to this change, when it did not.'),
   }),
-  verdict: answer({
-    verdicts: {
-      type: 'object',
-      description: 'Per finding, by its id or its place: empty when it holds.',
-      additionalProperties: {
-        type: 'object',
-        properties: {
-          refutedBy: text('The path:line of the code that makes the finding false.'),
-          needsDesign: text('The question only the developer can answer.'),
-        },
-      },
-    },
-  }, ['verdicts']),
   recheck: answer({
     answers: {
       type: 'array',

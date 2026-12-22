@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { blocking, fixable, awaitsVerdict } from '../scripts/run/rules/blocking.mts';
+import { asks, blocking, fixable } from '../scripts/run/rules/blocking.mts';
 import { neededFor, dispatches, isNeeded, kindOf, triageOf } from '../scripts/run/rules/triage.mts';
 import { waits, type WaitFacts } from '../scripts/run/rules/checkpoint.mts';
 import { holds } from '../scripts/run/rules/proof.mts';
@@ -90,24 +90,24 @@ describe('fault.mts', () => {
 });
 
 describe('blocking.mts', () => {
-  const finding = { open: true, verdict: 'holds', severity: 'high' };
+  const finding = { open: true, severity: 'high' };
 
   test('a high or medium finding blocks the work, a low one does not', () => {
     expect(['high', 'medium', 'low'].map((severity) => blocking({ severity }))).toEqual([true, true, false]);
   });
 
-  test('the fix rounds take a blocking finding only once the verifier upheld it, and while it is open', () => {
+  test('the fix rounds take a blocking finding as its check reported it, while it is open', () => {
     expect(fixable(finding)).toBe(true);
-    expect(fixable({ ...finding, verdict: undefined })).toBe(false);
-    expect(fixable({ ...finding, verdict: 'refuted' })).toBe(false);
-    expect(fixable({ ...finding, verdict: 'needs-design' })).toBe(false);
+    expect(fixable({ ...finding, severity: 'low' })).toBe(false);
     expect(fixable({ ...finding, open: false })).toBe(false);
   });
 
-  test('a blocking finding no verifier answered awaits a verdict, and one answered awaits none', () => {
-    expect(awaitsVerdict({ ...finding, verdict: undefined })).toBe(true);
-    expect(awaitsVerdict(finding)).toBe(false);
-    expect(awaitsVerdict({ ...finding, verdict: undefined, severity: 'low' })).toBe(false);
+  test('a finding marked as a question waits for a decision, and a decided one is the fix rounds\' again', () => {
+    const question = { ...finding, question: 'should an empty cart total zero?' };
+    expect(asks(question)).toBe(true);
+    expect(fixable(question)).toBe(false);
+    expect(asks({ ...question, decision: 'zero' })).toBe(false);
+    expect(fixable({ ...question, decision: 'zero' })).toBe(true);
   });
 });
 
@@ -214,8 +214,8 @@ describe('each rule has one module', () => {
     expect(outside('rounds.mts', /\.(?:rounds|spent)!?\s*[<>]|[<>]=?\s*[A-Za-z_.!]+\.(?:rounds|spent)\b/)).toEqual([]);
   });
 
-  test('only the blocking rule names the severities a fixer takes, or an upheld verdict as fixable', () => {
-    expect(outside('blocking.mts', /\[\s*'high',\s*'medium'\s*\]|verdict\s*===\s*'holds'/)).toEqual([]);
+  test('only the blocking rule names the severities a fixer takes, or whether a question waits for a decision', () => {
+    expect(outside('blocking.mts', /\[\s*'high',\s*'medium'\s*\]|\.question\s*!==\s*undefined/)).toEqual([]);
   });
 
   test('only the triage rule reads whether an agent is needed', () => {
