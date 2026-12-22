@@ -21,6 +21,7 @@ import { crossed, navigateDue, verdictOf } from '../scripts/run/rules/navigate.m
 import { auditPlanProblems, replanProblems, type PlanTicket, type Replan } from '../scripts/run/rules/replan.mts';
 import { DESIGNED, ENV, LIVE_CONTRACT, MANUAL, ROADMAP, audited, beginDrive, call, drive, liveBody, liveDigest, ticketRun, type Spec } from './drive-fixture.mts';
 import { raised } from './run-fixture.mts';
+import type { DriveBody } from '../scripts/run/drive-contract.mts';
 
 const [E1, A, B, C, D, E, F, G, H, N] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#6', 'acme/api#7', 'acme/api#8', 'acme/api#9', 'acme/api#11', 'acme/api#12', 'acme/api#20'];
 const SOURCE = ['docs/adr/workflow-runs.md:40'];
@@ -452,7 +453,7 @@ describe('a re-plan', () => {
     });
 
     test('is cured by an amend of a ticket the drive designed: the amended body is the design, its digest the one the run is approved against', () => {
-      const answer = { kind: 'story', decisions: ['d'], repositories: ['acme/api'], acceptance: ['a'], cause: '', live: [{ title: 'the total', role: 'staging', environment: 'shared', access: 'read', run: ['echo bad'], exit: 0, stdout: 'ok' }], open: [] };
+      const answer: DriveBody<'design'> = { kind: 'story', decisions: ['d'], repositories: ['acme/api'], acceptance: ['a'], cause: '', live: [{ title: 'the total', role: 'staging', environment: 'shared', access: 'read', run: ['echo bad'], exit: 0, stdout: 'ok' }], open: [] };
       const old = designBlock(answer, ROADMAP, '2026-12-03');
       const amended = liveBody('echo ok');
       const d = drive({ epics: [{ id: E1, tickets: [{ id: A, body: old }, { id: B }] }] });

@@ -88,7 +88,8 @@ _Built by #127._
 Each kind of answer is declared once, as the JSON schema its agent answers in, and the type its readers use is derived from that schema at the type level, adding nothing at run time.
 A field, an enum value or whether a field is required is changed in the schema alone, and a reader that no longer fits fails the type check; the record still holds each answer to its schema when it reads it, since an agent's output is data.
 What a schema can state, it states, so the structured output refuses an answer to the agent that gave it, which can then correct it: a recheck names only the findings it was handed, a sentence a person reads has its length, and the notes have their cap.
-A schema holds no union, which the API refuses at the top level of a tool's input; a schema built at run time keeps a type written by hand.
+A schema holds no union, which the API refuses at the top level of a tool's input.
+A schema built at run time narrows one declared once — the label and launch an answer echoes, pinned to the step's, and a recheck's findings, named by the ids it was handed — so its answer keeps the type derived from the declared schema, and no type is written by hand.
 
 ### Whoever answers at a checkpoint is recorded, and a decision makes a question fixable
 

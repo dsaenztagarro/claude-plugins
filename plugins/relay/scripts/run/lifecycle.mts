@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import type { Handed } from '../../workflows/src/args.mts';
 import { design } from '../resolver.mts';
 import { stillOpen } from './findings.mts';
+import { parseLabel } from './labels.mts';
 import { PLUGIN, WORKFLOW, shellWord, type Approver, type By } from './model.mts';
 import type { RunRecord } from './record.mts';
 import { lineDigests, liveDigest, type LiveLine } from './rules/live.mts';
@@ -128,8 +129,10 @@ export function args(record: RunRecord, scripts: string, straight = false): Reco
 /** What the flow steers by in an answer, and no more: the workflow is handed it in its arguments. */
 function projected(h: Handed): Handed {
   if (!('label' in h)) return h;
-  const { notes: _notes, why: _why, summary, ...rest } = h.answer;
-  return { label: h.label, answer: h.label.startsWith('plan:') ? { ...rest, summary } : rest };
+  const plan = parseLabel(h.label)?.kind === 'plan';
+  const read = Object.entries(h.answer).filter(([key]) => !['notes', 'why', 'summary'].includes(key) || (plan && key === 'summary'));
+  // Each field it drops is optional in its kind's answer, a plan's summary aside, which it keeps.
+  return { label: h.label, answer: Object.fromEntries(read) as typeof h.answer };
 }
 
 /** Whether the pass's latest gate round ran on the content each worktree holds now. */

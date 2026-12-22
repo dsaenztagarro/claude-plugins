@@ -32,7 +32,7 @@ export function* driveFlow(args: DriveArgs): Flow<Result> {
     return answer;
   }
   function* all(flows: Flow<unknown>[], what: string): Flow<void> {
-    const results: unknown[] = yield { all: flows };
+    const results = (yield { all: flows }) as unknown[];
     if (results.some((r) => r === null)) throw new Stopped(`${what} did not all finish`);
   }
   try {
@@ -52,7 +52,7 @@ export function* driveFlow(args: DriveArgs): Flow<Result> {
 export async function startDrive(raw: unknown, rt: Runtime): Promise<Result> {
   const args = validate(raw);
   const result = await conduct(driveFlow(args), rt, (ask) => ({
-    label: ask.label, phase: ask.phase, agentType: driveAgentOf(parseDriveLabel(ask.label)!), schema: pinned(DRIVE_SCHEMAS[ask.kind as DriveKind], ask.label, args.launch),
+    label: ask.label, phase: ask.phase, agentType: driveAgentOf(parseDriveLabel(ask.label)!), schema: pinned(DRIVE_SCHEMAS[parseDriveLabel(ask.label)!.kind], ask.label, args.launch),
   }));
   if (!result.done) rt.log(`stopped: ${result.next.join(' ')} gave no answer`);
   return result;

@@ -10,7 +10,7 @@ import { parseLabel, type Label } from '../scripts/run/labels.mts';
 import { RunRecord } from '../scripts/run/record.mts';
 import { view } from '../scripts/run/view.mts';
 import { notNeeded, triageOf } from '../scripts/run/rules/triage.mts';
-import type { Input } from '../workflows/src/args.mts';
+import type { Input, Taken } from '../workflows/src/args.mts';
 import { startDrive } from '../workflows/src/drive-flow.mts';
 import type { AgentOptions, Runtime } from '../workflows/src/runtime.mts';
 import { start as conduct, type Result } from '../workflows/src/start.mts';
@@ -120,9 +120,21 @@ export async function startRun(r: Run, answerer: Answerer, options: { straight?:
 export async function startAll(input: Input, rt: Runtime): Promise<Result & { starts: number }> {
   const handed = [...input.handed];
   const asking = rt.agent;
+  let moves = 0;
+  /** A gate step as the record hands it: the round its label names, on content that moved only when the gate said so. */
+  const asRecorded = (label: Label, answer: Record<string, unknown>): Taken['gate'] => {
+    const last = handed.findLast((h) => 'label' in h && parseLabel(h.label)?.kind === 'gate');
+    const before = last && 'label' in last && 'contents' in last.answer ? last.answer.contents : null;
+    return {
+      round: Number(label.parts.round), green: answer.green === true, moved: answer.moved === true, fixable: answer.fixable === true,
+      notNeeded: Array.isArray(answer.notNeeded) ? answer.notNeeded.map(String) : [],
+      contents: answer.moved === true || !before ? { api: `moved-${++moves}` } : before,
+    };
+  };
   const recording: Runtime = { ...rt, agent: async (prompt, options) => {
     const answer = await asking(prompt, options);
-    if (answer) handed.push({ label: options.label, answer });
+    const label = parseLabel(options.label)!;
+    if (answer && typeof answer === 'object') handed.push({ label: options.label, answer: label.kind === 'gate' ? asRecorded(label, { ...answer }) : answer });
     return answer;
   } };
   let result: Result;

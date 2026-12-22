@@ -1,10 +1,11 @@
 // The brief each agent is handed: the data of this run only. How an agent
 // works, and what it must never do, is in its file under agents/.
+import type { Body } from '../../scripts/run/answer-contract.mts';
 import { shellWord } from '../../scripts/run/model.mts';
 import type { Input } from './args.mts';
 
 export interface Handed { id: string; agent: string; severity: string; where: string; what: string; decision?: string }
-export interface Plan { summary: string; text: string; why?: string }
+export type Plan = Body<'plan'>;
 
 const lines = (...parts: (string | false | null | undefined)[]) => parts.filter((p): p is string => typeof p === 'string').join('\n');
 const list = (items: string[]) => items.map((item) => `- ${item}`).join('\n');

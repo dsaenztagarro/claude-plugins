@@ -30,11 +30,11 @@ import { labelOf, readFromFile, type LabelKind } from '../../scripts/run/labels.
 import { CHECK_NODES, MAX_NOTES, NODE_RECHECKER, isCheckNode, type CheckNode, type Checkpoint } from '../../scripts/run/model.mts';
 import { asks, blocking, fixable } from '../../scripts/run/rules/blocking.mts';
 import { waits } from '../../scripts/run/rules/checkpoint.mts';
-import { afterMisses, missed, type Outcome } from '../../scripts/run/rules/miss.mts';
+import { afterMisses, missed } from '../../scripts/run/rules/miss.mts';
 import { holds } from '../../scripts/run/rules/proof.mts';
 import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, proofMayRepeat, type LastRound, type RoundFacts } from '../../scripts/run/rules/rounds.mts';
 import { dispatches, triageFrom, type Triage } from '../../scripts/run/rules/triage.mts';
-import type { GateResult, Handed, Input, Person } from './args.mts';
+import type { Contents, GateResult, Handed, Input, Person, Runs, Taken } from './args.mts';
 import * as brief from './prompts.mts';
 import type { Plan } from './prompts.mts';
 import { Stopped, type Flow } from './runtime.mts';
@@ -101,9 +101,18 @@ function nodeOf(kind: LabelKind, parts: Record<string, string | number>): string
 /** A line of the flow: the record index of the last answer it took, so a step's wall-clock starts after it. */
 interface Line { at: number | null }
 
+/** An answer the run holds under a label of kind `K`, and where in the record it is. */
+interface Held<K extends LabelKind> { answer: Taken[K]; at: number }
+
+/** The live lines' runs the record hands with a live answer; none with any other. */
+const runsOf = (answer: Taken['check'] | Taken['recheck']): Runs | undefined => ('runs' in answer ? answer.runs : undefined);
+
+/** What a checking agent said of itself: its outcome and why, which a live answer, the record's own runs, does not carry. */
+const said = (answer: Taken['check']) => ('runs' in answer ? null : answer);
+
 class Run {
   readonly input: Input;
-  private readonly answers = new Map<string, { answer: Record<string, any>; at: number }[]>();
+  private readonly answers = new Map<string, Held<LabelKind>[]>();
   private readonly people: { entry: Person; at: number }[] = [];
   private readonly used = new Set<number>();
   /** The furthest record index of an answer the flow has taken: a checkpoint is passed by an answer after it. */
@@ -121,7 +130,7 @@ class Run {
   redOnChange = false;
   triage: Triage | undefined = undefined;
   /** The content the latest gate round ran on, when the record handed it; a proof stands only on it. */
-  content: Record<string, string> | null = null;
+  content: Contents | null = null;
   /** How many of the flow's gate rounds found the content moved, and how many had when the proof and the live lines answered. */
   moves = 0;
   /** The round the flow last took, by its number. */
@@ -165,12 +174,14 @@ class Run {
    * Ask one step: from the first handed answer that stands, else from an agent; none ends the flow. An answer `misses`
    * calls a miss is no answer until the misses finish the step, and the answer that finished it is returned.
    */
-  *ask(line: Line, kind: LabelKind, parts: Record<string, string | number>, prompt: (label: string) => string, phase: string, stands: (answer: Record<string, any>) => boolean = () => true, misses: (answer: Record<string, any>) => boolean = () => false): Flow<any> {
+  *ask<K extends LabelKind>(line: Line, kind: K, parts: Record<string, string | number>, prompt: (label: string) => string, phase: string, stands: (answer: Taken[K]) => boolean = () => true, misses: (answer: Taken[K]) => boolean = () => false, ids?: readonly string[]): Flow<Taken[K]> {
     const label = labelOf(kind, parts);
     const node = nodeOf(kind, parts);
     let missedSoFar = 0;
-    let held: { answer: Record<string, any>; at: number } | undefined;
-    for (const h of (this.answers.get(label) ?? []).filter((h) => stands(h.answer))) {
+    let held: Held<K> | undefined;
+    // The record hands under a label only an answer of its kind.
+    const handed = (this.answers.get(label) ?? []) as Held<K>[];
+    for (const h of handed.filter((h) => stands(h.answer))) {
       if (misses(h.answer) && afterMisses(++missedSoFar) === 'ask') continue;
       held = h;
       break;
@@ -182,7 +193,9 @@ class Run {
       return held.answer;
     }
     this.asked.push(label);
-    const answer = yield { ask: { label, kind, prompt: prompt(label), phase } };
+    const given = yield { ask: { label, kind, prompt: prompt(label), phase, ...(ids ? { ids } : {}) } };
+    // The agent answered in its kind's schema, which its structured output holds it to.
+    const answer = given as Taken[K] | null | undefined;
     if (answer === null || answer === undefined || (misses(answer) && afterMisses(missedSoFar + 1) === 'ask')) {
       this.next.push(label);
       throw new Stopped(`${label} gave no answer`);
@@ -200,7 +213,7 @@ class Run {
   /** Each sub-flow at once, each on a line of its own from this one; any that did not finish ends the flow. */
   *all<T>(line: Line, makers: ((sub: Line) => Flow<T>)[], what: string): Flow<T[]> {
     const subs = makers.map(() => ({ at: line.at }));
-    const results: (T | null)[] = yield { all: makers.map((make, i) => make(subs[i]!)) };
+    const results = (yield { all: makers.map((make, i) => make(subs[i]!)) }) as (T | null)[];
     line.at = subs.reduce<number | null>((max, s) => (s.at === null ? max : Math.max(max ?? -1, s.at)), line.at);
     if (results.some((r) => r === null)) throw new Stopped(`${what} did not all finish`);
     return results as T[];
@@ -222,12 +235,12 @@ class Run {
   }
 
   /** Whether a live answer holds a run of the line on the content the gate last ran on, the flow's. */
-  ranOn(answer: Record<string, any>, line: string): boolean {
-    return holds(answer.runs?.[line]?.contents, this.content);
+  ranOn(answer: Taken['check'] | Taken['recheck'], line: string): boolean {
+    return holds(runsOf(answer)?.[line]?.contents, this.content);
   }
 
   /** The gate's word on a content: the latest round the record holds on it, whoever ran it. */
-  wordOn(content: Record<string, string> | null | undefined): GateResult | null {
+  wordOn(content: Contents | null | undefined): GateResult | null {
     return this.input.gate.findLast((round) => holds(round.contents, content)) ?? null;
   }
 
@@ -299,21 +312,21 @@ class Run {
   }
 
   /** The findings a check's answer raises: the blocking ones, for the fix rounds, and the rest kept as notes. */
-  raise(d: { node: CheckNode; agent: string; repo: string }, answer: Record<string, any>): void {
-    if (d.node === 'live') {
+  raise(d: { node: CheckNode; agent: string; repo: string }, answer: Taken['check']): void {
+    if (d.node === 'live' || 'runs' in answer) {
       // A live finding is what the record's own runs show, one per line red by its change with none open: the agent's account raises none.
-      const reds = Object.entries((answer.runs ?? {}) as Record<string, { state: string; what?: string }>).filter(([, run]) => run.state === 'red').map(([line, run]) => ({ line, what: run.what! }));
+      const reds = Object.entries(runsOf(answer) ?? {}).filter(([, run]) => run.state === 'red').map(([line, run]) => ({ line, what: run.what! }));
       for (const red of reds) {
         if (this.kept.some((f) => isOpen(f) && f.line === red.line)) continue;
         this.kept.push({ id: `F${this.kept.length + 1}`, ...d, severity: 'high', where: `live line ${red.line}`, what: red.what, line: red.line, fixed: false });
       }
       return;
     }
-    const reported = (answer.findings ?? []) as { severity: string; where: string; what: string; question?: string }[];
+    const reported = answer.findings ?? [];
     for (const r of reported.filter(blocking)) {
       this.kept.push({ id: `F${this.kept.length + 1}`, ...d, severity: r.severity, where: r.where, what: r.what, ...(r.question ? { question: r.question } : {}), fixed: false });
     }
-    const low = [...reported.filter((r) => !blocking(r)), ...((answer.notes ?? []) as { where: string; what: string }[])];
+    const low = [...reported.filter((r) => !blocking(r)), ...(answer.notes ?? [])];
     for (const n of low.slice(0, MAX_NOTES)) this.notes.push({ node: d.node, where: n.where, what: n.what });
   }
 
@@ -360,12 +373,12 @@ function* gate(r: Run, line: Line): Flow<{ moved: boolean }> {
  * content. Moved is read from the content this round ran on against the content of the round the flow took before it,
  * never from a round's own flag, which a round no step took would have measured instead.
  */
-function taken(r: Run, answer: Record<string, any>): { moved: boolean } {
-  const moved = answer.contents && r.content ? !holds(answer.contents, r.content) : answer.moved === true;
-  r.redOnChange = answer.fixable === true;
-  r.triage = triageFrom(answer.notNeeded ?? []);
-  r.content = answer.contents ?? null;
-  r.round = typeof answer.round === 'number' ? answer.round : null;
+function taken(r: Run, answer: GateResult): { moved: boolean } {
+  const moved = r.content ? !holds(answer.contents, r.content) : answer.moved;
+  r.redOnChange = answer.fixable;
+  r.triage = triageFrom(answer.notNeeded);
+  r.content = answer.contents;
+  r.round = answer.round;
   if (moved) r.moves++;
   return { moved };
 }
@@ -385,10 +398,13 @@ function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number):
   const dispatched = nodes.flatMap((node) => dispatches(node, r.repos, r.triage, r.liveDue).map((d) => ({ node, ...d })));
   // A proof stands only on a content the gate has a word on: the one its last round in the flow ran on, or another a round the record holds ran on.
   // A live check stands only once every line has a run on the content the gate last ran on before it.
-  const stands = (node: CheckNode) => (answer: Record<string, any>) => (node === 'prove' ? holds(answer.content, r.content) || r.wordOn(answer.content) !== null
+  const stands = (node: CheckNode) => (answer: Taken['check']) => (node === 'prove' ? holds(answer.content, r.content) || r.wordOn(answer.content) !== null
     : node === 'live' ? r.input.live.every((l) => r.ranOn(answer, l.id)) : true);
   // A live check is what the record's own runs show, so only another check's answer can miss.
-  const misses = (d: { node: CheckNode; agent: string }) => (answer: Record<string, any>) => d.node !== 'live' && missed(answer.outcome as Outcome, d.agent, r.triage);
+  const misses = (d: { node: CheckNode; agent: string }) => (answer: Taken['check']) => {
+    const own = said(answer);
+    return d.node !== 'live' && own !== null && missed(own.outcome, d.agent, r.triage);
+  };
   const answers = yield* r.all(line, dispatched.map((d) => (sub: Line) =>
     r.ask(sub, 'check', { ...d, pass }, (label) => brief.check(r.input, label, d.node, d.repo, r.plan !== null), 'Check', stands(d.node), misses(d))), 'the checks');
   const proof = answers[dispatched.findIndex((d) => d.node === 'prove')];
@@ -399,7 +415,7 @@ function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number):
   }
   if (nodes.includes('prove')) r.provedAt = r.moves;
   if (nodes.includes('live')) r.livedAt = r.moves;
-  dispatched.forEach((d, k) => (misses(d)(answers[k]!) ? r.notRun.push({ node: d.node, agent: d.agent, repo: d.repo, why: answers[k]!.why ?? '' }) : r.raise(d, answers[k]!)));
+  dispatched.forEach((d, k) => (misses(d)(answers[k]!) ? r.notRun.push({ node: d.node, agent: d.agent, repo: d.repo, why: said(answers[k]!)?.why ?? '' }) : r.raise(d, answers[k]!)));
 }
 
 /** Each finding answered again by its rechecker, by id; the ids that stand fixed, which a live line's recorded run alone answers. */
@@ -407,12 +423,12 @@ function* recheck(r: Run, line: Line, node: string, round: number, handed: reado
   const groups = new Map<string, Kept[]>();
   for (const f of handed) groups.set(`${recheckerOf(f)}:${f.repo}`, [...(groups.get(`${recheckerOf(f)}:${f.repo}`) ?? []), f]);
   const answers = yield* r.all(line, [...groups.values()].map((group) => (sub: Line) =>
-    r.ask(sub, 'recheck', { node, agent: recheckerOf(group[0]!), repo: group[0]!.repo, round }, (label) => brief.recheck(r.input, label, node, group), 'Fix')), 'the rechecks');
+    r.ask(sub, 'recheck', { node, agent: recheckerOf(group[0]!), repo: group[0]!.repo, round }, (label) => brief.recheck(r.input, label, node, group), 'Fix', undefined, undefined, group.map((f) => f.id))), 'the rechecks');
   const ids = new Set(handed.map((f) => f.id));
-  return new Set(answers.flatMap((a) => ((a.answers ?? []) as { id: string; status: string }[]).filter((x) => {
+  return new Set(answers.flatMap((a) => a.answers.filter((x) => {
     if (!ids.has(x.id)) return false;
     const lineOf = r.byId(x.id)?.line;
-    return a.runs && lineOf !== undefined ? r.ranOn(a, lineOf) && a.runs[lineOf].state === 'green' : x.status === 'fixed';
+    return a.runs && lineOf !== undefined ? r.ranOn(a, lineOf) && a.runs[lineOf]?.state === 'green' : x.status === 'fixed';
   }).map((x) => x.id)));
 }
 

@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
+import { SCHEMAS } from '../scripts/run/answer-contract.mts';
 import { labelOf } from '../scripts/run/labels.mts';
 import { approve, args, next, note, publicationOf, state } from '../scripts/run/lifecycle.mts';
 import { round } from '../scripts/gate.mts';
@@ -63,7 +64,7 @@ const builtTo = (gate = GREEN): Handed[] => [
   { label: 'plan:1', answer: PLANNED },
   { label: 'test', answer: {} },
   { label: 'implement', answer: {} },
-  { label: 'gate:1', answer: { ...gate, contents: ON } },
+  { label: 'gate:1', answer: { ...gate, round: 1, contents: ON } },
 ];
 
 describe('one flow from the top', () => {
@@ -263,8 +264,8 @@ describe('a step whose result the record reads from a file', () => {
   const live = { nodes: ['review', 'judge', 'prove', 'live'], live: [LIVE] };
   const checked = (red: { line: string; what: string }[]): Handed[] => [
     ...builtTo(),
-    ...['check:review:reviewer:api:1', 'check:review:rules:all:1', 'check:review:security:all:1', 'check:judge:judge:all:1', 'check:prove:prover:all:1'].map((label) => ({ label, answer: { findings: [], content: ON } })),
-    { label: 'check:live:live-checker:all:1', answer: { runs: Object.fromEntries(red.map((x) => [x.line, { contents: ON, state: 'red', what: x.what }])), content: ON } },
+    ...['check:review:reviewer:api:1', 'check:review:rules:all:1', 'check:review:security:all:1', 'check:judge:judge:all:1', 'check:prove:prover:all:1'].map((label) => ({ label, answer: { outcome: 'ran' as const, findings: [], content: ON } })),
+    { label: 'check:live:live-checker:all:1', answer: { runs: Object.fromEntries(red.map((x) => [x.line, { contents: ON, state: 'red' as const, what: x.what }])), content: ON } },
   ];
 
   test('a step whose result the record reads from a file ends the start once an agent answered it', async () => {
@@ -277,7 +278,7 @@ describe('a step whose result the record reads from a file', () => {
     expect(await start(inputFor({ ...live, handed: builtTo() }), reported.rt)).toMatchObject({ done: false, read: ['check:live:live-checker:all:1'] });
     expect(labels(reported.calls)).not.toContain('fix:review:1');
 
-    const fixed: Handed[] = [...checked([{ line: 'L1', what: 'red' }]), { label: 'fix:live:1', answer: {} }, { label: 'gate:2', answer: { ...GREEN, contents: { api: 'c2' } } }];
+    const fixed: Handed[] = [...checked([{ line: 'L1', what: 'red' }]), { label: 'fix:live:1', answer: {} }, { label: 'gate:2', answer: { ...GREEN, round: 2, contents: { api: 'c2' } } }];
     const recheck = runtime(scripted());
     expect(await start(inputFor({ ...live, handed: fixed }), recheck.rt)).toMatchObject({ done: false, read: ['recheck:live:live-checker:all:1'] });
     expect(labels(recheck.calls)).toEqual(['recheck:live:live-checker:all:1']);
@@ -408,7 +409,7 @@ describe('the checks', () => {
         : label.parts.agent === 'judge' ? [{ severity: 'low', where: 'a.rb:4', what: 'four' }] : [],
     });
     const played = runtime(scripted([], { check: reported }));
-    await startAll(inputFor({ repos, handed: [...builtTo().slice(0, 3), { label: 'gate:1', answer: GREEN }] }), played.rt);
+    await startAll(inputFor({ repos, handed: [...builtTo().slice(0, 3), { label: 'gate:1', answer: { ...GREEN, round: 1, contents: ON } }] }), played.rt);
 
     const checks = played.timeline.filter((e) => e.includes(' check:'));
     expect(checks.slice(0, 6).every((e) => e.startsWith('start'))).toBe(true);
@@ -493,7 +494,7 @@ describe('the fix rounds', () => {
     const checks = ['check:review:reviewer:api:1', 'check:review:rules:all:1', 'check:review:security:all:1', 'check:judge:judge:all:1', 'check:prove:prover:all:1'];
     const handed: Handed[] = [
       ...builtTo(),
-      ...checks.map((label) => ({ label, answer: { findings: raised.filter((x) => x.check === label).map(() => ({ severity: 'high', where: 'a.rb:1', what: 'wrong' })), content: ON } })),
+      ...checks.map((label) => ({ label, answer: { outcome: 'ran' as const, findings: raised.filter((x) => x.check === label).map(() => ({ severity: 'high' as const, where: 'a.rb:1', what: 'wrong' })), content: ON } })),
     ];
     const played = runtime(scripted(gates, more));
     await startAll(inputFor({ rounds, handed }), played.rt);
@@ -509,6 +510,18 @@ describe('the fix rounds', () => {
       ['recheck:judge:verifier:all:1', 'relay:verifier'],
       ['recheck:prove:prover:all:1', 'relay:prover'],
     ]);
+  });
+
+  test('a recheck\'s schema names only the findings it was handed', async () => {
+    const calls = await fixing([finding('review', 'reviewer', 'api'), finding('review', 'rules'), finding('review', 'reviewer', 'api'), finding('judge', 'judge')]);
+    const ids = (label: string) => {
+      const schema = calls.find((c) => c.label === label)!.options.schema as typeof SCHEMAS.recheck;
+      const { id } = schema.properties.answers.items.properties;
+      return 'enum' in id ? id.enum : null;
+    };
+    expect(ids('recheck:review:verifier:api:1')).toEqual(['F1', 'F2']);
+    expect(ids('recheck:review:verifier:all:1')).toEqual(['F3']);
+    expect(ids('recheck:judge:verifier:all:1')).toEqual(['F4']);
   });
 
   test('a node\'s rounds stop when nothing blocking is open, when a round fixed none, or at the cap', async () => {

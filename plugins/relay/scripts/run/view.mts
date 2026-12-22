@@ -12,10 +12,11 @@
 // taken from the record instead: a gate round's result from the gate's own
 // file, a live line's state from its recorded run.
 import fs from 'node:fs';
+import type { Round } from '../gate.mts';
 import type { GateResult, Handed, Input } from '../../workflows/src/args.mts';
 import { flow, type Finding, type Plan, type Progress } from '../../workflows/src/flow.mts';
 import { replay } from '../../workflows/src/runtime.mts';
-import { SCHEMAS, conforms } from './answer-contract.mts';
+import { SCHEMAS, answerIn, stamped } from './answer-contract.mts';
 import { agentTypeOf, parseLabel, readFromFile } from './labels.mts';
 import { CHECK_NODES, NODE_RECHECKER, PLUGIN, isCheckNode, shellWord, type Checkpoint, type Kind } from './model.mts';
 import { liveFile, roundFile, type Event, type Repo, type RunRecord } from './record.mts';
@@ -121,7 +122,7 @@ export interface View {
 }
 
 /** The gate's own result for a round, or null when it wrote none. */
-export function gateResult(record: RunRecord, round: number): Record<string, any> | null {
+export function gateResult(record: RunRecord, round: number): Round | null {
   try {
     return JSON.parse(fs.readFileSync(roundFile(record.folder, round), 'utf-8'));
   } catch {
@@ -141,8 +142,6 @@ export function liveResult(record: RunRecord, n: number): LiveRun | null {
 /** The checking nodes a run has: `live` only when its design has live checks. */
 export const nodesOf = (lines: readonly LiveLine[]): string[] => CHECK_NODES.filter((node) => node !== 'live' || lines.length > 0);
 
-const without = ({ label: _label, launch: _launch, ...rest }: Record<string, any>) => rest;
-
 export function view(record: RunRecord): View {
   const pass = record.pass();
   const of = (event: string) => pass.filter((e) => e.event === event);
@@ -153,7 +152,7 @@ export function view(record: RunRecord): View {
   const ran = pass.flatMap((e, index) => (e.event === 'gate-ran' ? [{ e, index }] : []));
   const rounds: GateRound[] = ran.flatMap(({ e, index }) => {
     const result = gateResult(record, e.round);
-    return result ? [{ ...result, at: index } as GateRound] : [];
+    return result ? [{ ...result, at: index }] : [];
   });
   const lastRan = ran.at(-1);
   const latest = lastRan ? rounds.find((r) => r.at === lastRan.index) ?? null : null;
@@ -203,8 +202,9 @@ export function view(record: RunRecord): View {
     if (e.event === 'approved') return take({ person: 'approved', checkpoint: e.checkpoint }, at);
     if (e.event === 'dismissed') return take({ person: 'dismissed', id: e.id, why: e.why }, at);
     if (e.event === 'decided') return take({ person: 'decided', id: e.id, decision: e.decision }, at);
-    if (e.event !== 'answer' || !launch || e.output?.launch !== launch.id) return;
-    const text = String(e.output?.label ?? '');
+    const stamp = e.event === 'answer' ? stamped(e) : null;
+    if (!stamp || !launch || stamp.launch !== launch.id) return;
+    const text = stamp.label;
     const label = parseLabel(text);
     if (!label) return void refused.push(`${text || 'an answer with no label'}: no label of this run`);
     if (e.agentType !== agentTypeOf(label)) return void refused.push(`${text}: answered by ${e.agentType}, not ${agentTypeOf(label)}`);
@@ -213,27 +213,23 @@ export function view(record: RunRecord): View {
       const due = isCheckNode(node) ? `${PLUGIN}:${NODE_RECHECKER[node]}` : null;
       if (e.agentType !== due) return void refused.push(`${text}: ${node} is rechecked by ${due ?? 'no agent'}, not ${e.agentType}`);
     }
-    const wrong = conforms(SCHEMAS[label.kind], e.output);
-    if (wrong) return void refused.push(`${text}: ${wrong}`);
-    const answer = without(e.output);
+    const held = answerIn(e, SCHEMAS[label.kind]);
+    if ('wrong' in held) return void refused.push(`${text}: ${held.wrong}`);
+    const answer = held.value;
     // A proof stands only on a content the gate has a word on: one answered on content no round ran on waits for a round there.
     if (label.kind === 'check' && label.parts.agent === 'prover' && !rounds.some((r) => holds(r.contents, e.content))) {
       return void refused.push(`${text}: answered on content no gate round ran on, which a check left or changed: \`gate.mts round ${shellWord(record.key)}\` gives the gate's word on it`);
     }
     if (!readFromFile(label)) return take({ label: text, answer: { ...answer, ...(e.content ? { content: e.content } : {}) } }, at);
-    switch (label.kind) {
-      case 'gate': {
-        // A gate round's result is the gate's own file, for the round the answer names.
-        const named = gateRounds.find((round) => round.round === e.output.round);
-        if (!named) return void refused.push(`${text}: names round ${e.output.round}, which the record does not hold`);
-        return take({ label: text, answer: named }, at);
-      }
-      case 'check':
-        // A live finding is what a recorded run shows, never what the agent says of it: the flow holds each run to the content the gate last ran on.
-        return take({ label: text, answer: { runs: runsAt(at), ...(e.content ? { content: e.content } : {}) } }, at);
-      default:
-        return take({ label: text, answer: { answers: answer.answers, runs: runsAt(at) } }, at);
+    if ('round' in answer) {
+      // A gate round's result is the gate's own file, for the round the answer names.
+      const named = gateRounds.find((round) => round.round === answer.round);
+      if (!named) return void refused.push(`${text}: names round ${answer.round}, which the record does not hold`);
+      return take({ label: text, answer: named }, at);
     }
+    // A live line's state is what a recorded run shows, never what the agent says of it: the flow holds each run to the content the gate last ran on.
+    if ('answers' in answer) return take({ label: text, answer: { answers: answer.answers, runs: runsAt(at) } }, at);
+    return take({ label: text, answer: { runs: runsAt(at), ...(e.content ? { content: e.content } : {}) } }, at);
   });
 
   const input = (scripts: string, start: boolean): Input => ({
