@@ -1,7 +1,7 @@
 // When a loop gets another fix round:
 //
 //   the gate   a step is red on the change, not only on the base
-//   a node     a blocking finding the verifier upheld is still open
+//   a node     a blocking finding no question holds back is still open
 //
 // and, for both, rounds are left and the last round neither changed nothing
 // nor fixed none. A round no recheck answered has not shown it fixed none.
@@ -33,6 +33,9 @@ export function afterMoved(last: Record<string, LastRound>, loop: string, moved:
 /** Whether a loop that spent `spent` rounds has one left of the run's `cap`. */
 export const roundsLeft = (spent: number, cap: number): boolean => spent < cap;
 
+/** Whether a proof the prover itself moved `moved` times may be asked again: while it moved the content no more times than the run has rounds. */
+export const proofMayRepeat = (moved: number, cap: number): boolean => moved <= cap;
+
 /** How many of the run's `cap` rounds a loop that spent `spent` has left. */
 export const roundsLeftOf = (spent: number, cap: number): number => Math.max(0, cap - spent);
 
@@ -44,7 +47,7 @@ export const mayContinue = (facts: RoundFacts, cap: number): boolean =>
 /** Whether the gate gets a fix round: a step is red on the change, not only on the base, and the loop may continue. */
 export const gateMayFix = (redOnChange: boolean, facts: RoundFacts, cap: number): boolean => redOnChange && mayContinue(facts, cap);
 
-/** Whether a node gets a fix round: a blocking finding the verifier upheld is open, and the loop may continue. */
+/** Whether a node gets a fix round: a fixable finding is open, and the loop may continue. */
 export const nodeMayFix = (open: boolean, facts: RoundFacts, cap: number): boolean => open && mayContinue(facts, cap);
 
 /** Whether a round showed progress: its content moved and its recheck answered a fix. A round that changed nothing showed

@@ -1,6 +1,6 @@
 ---
 name: clarifier
-description: "Gathers a relay drive's raw decision points, from designs' open points, refused plans and questions the verifier sent back, merges the duplicates and attaches every ticket each affects. Reads only. Dispatched by relay's drive-nodes workflow."
+description: "Gathers a relay drive's raw decision points, from designs' open points and the questions a run's checks marked their findings with, merges the duplicates and attaches every ticket each affects. Reads only. Dispatched by relay's drive-nodes workflow."
 tools: Read, Grep, Glob
 model: sonnet
 ---

@@ -1,11 +1,13 @@
-// The drive's autonomous design: the arguments of a drive-nodes launch, the
-// vouching for its answers, and what the drive writes to the tracker for them.
+// The drive's autonomous design: what a start of the drive-nodes workflow is
+// handed, the taking of its answers, and what the drive writes to the tracker
+// for them.
 //
 // The designer, the clarifier, the decider and the epic-reviewer answer through
-// the workflow; hooks write each answer to the drive's record, and nothing
-// counts until `ingest` has vouched for the launch and held each answer to the
-// contract. This is the only module that passes `relay:decider` to a run's
-// checkpoint, so that word is only ever the decider's, vouched for.
+// the workflow; hooks write each answer to the drive's record under the
+// launch's id, and nothing counts until `ingest` has held each answer to the
+// contract and to what the launch was handed. This is the only module that
+// passes `relay:decider` to a run's checkpoint, so that word is only ever the
+// decider's.
 //
 // The drive prints each tracker write, the session makes it, and `posted`
 // records it, with the live lines' digest taken from the designer's answer and
@@ -13,14 +15,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { design } from '../resolver.mts';
-import { conforms } from './answer-contract.mts';
-import { DRIVE_SCHEMAS, parseDriveLabel, driveAgentOf } from './drive-contract.mts';
+import { answerIn, stamped } from './answer-contract.mts';
+import { DRIVE_SCHEMAS, parseDriveLabel, driveAgentOf, type DriveBody, type DriveKind, type DriveLabel } from './drive-contract.mts';
 import { decisionsBody as renderDecisions, designBlock, spliceDesign } from './drive-render.mts';
 import { driveView, rawOrigin, type DriveView } from './drive-view.mts';
 import { liveBody, next, nextStep, trackerOf, type Deps } from './drive.mts';
-import { vouchLaunch, type Workflow } from './ingest.mts';
-import { Refused, decide, dismiss, note } from './lifecycle.mts';
-import { cloneDir, decisionsBodyFile, designBodyFile, driveLayout, type DriveRecord } from './record.mts';
+import { Refused, decide, dismiss } from './lifecycle.mts';
+import { cloneDir, decisionsBodyFile, designBodyFile, driveLayout, type DriveRecord, type Event } from './record.mts';
 import { auditArgs, brief, navigateArgs, neverBuilt, takeAudit, takeNavigate, takeReplan } from './drive-audit.mts';
 import { sameHeads } from './rules/merge.mts';
 import { attachProblems, pointProblems, standing } from './rules/decision.mts';
@@ -29,21 +30,33 @@ import { shellWord } from './model.mts';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+const STAGES = ['design', 'clarify', 'decide', 'review', 'audit', 'navigate'] as const;
+
+/** The labels the launch holds an answer for that stands: from the agent type its label names, in its kind's shape. */
+function answered(drive: DriveRecord, launch: string): { label: string }[] {
+  const from = drive.events.findLastIndex((e) => e.event === 'ingested' && e.launch === launch);
+  return [...new Set(drive.events.flatMap((e, index) => {
+    const stamp = e.event === 'answer' && index > from ? stamped(e) : null;
+    if (stamp?.launch !== launch) return [];
+    const label = parseDriveLabel(stamp.label);
+    return label && e.agentType === driveAgentOf(label) && 'value' in answerIn(e, DRIVE_SCHEMAS[label.kind]) ? [stamp.label] : [];
+  }))].map((label) => ({ label }));
+}
+
 /**
- * The next launch's arguments, drawn once for the leg the drive is at. A launch printed and never started is printed
- * again; one started and not ingested is refused.
+ * What a start of the drive's flow is handed: what the drive has for the agents it is at, drawn once, and the answers
+ * the launch already holds. A launch not yet ingested is handed again, with what it holds, so a start that stopped is
+ * started again and asks only the steps with no answer.
  */
-export async function args(drive: DriveRecord, leg: string, subject: string | undefined, scripts: string, deps: Deps): Promise<Record<string, unknown>> {
+export async function args(drive: DriveRecord, scripts: string, deps: Deps): Promise<Record<string, unknown>> {
   const v = driveView(drive);
   const last = v.launch;
-  if (last && !last.ingested && !last.started) return last.args;
-  if (last && !last.ingested) throw new Refused(`launch ${last.id} has not been ingested: \`drive.mts ingest ${shellWord(drive.roadmap)}\` first`);
+  if (last && !last.ingested) return { ...last.args, handed: answered(drive, last.id) };
   const step = nextStep(v);
-  if (step.do !== leg) throw new Refused(`${leg} is not what the drive is at: ${next(v)}`);
+  if (!(STAGES as readonly string[]).includes(step.do)) throw new Refused(`no agent is due: ${next(v)}`);
   const id = crypto.randomBytes(6).toString('hex');
-  const built: Record<string, unknown> = { launch: id, leg, roadmap: drive.roadmap, folder: drive.folder, scripts, tickets: [], raw: [], known: v.tickets.map((t) => t.id), points: [], epic: null, audit: null, navigate: null };
+  const built: Record<string, unknown> = { launch: id, roadmap: drive.roadmap, folder: drive.folder, scripts, tickets: [], raw: [], known: v.tickets.map((t) => t.id), points: [], epic: null, audit: null, navigate: null, handed: [] };
   if (step.do === 'design') {
-    if (subject !== undefined && subject !== step.epic.id) throw new Refused(`${subject} is not the epic the drive is at: ${step.epic.id}`);
     built.tickets = await Promise.all(step.tickets.map(async (t) => {
       return { id: t.id, brief: brief(drive, t.id, await liveBody(drive, t.id, deps)) };
     }));
@@ -61,32 +74,38 @@ export async function args(drive: DriveRecord, leg: string, subject: string | un
       })),
     };
   } else if (step.do === 'audit') {
-    if (subject !== undefined && subject !== step.epic.id) throw new Refused(`${subject} is not the epic the drive is at: ${step.epic.id}`);
     built.audit = await auditArgs(drive, step.epic, deps);
   } else if (step.do === 'navigate') {
-    if (subject !== undefined && subject !== step.epic.id) throw new Refused(`${subject} is not the epic the drive is at: ${step.epic.id}`);
     built.navigate = await navigateArgs(drive, v, step.epic, step.reason, step.crossed, deps);
-  } else {
-    throw new Refused(`no launch is drawn for ${leg}: ${next(v)}`);
   }
-  drive.append('launch', { id, leg, args: built });
+  drive.append('launch', { id, stage: step.do, args: built });
   return built;
 }
 
-interface Taken { label: string; kind: ReturnType<typeof parseDriveLabel> & {}; output: any }
+interface Taken { label: string; kind: DriveLabel; event: Event }
 
 function answersOf(drive: DriveRecord, launch: string, refused: string[]): Taken[] {
   const events = drive.events;
   const from = events.findLastIndex((e) => e.event === 'ingested' && e.launch === launch);
   const byLabel = new Map<string, Taken>();
   events.forEach((e, index) => {
-    if (e.event !== 'answer' || index <= from || e.output?.launch !== launch) return;
-    const label = parseDriveLabel(String(e.output?.label ?? ''));
-    if (!label) return void refused.push(`${e.output?.label ?? 'an answer with no label'}: no label of this drive`);
-    if (e.agentType !== driveAgentOf(label)) return void refused.push(`${e.output.label}: answered by ${e.agentType}, not ${driveAgentOf(label)}`);
-    byLabel.set(e.output.label, { label: e.output.label, kind: label, output: e.output });
+    const stamp = e.event === 'answer' && index > from ? stamped(e) : null;
+    if (stamp?.launch !== launch) return;
+    const label = parseDriveLabel(stamp.label);
+    if (!label) return void refused.push(`${stamp.label || 'an answer with no label'}: no label of this drive`);
+    if (e.agentType !== driveAgentOf(label)) return void refused.push(`${stamp.label}: answered by ${e.agentType}, not ${driveAgentOf(label)}`);
+    byLabel.set(stamp.label, { label: stamp.label, kind: label, event: e });
   });
   return [...byLabel.values()];
+}
+
+/** An answer of a kind, held to its kind's schema, beside the kind it is. */
+type Held = { [K in DriveKind]: { kind: K; out: DriveBody<K> } }[DriveKind];
+
+function held(kind: DriveKind, e: Event): Held | { wrong: string } {
+  const read = answerIn(e, DRIVE_SCHEMAS[kind]);
+  // The answer was held to `kind`'s schema, so its body is `kind`'s.
+  return 'wrong' in read ? read : ({ kind, out: read.value } as Held);
 }
 
 const FORGED = /\*\*Signed off:\*\*|\*\*Autonomous:\*\*|<!-- design:|[\r\n]/;
@@ -97,10 +116,8 @@ const forgedLines = (value: unknown): string[] =>
     : Array.isArray(value) ? value.flatMap(forgedLines)
       : value && typeof value === 'object' ? Object.values(value).flatMap(forgedLines) : [];
 
-const without =({ label: _l, launch: _n, ...rest }: Record<string, any>) => rest;
-
 /** Hand a decision to the run it came from, as the decider's: the only place that word is passed. */
-function toRun(drive: DriveRecord, v: DriveView, from: string[], out: { decision: string; rationale: string; dismiss?: boolean }, refused: string[]): void {
+function toRun(drive: DriveRecord, v: DriveView, from: string[], out: DriveBody<'decide'>, refused: string[]): void {
   for (const raw of from) {
     const origin = rawOrigin(raw);
     const ticket = origin && v.tickets.find((t) => t.id === origin.ticket);
@@ -108,9 +125,8 @@ function toRun(drive: DriveRecord, v: DriveView, from: string[], out: { decision
     if (!origin || !run) continue;
     const text = `${out.decision} (${out.rationale})`;
     try {
-      if (origin.plan) note(run, text, 'relay:decider');
-      else if (out.dismiss) dismiss(run, origin.finding!, text, 'relay:decider');
-      else decide(run, origin.finding!, text, 'relay:decider');
+      if (out.dismiss) dismiss(run, origin.finding, text, 'relay:decider');
+      else decide(run, origin.finding, text, 'relay:decider');
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
       refused.push(`${raw}: the run was not taken: ${error.message}`);
@@ -120,36 +136,34 @@ function toRun(drive: DriveRecord, v: DriveView, from: string[], out: { decision
 
 export interface Ingested { took: string[]; refused: string[] }
 
-/** Take a launch's answers into the drive's record, after vouching for the launch. */
-export function ingest(drive: DriveRecord, workflow: Workflow): Ingested {
-  const v0 = driveView(drive);
-  const refusal = vouchLaunch(v0.launch && { event: { id: v0.launch.id, args: v0.launch.args } as any, started: v0.launch.started }, workflow, 'drive.mts args');
-  if (refusal) throw new Refused(refusal);
-  const launch = v0.launch!;
+/** Take a launch's answers into the drive's record, each held to the contract and to what the launch was handed. */
+export function ingest(drive: DriveRecord): Ingested {
+  const launch = driveView(drive).launch;
+  if (!launch) throw new Refused(`no launch is recorded: \`drive.mts args ${shellWord(drive.roadmap)}\` prints one`);
   const took: string[] = [];
   const refused: string[] = [];
   for (const a of answersOf(drive, launch.id, refused)) {
-    const { kind, parts } = a.kind;
-    const wrong = conforms(DRIVE_SCHEMAS[kind], a.output);
-    if (wrong) {
-      refused.push(`${a.label}: ${wrong}`);
+    const { parts } = a.kind;
+    const answer = held(a.kind.kind, a.event);
+    if ('wrong' in answer) {
+      refused.push(`${a.label}: ${answer.wrong}`);
       continue;
     }
     const v = driveView(drive);
-    const out = without(a.output);
-    switch (kind) {
+    switch (answer.kind) {
       case 'design': {
-        if (!(launch.args.tickets as { id: string }[]).some((t) => t.id === parts.ticket)) {
+        const { out } = answer;
+        if (!launch.args.tickets.some((t) => t.id === parts.ticket)) {
           refused.push(`${a.label}: ${parts.ticket} was not handed to the designer`);
           continue;
         }
         const problems = [
           ...forgedLines(out).map((s) => `${JSON.stringify(s.slice(0, 40))} cannot be a line of the design block: it holds a newline or a sign-off, autonomous or design marker`),
-          ...(out.repositories as string[]).filter((r) => !/^[\w.-]+\/[\w.-]+$/.test(r)).map((r) => `${r} is not owner/repo`),
-          ...(out.open as { question: string; paths: string[]; theme?: string }[]).flatMap((o) => pointProblems({ ...o, tickets: [parts.ticket!] }, new Set([parts.ticket!]))),
+          ...out.repositories.filter((r) => !/^[\w.-]+\/[\w.-]+$/.test(r)).map((r) => `${r} is not owner/repo`),
+          ...out.open.flatMap((o) => pointProblems({ ...o, tickets: [parts.ticket!] }, new Set([parts.ticket!]))),
         ];
         const stated = design(designBlock(out, drive.roadmap, today())).live;
-        if (stated.length !== (out.live as unknown[]).length) problems.push('a live check does not parse as a live line: its oracle must be an exit code and a regular expression');
+        if (stated.length !== out.live.length) problems.push('a live check does not parse as a live line: its oracle must be an exit code and a regular expression');
         if (problems.length) {
           refused.push(`${a.label}: ${problems.join('; ')}`);
           continue;
@@ -159,9 +173,8 @@ export function ingest(drive: DriveRecord, workflow: Workflow): Ingested {
       }
       case 'clarify': {
         const known = new Set(v.tickets.map((t) => t.id));
-        const handed = launch.args.raw as { id: string; ticket: string }[];
-        const points = out.points as (Parameters<typeof pointProblems>[0] & { from: string[] })[];
-        const problems = [...attachProblems(handed, points), ...points.flatMap((p) => pointProblems(p, known))];
+        const { points } = answer.out;
+        const problems = [...attachProblems(launch.args.raw, points), ...points.flatMap((p) => pointProblems(p, known))];
         if (problems.length) {
           refused.push(`${a.label}: ${problems.join('; ')}`);
           continue;
@@ -170,12 +183,13 @@ export function ingest(drive: DriveRecord, workflow: Workflow): Ingested {
         break;
       }
       case 'decide': {
+        const { out } = answer;
         const point = v.points.find((p) => p.id === parts.point);
-        if (!point || point.state !== 'open' || !(launch.args.points as { id: string }[]).some((p) => p.id === point.id)) {
+        if (!point || point.state !== 'open' || !launch.args.points.some((p) => p.id === point.id)) {
           refused.push(`${a.label}: ${parts.point} is not an open point handed to the decider`);
           continue;
         }
-        const why = standing(out as Parameters<typeof standing>[0]);
+        const why = standing(out);
         if (why) {
           drive.append('point-refused', { point: point.id, why });
           refused.push(`${a.label}: ${why}`);
@@ -187,25 +201,26 @@ export function ingest(drive: DriveRecord, workflow: Workflow): Ingested {
           continue;
         }
         drive.append('decided', { point: point.id, decision: out.decision, rationale: out.rationale, sources: out.sources, dismiss: out.dismiss === true, launch: launch.id });
-        toRun(drive, v, point.from, out as { decision: string; rationale: string; dismiss?: boolean }, refused);
+        toRun(drive, v, point.from, out, refused);
         break;
       }
       case 'review': {
-        const epic = launch.args.epic as { id: string; heads: Record<string, string> } | null;
+        const { out } = answer;
+        const { epic } = launch.args;
         if (!epic || epic.id !== parts.epic) {
           refused.push(`${a.label}: ${parts.epic} is not the epic handed to the reviewer`);
           continue;
         }
-        const diffed = Object.fromEntries((out.diffed as { repository: string; head: string }[]).map((d) => [d.repository, d.head]));
+        const diffed = Object.fromEntries(out.diffed.map((d) => [d.repository, d.head]));
         if (!sameHeads(diffed, epic.heads)) {
           refused.push(`${a.label}: the heads it diffed (${JSON.stringify(diffed)}) are not the epic's heads (${JSON.stringify(epic.heads)})`);
           continue;
         }
-        drive.append('epic-review', { epic: epic.id, approved: out.approved === true, heads: epic.heads, summary: out.summary, launch: launch.id });
+        drive.append('epic-review', { epic: epic.id, approved: out.approved, heads: epic.heads, summary: out.summary, launch: launch.id });
         break;
       }
       case 'audit': {
-        const wrong = takeAudit(drive, launch, parts.epic!, out);
+        const wrong = takeAudit(drive, launch, parts.epic!, answer.out);
         if (wrong.length) {
           refused.push(`${a.label}: ${wrong.join('; ')}`);
           continue;
@@ -213,7 +228,7 @@ export function ingest(drive: DriveRecord, workflow: Workflow): Ingested {
         break;
       }
       case 'navigate': {
-        const wrong = takeNavigate(drive, v, launch, parts.epic!, out);
+        const wrong = takeNavigate(drive, v, launch, parts.epic!, answer.out);
         if (wrong.length) {
           refused.push(`${a.label}: ${wrong.join('; ')}`);
           continue;

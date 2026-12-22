@@ -117,7 +117,7 @@ export function round(record: RunRecord): Round {
   const before = record.last('gate-ran');
   const ran = before && gateResult(record, before.round);
   if (ran?.green && holds(ran.contents, contents)) {
-    return written(record, { ...(ran as Round), round: number, moved: false, same: ran.same ?? ran.round });
+    return written(record, { ...ran, round: number, moved: false, same: ran.same ?? ran.round });
   }
   const moved = !holds(ran?.contents ?? Object.fromEntries(record.repos().map((repo) => [repo.name, contentAt(repo.worktree, repo.base)])), contents);
   const result: Round = { round: number, contents, green: true, problems: [], environment: [], steps: [], moved, changed: {}, tests: {} };

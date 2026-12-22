@@ -14,6 +14,10 @@ export type Kind = 'test' | 'docs' | 'ui' | 'style' | 'config' | 'source';
 /** Whether `agent` is needed by `triage`: unless the triage says it is not. */
 export const isNeeded = (triage: Triage | null | undefined, agent: string): boolean => triage?.[agent]?.needed !== false;
 
+/** The agents that answer for themselves whether they apply to a change: the files it touches cannot say. */
+const OWN_SAY: readonly string[] = ['rules'];
+export const leavesToAgent = (agent: string): boolean => OWN_SAY.includes(agent);
+
 const DOCS = /(^|\/)docs?\/|\.(md|mdx|txt|adoc|rst)$/i;
 const STYLE = /\.(css|scss|sass|less)$/;
 const UI = /\.(tsx|jsx|vue|svelte|html?|hbs|ejs|ftl|mustache|njk)$|(^|\/)(i18n|locales?)\//;

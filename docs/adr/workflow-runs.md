@@ -48,8 +48,9 @@ A place the run waits for a person is an input the flow reads, not a state: the 
 The record reads where a run waits as a start that stops for a person would, whatever the last start was, and every command that answers or starts asks that one reading.
 The flow ends there while the record holds no answer of the person's: an approval or a note at the plan, an approval at the findings after any dismissals, decisions and notes.
 A checkpoint the run already went past, which the record shows by holding an answer recorded after it, is none.
-A plan that breaks the run's rules twice in a row waits for a note, on a straight start too, since asked again unchanged it would break them again.
-A drive's run never waits for a person: it waits at the plan for a note on a refused plan and at the findings while a question a check raised is open, and the decider's answer, which only the drive records, is the same input.
+A drive's run never waits for a person: it waits at the findings while a question a check raised is open, and the decider's answer, which only the drive records, is the same input.
+A plan is never refused: it is a text, and the rules a plan of steps could break — a step outside the run's repositories, code landing before its tests — have no steps left to hold, while its shape is held by its schema.
+A person's run does not stop for a question alone: it publishes with each open question under Still open.
 
 A run has one launch id, drawn by its first start with what that start fixes: the run's checking nodes and its fix rounds.
 Whether a start stops for a person is each start's to say.
@@ -59,11 +60,9 @@ A start is handed only what the flow reads; the answers stay inline until a star
 
 The drive's workflow takes the same form on the same drivers: one flow over the drive's agents, each stage asking only what the drive hands it.
 
-Records of real runs, with every machine path removed, are kept with the tests and replayed: what each derives — its nodes, findings, rounds, next step, status and description — is held to a pinned copy that changes only through the tests' update step.
+Records of real runs, with every secret and machine path removed, are kept with the tests and replayed: what each derives — its nodes, findings, rounds, next step, status and description — is held to a pinned copy that changes only through the tests' update step.
 
 ### A run has one test-author and one implementer, and a finding goes to its fix as its check reported it
-
-_Built by #127._
 
 The planner plans every run and answers a summary and the plan's text, which the record writes to the file the writing agents read.
 A run then has exactly one test-author, then one implementer, each working across every worktree of the run; the plan is a text they read, not a list of steps the workflow dispatches.
@@ -72,7 +71,7 @@ The test-author stays apart from the implementer: the tests are what proves a ru
 
 A blocking finding goes to the fix rounds as its check reported it.
 A check that finds a problem no fix can answer without changing a decision of the design says so on the finding, with its question; no fix round takes it, and it waits for a person, or under a drive for the decider.
-The verifier answers only after a fix round, whether each open finding is fixed.
+The verifier answers only after a fix round, whether each open finding of the review and the judge is fixed, from the code as it stands; a proof and a live line are answered again by their own agent, since only taking them again shows them fixed.
 A verifier asked about every finding before its fix gave 34 verdicts and refuted none across that pipeline's six recorded runs, at one serial agent per run; it reopens when a run's record shows a fix round spent on a finding the code refutes.
 
 A checking agent answers one of three ways: that the check ran, with what it found; that it was not needed, with why; or that it did not run, with why.
@@ -80,18 +79,17 @@ One rule decides whether a check's answer stands: a first miss — a check that 
 
 ### An answer's shape is declared once, and its readers' type is derived from it
 
-_Built by #127._
-
 Each kind of answer is declared once, as the JSON schema its agent answers in, and the type its readers use is derived from that schema at the type level, adding nothing at run time.
 A field, an enum value or whether a field is required is changed in the schema alone, and a reader that no longer fits fails the type check; the record still holds each answer to its schema when it reads it, since an agent's output is data.
 What a schema can state, it states, so the structured output refuses an answer to the agent that gave it, which can then correct it: a recheck names only the findings it was handed, a sentence a person reads has its length, and the notes have their cap.
-A schema holds no union, which the API refuses at the top level of a tool's input; a schema built at run time keeps a type written by hand.
+A schema holds no union, which the API refuses at the top level of a tool's input.
+A schema built at run time narrows one declared once — the label and launch an answer echoes, pinned to the step's, and a recheck's findings, named by the ids it was handed — so its answer keeps the type derived from the declared schema, and no type is written by hand.
 
 ### Whoever answers at a checkpoint is recorded, and a decision makes a question fixable
 
 An approval, a note, a dismissal and a decision carry who gave it: `developer` from the command line, which cannot name anyone else, or `relay:decider` from a drive alone.
 A drive's run takes no answer from the command line at all, the approval of its live lines included: nobody is present in an unattended drive, so `developer` would record a word nobody gave.
-A decision turns a question into an upheld finding and hands the decision to the fixer.
+A decision turns a question into a finding the fix rounds take, and hands the decision to the fixer.
 The round cap does not move for it: a decided question with no fix round left stays under Still open, where the drive's merge rule refuses its ticket, since a decision that bought a round would be a second place deciding whether a loop gets one.
 A question whose decision is to leave it as it is is dismissed instead, which clears it.
 
@@ -108,11 +106,14 @@ A file a gate step writes and the repository does not ignore moves the content u
 
 The agents are told nothing about commits, and a plugin agent's git is refused only a push and a write to the stash.
 Publish is the only writer of a commit.
+A run in which no repository holds a change is refused before any commit.
 It refuses while the gate has not proved the worktrees' content as it stands, then writes exactly one commit per repository of that content over the recorded base, with the pull request's Conventional Commit title as its message, under the recorded hooks path, in the agents' worktree, where the repository's hooks find what they need and its own settings, signing included, apply.
 Whatever git state an agent left there it sets aside without touching a file, and it checks the files are the proven content before the commit and the commit's tree after it; a commit the hooks refuse, or one whose files they change, stops it with nothing pushed and the work left in the worktree.
 It records each commit it writes before it pushes it, and that fact alone says whether a commit is publish's.
 It pushes only to an origin that still fetches and pushes where the cut recorded, and only while origin's branch is absent or at a commit publish wrote, which it replaces under a lease; a branch at any other commit is someone else's and is refused.
-It renders each pull request's description from the record: the session supplies a summary, the one part the record cannot know, and nothing else.
+A publish cut short — a push refused, a pull request that failed to open — continues from its facts on the next.
+It renders each pull request's description from the record, and a later publish replaces an open pull request's description and sets its draft state either way: the session supplies a summary, the one part the record cannot know, and nothing else.
+The description names the ticket and the run's other pull requests; the ticket's previous and next pull requests are not in it, since the record holds neither, and the ticket's own Sequence carries them.
 Every refusal of publish and of the cut states a remedy a test runs as written, or says the session cannot act and names who does.
 
 ### What a ticket publishes is one fact, naming every repository
@@ -185,7 +186,7 @@ The drive's record and result files are script-owned like a run's, and a plugin 
 
 A ticket with no signed-off design is designed by `relay:designer`, which follows the design skill's procedure and answers with structured output instead of asking; what only a decision settles it returns as an open point.
 `drive.mts design-body` renders the design block with `**Autonomous:** relay:drive <roadmap>, <date>` where a person's `**Signed off:**` would stand, so an autonomous design is never read as signed off.
-`relay:clarifier` merges the raw points (a design's open points, a plan the record refused, a question the verifier sent back) and attaches every ticket each affects; each point carries the `path:line` of the code it touches and a theme, the file name of one of the adopter's decision records or `none`, so that a later look across the epic can count them.
+`relay:clarifier` merges the raw points (a design's open points, a plan the record refused, a question a check asked) and attaches every ticket each affects; each point carries the `path:line` of the code it touches and a theme, the file name of one of the adopter's decision records or `none`, so that a later look across the epic can count them.
 `relay:decider` decides each point with a rationale and sources, researching the code, the records and the web, and `relay:epic-reviewer` reviews an epic's diff against every ticket's design.
 Agents that write and agents that judge run on different models.
 
@@ -274,7 +275,7 @@ A decision to let a manual step through as accepted, or to run the navigator aft
 - **A design that declares small scale to skip the planner.** It brings back a plan written by code under a size bound that cannot be checked before the code is read.
 - **A verifier asked about every finding before its fix.** It refuted none of 34 findings in the runs that measured it.
 - **Deriving the answers' types with a schema library.** A dependency the workflow's sources import, for what a few lines of types give.
-- **Keeping a replaced worktree's content under a ref.** It needed a rule for what counts as work, a refusal and a flag to pass it, and the rule refused clean worktrees.
+- **Keeping a replaced worktree's content under a ref.** It needed a rule for what counts as work, a refusal and a flag to pass it, and the rule refused clean worktrees. Reopens when a run loses work a ref would have held.
 - **Leaving a withdrawn pull request open for a person.** The drive would then need a rule for a pull request it must not merge.
 - **Lists of the spellings an agent's shell is refused.** Each next spelling was a change to the guard; a rule derived from what is declared covers them all.
 - **Restricting the arguments of git or of a declared program.** It guards against misuse no run has shown.
@@ -286,7 +287,7 @@ A decision to let a manual step through as accepted, or to run the navigator aft
 - **Handing a start its answers in a file.** The workflow reads no file. Reopens when a start passes 64 KB and the Workflow runtime can read a file the record names.
 - **A run driven by an outside engine, fixing an open pull request's red build and review threads, proof pictures, performance and accessibility checks.** Each reopens when a ticket needs it.
 - **A mainline an agent merges into a worktree.** Its files are content like any other, which the gate runs and publish's one commit carries. Reopens when a run shows an agent doing it.
-- **What only a sandbox around the agents would stop.** An agent can still change its checkout's origin or hooks, or write outside its worktree; publish refuses a changed origin and runs the hooks recorded at the cut. Reopens when the agents run in a sandbox that confines them to their worktree.
+- **What only a sandbox around the agents would stop.** An agent can still change its checkout's origin or hooks, edit a hooks folder that lives in the repository, or write outside its worktree; publish refuses a changed origin and runs the hooks recorded at the cut, but the hooks' own files and anything outside the worktrees are not held. Reopens when a run loses work or publishes what no gate proved.
 - **Evidence that a check read what it says it read,** from its own transcript. Reopens when a run shows a check that claimed to read what it did not.
 
 ## References
