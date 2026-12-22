@@ -33,6 +33,22 @@ var ALL_REPOSITORIES = "all";
 var SEVERITIES = ["high", "medium", "low"];
 var isCheckNode = (node) => CHECK_NODES.includes(node);
 
+// ../../scripts/run/rules/triage.mts
+var isNeeded = (triage, agent2) => triage?.[agent2]?.needed !== false;
+var OWN_SAY = ["rules"];
+var leavesToAgent = (agent2) => OWN_SAY.includes(agent2);
+function dispatches(node, repos, triage, live = false) {
+  if (node === "live" && !live) return [];
+  return NODE_AGENTS[node].filter((agent2) => isNeeded(triage, agent2)).flatMap((agent2) => (PER_REPOSITORY.includes(agent2) ? repos : [ALL_REPOSITORIES]).map((repo) => ({ agent: agent2, repo })));
+}
+var triageFrom = (notNeededAgents) => Object.fromEntries(notNeededAgents.map((agent2) => [agent2, { needed: false, why: "the gate round found nothing for it to check" }]));
+
+// ../../scripts/run/rules/miss.mts
+var OUTCOMES = ["ran", "not-needed", "not-run"];
+var MISSES = 2;
+var missed = (outcome, agent2, triage) => outcome === "not-run" || outcome === "not-needed" && isNeeded(triage, agent2) && !leavesToAgent(agent2);
+var afterMisses = (misses) => misses >= MISSES ? "not-run" : "ask";
+
 // ../../scripts/run/answer-contract.mts
 var text = (description) => ({ type: "string", description });
 var summary = text("What was done, in a sentence or two.");
@@ -65,6 +81,8 @@ var SCHEMAS = {
   }, ["round", "green", "moved", "fixable", "notNeeded"]),
   fix: answer({ summary }),
   check: answer({
+    outcome: { type: "string", enum: OUTCOMES, description: "ran: the check ran, and findings and notes are what it found; not-needed: the change gives it nothing to check; not-run: it could not run." },
+    why: text("Why the check was not needed, or did not run; given with either."),
     findings: {
       type: "array",
       description: "What the change breaks; a high or medium finding blocks, a low one is a note.",
@@ -73,9 +91,8 @@ var SCHEMAS = {
         question: text("Only when no fix can answer the finding without changing a decision of the design: the question that decision settles.")
       }, ["severity"])
     },
-    notes: { type: "array", description: "What a reader of the pull request should know, blocking nothing.", items: reported({}, []) },
-    notRun: text("Why the check did not apply to this change, when it did not.")
-  }),
+    notes: { type: "array", description: "What a reader of the pull request should know, blocking nothing.", items: reported({}, []) }
+  }, ["outcome"]),
   recheck: answer({
     answers: {
       type: "array",
@@ -188,14 +205,6 @@ function progressOf(round) {
   return round.fixed;
 }
 
-// ../../scripts/run/rules/triage.mts
-var isNeeded = (triage, agent2) => triage?.[agent2]?.needed !== false;
-function dispatches(node, repos, triage, live = false) {
-  if (node === "live" && !live) return [];
-  return NODE_AGENTS[node].filter((agent2) => isNeeded(triage, agent2)).flatMap((agent2) => (PER_REPOSITORY.includes(agent2) ? repos : [ALL_REPOSITORIES]).map((repo) => ({ agent: agent2, repo })));
-}
-var triageFrom = (notNeededAgents) => Object.fromEntries(notNeededAgents.map((agent2) => [agent2, { needed: false, why: "the gate round found nothing for it to check" }]));
-
 // prompts.mts
 var lines = (...parts) => parts.filter((p) => typeof p === "string").join("\n");
 var list = (items) => items.map((item) => `- ${item}`).join("\n");
@@ -241,13 +250,14 @@ var check = (input, label, node, repo, planned) => node === "live" ? lines(
   header(input, label),
   `Run each live line of the design once, with the Bash tool's longest timeout (600000), and answer only from the JSON each run printed:
 ${list(input.live.map((line) => liveRun(input, line)))}`,
-  "The record reads each run from the file `live.mts` wrote; report no finding of your own, and say in notRun any line that printed no JSON."
+  "The record reads each run from the file `live.mts` wrote; report no finding of your own. Answer outcome ran once every line printed its JSON, or not-run, with why naming each line that printed none."
 ) : lines(
   header(input, label),
   `The ticket and its signed-off design: ${input.paths.brief}.`,
   worktrees(input),
   planned && `The plan it was built to: ${input.paths.plan}.`,
-  `Check the change as the ${node} node, ${repo === "all" ? "across every repository" : `in ${repo} only`}.`
+  `Check the change as the ${node} node, ${repo === "all" ? "across every repository" : `in ${repo} only`}.`,
+  "Answer outcome ran, with what the check found; not-needed, with why, when the change gives it nothing to look at; or not-run, with why, when it could not run."
 );
 var fix = (input, label, node, handed2, notes) => lines(
   header(input, label),
@@ -298,6 +308,7 @@ var Run = class {
   wait = null;
   plan = null;
   kept = [];
+  notRun = [];
   notes = [];
   spent = Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((loop) => [loop, 0]));
   last = Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((loop) => [loop, NO_ROUND]));
@@ -339,11 +350,20 @@ var Run = class {
   moved(loop, moved) {
     this.last = afterMoved(this.last, loop, moved);
   }
-  /** Ask one step: from the first handed answer that stands, else from an agent; none ends the flow. */
-  *ask(line, kind, parts, prompt, phase, stands = () => true) {
+  /**
+   * Ask one step: from the first handed answer that stands, else from an agent; none ends the flow. An answer `misses`
+   * calls a miss is no answer until the misses finish the step, and the answer that finished it is returned.
+   */
+  *ask(line, kind, parts, prompt, phase, stands = () => true, misses = () => false) {
     const label = labelOf(kind, parts);
     const node = nodeOf(kind, parts);
-    const held = (this.answers.get(label) ?? []).find((h) => stands(h.answer));
+    let missedSoFar = 0;
+    let held;
+    for (const h of (this.answers.get(label) ?? []).filter((h2) => stands(h2.answer))) {
+      if (misses(h.answer) && afterMisses(++missedSoFar) === "ask") continue;
+      held = h;
+      break;
+    }
     if (held) {
       this.steps.push({ label, node, at: held.at, after: line.at });
       line.at = Math.max(line.at ?? -1, held.at);
@@ -352,7 +372,7 @@ var Run = class {
     }
     this.asked.push(label);
     const answer2 = yield { ask: { label, kind, prompt: prompt(label), phase } };
-    if (answer2 === null || answer2 === void 0) {
+    if (answer2 === null || answer2 === void 0 || misses(answer2) && afterMisses(missedSoFar + 1) === "ask") {
       this.next.push(label);
       throw new Stopped(`${label} gave no answer`);
     }
@@ -477,6 +497,7 @@ var Run = class {
         const { fixed: _fixed, ...f } = k;
         return { ...f, open: isOpen(k) };
       }),
+      notRun: [...this.notRun],
       notes: [...this.notes],
       rounds: { ...this.spent },
       last: { ...this.last },
@@ -527,7 +548,8 @@ function* gateRounds(r, line) {
 function* checks(r, line, nodes, pass) {
   const dispatched = nodes.flatMap((node) => dispatches(node, r.repos, r.triage, r.liveDue).map((d) => ({ node, ...d })));
   const stands = (node) => (answer2) => node === "prove" ? holds(answer2.content, r.content) || r.wordOn(answer2.content) !== null : node === "live" ? r.input.live.every((l) => r.ranOn(answer2, l.id)) : true;
-  const answers = yield* r.all(line, dispatched.map((d) => (sub) => r.ask(sub, "check", { ...d, pass }, (label) => check(r.input, label, d.node, d.repo, r.plan !== null), "Check", stands(d.node))), "the checks");
+  const misses = (d) => (answer2) => d.node !== "live" && missed(answer2.outcome, d.agent, r.triage);
+  const answers = yield* r.all(line, dispatched.map((d) => (sub) => r.ask(sub, "check", { ...d, pass }, (label) => check(r.input, label, d.node, d.repo, r.plan !== null), "Check", stands(d.node), misses(d))), "the checks");
   const proof = answers[dispatched.findIndex((d) => d.node === "prove")];
   if (proof?.content && !holds(proof.content, r.content)) {
     const word = r.wordOn(proof.content);
@@ -536,7 +558,7 @@ function* checks(r, line, nodes, pass) {
   }
   if (nodes.includes("prove")) r.provedAt = r.moves;
   if (nodes.includes("live")) r.livedAt = r.moves;
-  dispatched.forEach((d, k) => r.raise(d, answers[k]));
+  dispatched.forEach((d, k) => misses(d)(answers[k]) ? r.notRun.push({ node: d.node, agent: d.agent, repo: d.repo, why: answers[k].why ?? "" }) : r.raise(d, answers[k]));
 }
 function* recheck2(r, line, node, round, handed2) {
   const groups = /* @__PURE__ */ new Map();

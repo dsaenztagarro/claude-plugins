@@ -51,6 +51,7 @@ function scripted(gates: { green: boolean; moved: boolean; fixable?: boolean; no
   };
 }
 
+const judgeMisses: Answerer = (label) => (label.parts.agent === 'judge' ? { outcome: 'not-run', why: 'the diff command failed' } : { findings: [] });
 const reviewed: Answerer = (label) => ({ findings: label.parts.agent === 'reviewer' ? [FINDING] : [], notes: [] });
 const stillOpen: Answerer = (_, prompt) => ({ answers: [...prompt.matchAll(/^- (F\d+) \(/gm)].map((m) => ({ id: m[1], status: 'open' })) });
 
@@ -419,6 +420,31 @@ describe('the checks', () => {
     expect(fixer).toHaveLength(1);
     const named = [...fixer[0]!.prompt.matchAll(/^- (F\d+) \(\S+, \S+\) (\S+):/gm)].map((m) => `${m[1]} ${m[2]}`);
     expect(named).toEqual(['F1 a.rb:1', 'F2 a.rb:3']);
+  });
+
+  test('a check that did not run is asked again once, and a second miss finishes its node as not run', async () => {
+    const r = started();
+    const first = await startRun(r, world(r, { check: judgeMisses }), { straight: true });
+    expect(first.result).toMatchObject({ done: false, next: ['check:judge:judge:all:1'] });
+    const again = await startRun(r, world(r, { check: judgeMisses }), { straight: true });
+    expect(labels(again.calls)).toEqual(['check:judge:judge:all:1']);
+    expect(view(r.record).progress.notRun).toEqual([{ node: 'judge', agent: 'judge', repo: 'all', why: 'the diff command failed' }]);
+    expect(state(r.record)).toBe('finished');
+  });
+
+  test('a run with a check that did not run publishes as a draft', async () => {
+    const r = started();
+    await startRun(r, world(r, { check: judgeMisses }), { straight: true });
+    await startRun(r, world(r, { check: judgeMisses }), { straight: true });
+    expect(publicationOf(r.record, { api: contentOf(r.worktree) }).publish).toBe('draft');
+    expect(stillOpenText(r.record)).toContain('- judge: judge did not run: the diff command failed');
+  });
+
+  test('a not-needed the gate round\'s triage contradicts is a miss, and one the agent has the say on stands', async () => {
+    const r = started();
+    const notNeeded: Answerer = (label) => (['security', 'rules'].includes(label.parts.agent!) ? { outcome: 'not-needed', why: 'nothing to check' } : { findings: [] });
+    const first = await startRun(r, world(r, { check: notNeeded }), { straight: true });
+    expect(first.result).toMatchObject({ done: false, next: ['check:review:security:all:1'] });
   });
 
   test('a proof answered on other content than the gate last ran on does not stand, and is asked again', async () => {

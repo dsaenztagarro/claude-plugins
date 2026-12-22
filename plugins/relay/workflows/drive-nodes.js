@@ -19,6 +19,9 @@ let __result;
 var PLUGIN = "relay";
 var SEVERITIES = ["high", "medium", "low"];
 
+// ../../scripts/run/rules/miss.mts
+var OUTCOMES = ["ran", "not-needed", "not-run"];
+
 // ../../scripts/run/answer-contract.mts
 var text = (description) => ({ type: "string", description });
 var summary = text("What was done, in a sentence or two.");
@@ -51,6 +54,8 @@ var SCHEMAS = {
   }, ["round", "green", "moved", "fixable", "notNeeded"]),
   fix: answer({ summary }),
   check: answer({
+    outcome: { type: "string", enum: OUTCOMES, description: "ran: the check ran, and findings and notes are what it found; not-needed: the change gives it nothing to check; not-run: it could not run." },
+    why: text("Why the check was not needed, or did not run; given with either."),
     findings: {
       type: "array",
       description: "What the change breaks; a high or medium finding blocks, a low one is a note.",
@@ -59,9 +64,8 @@ var SCHEMAS = {
         question: text("Only when no fix can answer the finding without changing a decision of the design: the question that decision settles.")
       }, ["severity"])
     },
-    notes: { type: "array", description: "What a reader of the pull request should know, blocking nothing.", items: reported({}, []) },
-    notRun: text("Why the check did not apply to this change, when it did not.")
-  }),
+    notes: { type: "array", description: "What a reader of the pull request should know, blocking nothing.", items: reported({}, []) }
+  }, ["outcome"]),
   recheck: answer({
     answers: {
       type: "array",

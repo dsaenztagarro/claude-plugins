@@ -22,7 +22,7 @@ test('the contract is plain JSON a workflow can hand an agent as its schema', ()
 
 test('an answer that breaks its shape is told where, in words', () => {
   const check = SCHEMAS.check;
-  const envelope = { label: 'check:judge:judge:all', launch: 'a1' };
+  const envelope = { label: 'check:judge:judge:all', launch: 'a1', outcome: 'ran' };
   expect(conforms(check, { ...envelope, findings: [] })).toBeNull();
   expect(conforms(check, { ...envelope, findings: {} })).toBe('findings is not a list');
   expect(conforms(check, { ...envelope, findings: [{ severity: 'low', where: 'a.rb:1' }] })).toBe('findings[0].what is missing');

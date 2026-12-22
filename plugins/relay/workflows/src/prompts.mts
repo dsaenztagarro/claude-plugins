@@ -59,13 +59,14 @@ const liveRun = (input: Input, line: { id: string; title: string }) =>
 export const check = (input: Input, label: string, node: string, repo: string, planned: boolean) => node === 'live' ? lines(
   header(input, label),
   `Run each live line of the design once, with the Bash tool's longest timeout (600000), and answer only from the JSON each run printed:\n${list(input.live.map((line) => liveRun(input, line)))}`,
-  'The record reads each run from the file `live.mts` wrote; report no finding of your own, and say in notRun any line that printed no JSON.',
+  'The record reads each run from the file `live.mts` wrote; report no finding of your own. Answer outcome ran once every line printed its JSON, or not-run, with why naming each line that printed none.',
 ) : lines(
   header(input, label),
   `The ticket and its signed-off design: ${input.paths.brief}.`,
   worktrees(input),
   planned && `The plan it was built to: ${input.paths.plan}.`,
   `Check the change as the ${node} node, ${repo === 'all' ? 'across every repository' : `in ${repo} only`}.`,
+  'Answer outcome ran, with what the check found; not-needed, with why, when the change gives it nothing to look at; or not-run, with why, when it could not run.',
 );
 
 export const fix = (input: Input, label: string, node: string, handed: readonly Handed[], notes: string[]) => lines(

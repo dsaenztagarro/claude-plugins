@@ -6,6 +6,7 @@
 // allowed to give would be refused, or one it was not, taken.
 import { SEVERITIES } from './model.mts';
 import { type LabelKind } from './labels.mts';
+import { OUTCOMES } from './rules/miss.mts';
 
 /** The part of JSON Schema the contract uses, and all that `conforms` checks. */
 export type Schema =
@@ -50,6 +51,8 @@ export const SCHEMAS: Record<LabelKind, Schema> = {
   }, ['round', 'green', 'moved', 'fixable', 'notNeeded']),
   fix: answer({ summary }),
   check: answer({
+    outcome: { type: 'string', enum: OUTCOMES, description: 'ran: the check ran, and findings and notes are what it found; not-needed: the change gives it nothing to check; not-run: it could not run.' },
+    why: text('Why the check was not needed, or did not run; given with either.'),
     findings: {
       type: 'array',
       description: 'What the change breaks; a high or medium finding blocks, a low one is a note.',
@@ -59,8 +62,7 @@ export const SCHEMAS: Record<LabelKind, Schema> = {
       }, ['severity']),
     },
     notes: { type: 'array', description: 'What a reader of the pull request should know, blocking nothing.', items: reported({}, []) },
-    notRun: text('Why the check did not apply to this change, when it did not.'),
-  }),
+  }, ['outcome']),
   recheck: answer({
     answers: {
       type: 'array',

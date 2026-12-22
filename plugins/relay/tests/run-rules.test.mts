@@ -1,7 +1,7 @@
 // The run's rules, each stated by its tests, one block per module of
 // scripts/run/rules/: when a loop gets a fix round, what is red on the change,
-// what blocks the work, which checks are needed, when the proof is taken again,
-// where a run waits for an answer and how the run publishes. Each rule is a
+// what blocks the work, which checks are needed, whether a check's answer
+// stands, when the proof is taken again, where a run waits for an answer and how the run publishes. Each rule is a
 // pure function of its facts, so its test needs no run; the flow meeting them
 // over a whole run is stated in record.test.mts and workflow.test.mts.
 //
@@ -16,6 +16,7 @@ import { describe, expect, test } from 'vitest';
 import { asks, blocking, fixable } from '../scripts/run/rules/blocking.mts';
 import { neededFor, dispatches, isNeeded, kindOf, triageOf } from '../scripts/run/rules/triage.mts';
 import { waits, type WaitFacts } from '../scripts/run/rules/checkpoint.mts';
+import { afterMisses, missed } from '../scripts/run/rules/miss.mts';
 import { holds } from '../scripts/run/rules/proof.mts';
 import { publication } from '../scripts/run/rules/publication.mts';
 import { redOnChange, sideOf } from '../scripts/run/rules/fault.mts';
@@ -203,6 +204,21 @@ describe('publication.mts', () => {
   });
 });
 
+describe('miss.mts', () => {
+  test('a check that did not run is a miss, and so is a not-needed its triage contradicts unless the agent has the say', () => {
+    const triage = neededFor(new Set(['source']));
+    expect(missed('not-run', 'judge', triage)).toBe(true);
+    expect(missed('not-needed', 'security', triage)).toBe(true);
+    expect(missed('not-needed', 'security', neededFor(new Set(['docs'])))).toBe(false);
+    expect(missed('not-needed', 'rules', triage)).toBe(false);
+    expect(missed('ran', 'judge', triage)).toBe(false);
+  });
+
+  test('a first miss asks the check again, and a second finishes it as not run', () => {
+    expect([1, 2].map(afterMisses)).toEqual(['ask', 'not-run']);
+  });
+});
+
 describe('each rule has one module', () => {
   const plugin = path.resolve(import.meta.dirname, '..');
   const sources = ['scripts', path.join('workflows', 'src')].flatMap((dir) => fs.readdirSync(path.join(plugin, dir), { recursive: true, encoding: 'utf-8' })
@@ -216,6 +232,10 @@ describe('each rule has one module', () => {
 
   test('only the blocking rule names the severities a fixer takes, or whether a question waits for a decision', () => {
     expect(outside('blocking.mts', /\[\s*'high',\s*'medium'\s*\]|\.question\s*!==\s*undefined/)).toEqual([]);
+  });
+
+  test('only the miss rule reads what a check answered of itself', () => {
+    expect(outside('miss.mts', /\.outcome\s*[!=]==|'not-(?:run|needed)'/)).toEqual([]);
   });
 
   test('only the triage rule reads whether an agent is needed', () => {

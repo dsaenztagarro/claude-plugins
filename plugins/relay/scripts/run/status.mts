@@ -35,6 +35,7 @@ export function status(record: RunRecord): string {
     ...v.unchanged.map((repo) => `No change in ${repo}.`),
     `Fix rounds: ${rounds}.`,
     ...(stopped.length ? [`Stopped with something open: ${stopped.join('; ')}.`] : []),
+    ...(v.progress.notRun.length ? [`Not run: ${v.progress.notRun.map((n) => `${n.node} ${n.agent}`).join(', ')}.`] : []),
     ...(v.proofHalt ? [`The proof was not taken again: the prover moved the content ${v.proofHalt.times} times.`] : []),
     `Findings: ${v.findings.length} raised: ${['fixed', 'dismissed', 'open'].map((w) => `${count(w)} ${w}`).join(', ')}.`,
   ].join('\n');
