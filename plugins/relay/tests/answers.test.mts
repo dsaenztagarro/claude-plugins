@@ -6,13 +6,10 @@
 // has its kind's shape, a fix counts only when content moved, and a gate
 // round is the gate's own file. Without it, a run's evidence is whatever a
 // model says.
-import fs from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { round } from '../scripts/gate.mts';
 import { findings, fixable, notes, open } from '../scripts/run/findings.mts';
-import { gate } from '../scripts/run/lifecycle.mts';
 import { labelOf } from '../scripts/run/labels.mts';
-import { roundFile } from '../scripts/run/record.mts';
 import { view } from '../scripts/run/view.mts';
 import { FINDING, PLAN, answer, built, git, implemented, launched, planned, run, write, type Reported, type Run } from './run-fixture.mts';
 
@@ -100,7 +97,7 @@ describe('an answer', () => {
     answer(r, l, labelOf('gate', { round: 1 }), 'gate', { green: g.green, moved: g.moved, fixable: false, notNeeded: [] });
     for (const [node, agent, repo] of [['review', 'reviewer', 'api'], ['review', 'rules', 'all'], ['judge', 'judge', 'all'], ['prove', 'prover', 'all']]) answer(r, l, check(node!, agent!, repo!), agent!, { findings: [] });
     expect(view(r.record).progress.next).toEqual([check('review', 'security', 'all')]);
-    answer(r, l, check('review', 'security', 'all'), 'security', { findings: [], notRun: 'no trust boundary changed' });
+    answer(r, l, check('review', 'security', 'all'), 'security', { findings: [] });
     expect(view(r.record).progress.done).toBe(true);
   });
 });
@@ -120,20 +117,16 @@ describe('what the record takes from itself', () => {
     expect(open(r.record)).toEqual([]);
   });
 
-  test('a gate round\'s result is the gate\'s file, never the gate agent\'s answer', () => {
+  test('a launch is handed a gate round as its file holds it, whatever the gate\'s agent answered', () => {
     const r = run({ straight: true }, { broken: '' });
-    planned(r);
-    built(r);
-    expect(gate(r.record)).toMatchObject({ round: 1, green: false });
-
-    const none = run({ straight: true });
-    planned(none);
-    const launch = launched(none);
-    implemented(none, launch);
-    answer(none, launch, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: true, fixable: false, notNeeded: [] });
-    expect(fs.existsSync(roundFile(none.record.folder, 1))).toBe(false);
-    expect(refused(none)).toEqual(['gate:1: names round 0, which the record does not hold']);
-    expect(view(none.record).progress.next).toEqual(['gate:1']);
+    const l = planned(r);
+    implemented(r, l);
+    write(r.worktree, { 'a.rb': 'total = 2\n' });
+    const g = round(r.record);
+    answer(r, l, labelOf('gate', { round: 1 }), 'gate', { green: true, moved: false, fixable: true, notNeeded: ['security', 'judge'] });
+    const handed = launched(r).handed.find((h: { label?: string }) => h.label === 'gate:1');
+    expect(handed.answer).toEqual({ round: 1, green: false, moved: true, fixable: false, notNeeded: [], contents: g.contents });
+    expect(view(r.record).progress.next).toEqual(expect.arrayContaining([check('review', 'security', 'all'), check('judge', 'judge', 'all')]));
   });
 });
 

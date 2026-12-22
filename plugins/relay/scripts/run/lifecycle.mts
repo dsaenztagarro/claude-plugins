@@ -128,7 +128,7 @@ export function args(record: RunRecord, scripts: string, straight = false): Reco
 /** What the flow steers by in an answer, and no more: the workflow is handed it in its arguments. */
 function projected(h: Handed): Handed {
   if (!('label' in h)) return h;
-  const { notes: _notes, notRun: _notRun, why: _why, summary, ...rest } = h.answer;
+  const { notes: _notes, why: _why, summary, ...rest } = h.answer;
   return { label: h.label, answer: h.label.startsWith('plan:') ? { ...rest, summary } : rest };
 }
 
@@ -143,7 +143,7 @@ export function publicationOf(record: RunRecord, contents: Record<string, string
   const v = view(record);
   const gate = v.latest && { onContent: gateOnContent(record, contents), green: v.latest.green, redOnChange: v.redOnChange };
   const live = { red: v.live.red.length + v.live.environment.length > 0, mayFix: v.nodesToFix.includes('live') };
-  return publication(gate, v.roundFacts(GATE_LOOP), v.terms.rounds, live, v.proofHalt === null);
+  return publication(gate, v.roundFacts(GATE_LOOP), v.terms.rounds, live, v.proofHalt === null && v.progress.notRun.length === 0);
 }
 
 /** Why a worktree of the run may not be published yet, or null. */

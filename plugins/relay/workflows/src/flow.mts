@@ -11,8 +11,9 @@
 //   implement  one test-author, then one implementer, each across every
 //              worktree of the run, reading the plan's text
 //   gate       a round on the change, then the gate's fix rounds
-//   checks     every needed checking agent at once; then the findings
-//              checkpoint
+//   checks     every needed checking agent at once, a check that missed
+//              asked again until the miss rule finishes it as not run; then
+//              the findings checkpoint
 //   fix        the gate's fix rounds, each node's with its recheck, the
 //              gate's again for what they left red; then the proof and the
 //              live lines taken again when a round moved the content since
@@ -29,6 +30,7 @@ import { labelOf, readFromFile, type LabelKind } from '../../scripts/run/labels.
 import { CHECK_NODES, MAX_NOTES, NODE_RECHECKER, isCheckNode, type CheckNode, type Checkpoint } from '../../scripts/run/model.mts';
 import { asks, blocking, fixable } from '../../scripts/run/rules/blocking.mts';
 import { waits } from '../../scripts/run/rules/checkpoint.mts';
+import { afterMisses, missed, type Outcome } from '../../scripts/run/rules/miss.mts';
 import { holds } from '../../scripts/run/rules/proof.mts';
 import { GATE_LOOP, NO_ROUND, afterMoved, gateMayFix, nodeMayFix, progressOf, proofMayRepeat, type LastRound, type RoundFacts } from '../../scripts/run/rules/rounds.mts';
 import { dispatches, triageFrom, type Triage } from '../../scripts/run/rules/triage.mts';
@@ -50,6 +52,9 @@ export interface Finding {
   line?: string;
 }
 
+/** A check finished as not run, its second miss: the run publishes as a draft with it under Still open. */
+export interface NotRun { node: string; agent: string; repo: string; why: string }
+
 /** A step the flow took: its label, the node it belongs to, where in the record its answer is, and the answer before it on its line. */
 export interface Step { label: string; node: string; at: number | null; after: number | null }
 
@@ -63,6 +68,7 @@ export interface Progress {
   wait: { checkpoint: Checkpoint } | null;
   plan: Plan | null;
   findings: Finding[];
+  notRun: NotRun[];
   /** The low findings and the notes, for the pull request's Notes. */
   notes: { node: string; where: string; what: string }[];
   rounds: Record<string, number>;
@@ -107,6 +113,7 @@ class Run {
   wait: Progress['wait'] = null;
   plan: Plan | null = null;
   readonly kept: Kept[] = [];
+  readonly notRun: NotRun[] = [];
   readonly notes: Progress['notes'] = [];
   readonly spent: Record<string, number> = Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((loop) => [loop, 0]));
   last: Record<string, LastRound> = Object.fromEntries([GATE_LOOP, ...CHECK_NODES].map((loop) => [loop, NO_ROUND]));
@@ -154,11 +161,20 @@ class Run {
     this.last = afterMoved(this.last, loop, moved);
   }
 
-  /** Ask one step: from the first handed answer that stands, else from an agent; none ends the flow. */
-  *ask(line: Line, kind: LabelKind, parts: Record<string, string | number>, prompt: (label: string) => string, phase: string, stands: (answer: Record<string, any>) => boolean = () => true): Flow<any> {
+  /**
+   * Ask one step: from the first handed answer that stands, else from an agent; none ends the flow. An answer `misses`
+   * calls a miss is no answer until the misses finish the step, and the answer that finished it is returned.
+   */
+  *ask(line: Line, kind: LabelKind, parts: Record<string, string | number>, prompt: (label: string) => string, phase: string, stands: (answer: Record<string, any>) => boolean = () => true, misses: (answer: Record<string, any>) => boolean = () => false): Flow<any> {
     const label = labelOf(kind, parts);
     const node = nodeOf(kind, parts);
-    const held = (this.answers.get(label) ?? []).find((h) => stands(h.answer));
+    let missedSoFar = 0;
+    let held: { answer: Record<string, any>; at: number } | undefined;
+    for (const h of (this.answers.get(label) ?? []).filter((h) => stands(h.answer))) {
+      if (misses(h.answer) && afterMisses(++missedSoFar) === 'ask') continue;
+      held = h;
+      break;
+    }
     if (held) {
       this.steps.push({ label, node, at: held.at, after: line.at });
       line.at = Math.max(line.at ?? -1, held.at);
@@ -167,7 +183,7 @@ class Run {
     }
     this.asked.push(label);
     const answer = yield { ask: { label, kind, prompt: prompt(label), phase } };
-    if (answer === null || answer === undefined) {
+    if (answer === null || answer === undefined || (misses(answer) && afterMisses(missedSoFar + 1) === 'ask')) {
       this.next.push(label);
       throw new Stopped(`${label} gave no answer`);
     }
@@ -309,6 +325,7 @@ class Run {
         const { fixed: _fixed, ...f } = k;
         return { ...f, open: isOpen(k) };
       }),
+      notRun: [...this.notRun],
       notes: [...this.notes], rounds: { ...this.spent }, last: { ...this.last }, redOnChange: this.redOnChange,
       steps: [...this.steps], asked: [...this.asked], read: [...this.read], proofHalt: this.proofHalt, developerNotes,
     };
@@ -370,8 +387,10 @@ function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number):
   // A live check stands only once every line has a run on the content the gate last ran on before it.
   const stands = (node: CheckNode) => (answer: Record<string, any>) => (node === 'prove' ? holds(answer.content, r.content) || r.wordOn(answer.content) !== null
     : node === 'live' ? r.input.live.every((l) => r.ranOn(answer, l.id)) : true);
+  // A live check is what the record's own runs show, so only another check's answer can miss.
+  const misses = (d: { node: CheckNode; agent: string }) => (answer: Record<string, any>) => d.node !== 'live' && missed(answer.outcome as Outcome, d.agent, r.triage);
   const answers = yield* r.all(line, dispatched.map((d) => (sub: Line) =>
-    r.ask(sub, 'check', { ...d, pass }, (label) => brief.check(r.input, label, d.node, d.repo, r.plan !== null), 'Check', stands(d.node))), 'the checks');
+    r.ask(sub, 'check', { ...d, pass }, (label) => brief.check(r.input, label, d.node, d.repo, r.plan !== null), 'Check', stands(d.node), misses(d))), 'the checks');
   const proof = answers[dispatched.findIndex((d) => d.node === 'prove')];
   if (proof?.content && !holds(proof.content, r.content)) {
     const word = r.wordOn(proof.content)!;
@@ -380,7 +399,7 @@ function* checks(r: Run, line: Line, nodes: readonly CheckNode[], pass: number):
   }
   if (nodes.includes('prove')) r.provedAt = r.moves;
   if (nodes.includes('live')) r.livedAt = r.moves;
-  dispatched.forEach((d, k) => r.raise(d, answers[k]!));
+  dispatched.forEach((d, k) => (misses(d)(answers[k]!) ? r.notRun.push({ node: d.node, agent: d.agent, repo: d.repo, why: answers[k]!.why ?? '' }) : r.raise(d, answers[k]!)));
 }
 
 /** Each finding answered again by its rechecker, by id; the ids that stand fixed, which a live line's recorded run alone answers. */

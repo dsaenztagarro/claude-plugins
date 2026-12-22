@@ -40,11 +40,13 @@ export function runtime(answerer: Answerer, r: Run | null = null) {
       calls.push({ label: options.label, prompt, options });
       timeline.push(`start ${options.label}`);
       await tick();
-      const out = answerer(parseLabel(options.label)!, prompt);
+      const label = parseLabel(options.label)!;
+      const out = answerer(label, prompt);
       timeline.push(`end ${options.label}`);
       if (out === null) return null;
       const launch = (options.schema as any).properties.launch.const;
-      const answer = { ...out, label: options.label, launch };
+      // A check the test's script gives no outcome ran.
+      const answer = { ...(label?.kind === 'check' ? { outcome: 'ran' } : {}), ...out, label: options.label, launch };
       if (r) {
         hook(r, {
           hook_event_name: 'PostToolUse', tool_name: 'StructuredOutput', agent_id: `agent-${calls.length}`,
