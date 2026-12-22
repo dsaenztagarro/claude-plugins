@@ -5,7 +5,7 @@
 // branch only through the merge rule (drive-merge.mts).
 import { design, doneWhen, repositories, type Ports } from '../resolver.mts';
 import type { Tracker } from '../ports.mts';
-import { driveView, type DriveView, type EpicView, type Signals, type TicketView, type WriteView } from './drive-view.mts';
+import { driveView, type DriveView, type EpicView, type Signals, type SyncedEpic, type TicketView, type WriteView } from './drive-view.mts';
 import { type Gh } from './forge-write.mts';
 import { defaultBranch, pushTo, remoteTip, revParse } from './git.mts';
 import { Refused, approveLive } from './lifecycle.mts';
@@ -196,7 +196,7 @@ export async function sync(drive: DriveRecord, ports: Ports): Promise<{ epics: n
   const groups = nested
     ? kids.map((k, i) => ({ id: k.id, title: k.title, state: k.state, body: k.body, tickets: grand[i]! }))
     : [{ id: drive.roadmap, title: drive.roadmap, state: 'open' as const, body: (await tracker.lookup(drive.roadmap))?.body ?? '', tickets: kids }];
-  const epics = await guarded(drive, () => Promise.all(groups.map(async (g) => {
+  const epics: SyncedEpic[] = await guarded(drive, () => Promise.all(groups.map(async (g) => {
     const writers = writersOf(trackerOf(g.id, ports));
     const above = g.tickets.some((t) => t.state === 'open') ? await writers(g.id, g.body) : null;
     return {
@@ -274,10 +274,10 @@ export async function run(drive: DriveRecord, id: string, deps: Deps): Promise<s
   const v = driveView(drive);
   const step = nextStep(v);
   const again = step.do === 'build' && step.ticket.id === id && step.ticket.runKey !== null && drive.run(step.ticket.runKey) === null;
-  if (!again && !(step.do === 'run' && step.ticket.id === id)) {
+  if (!(step.do === 'build' || step.do === 'run') || (!again && !(step.do === 'run' && step.ticket.id === id))) {
     throw new Refused(step.do === 'stop' ? `${id} may not start: ${step.why}` : `${id} is not what the drive is at: ${next(v)}`);
   }
-  const ticket = (step as { ticket: TicketView }).ticket;
+  const { ticket } = step;
   const epic = v.epics.find((e) => e.id === ticket.epic)!;
   const tracker = trackerOf(id, deps.ports);
   const body = await liveBody(drive, id, deps);

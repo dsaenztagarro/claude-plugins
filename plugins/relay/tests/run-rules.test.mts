@@ -20,7 +20,8 @@ import { afterMisses, missed } from '../scripts/run/rules/miss.mts';
 import { holds } from '../scripts/run/rules/proof.mts';
 import { publication } from '../scripts/run/rules/publication.mts';
 import { redOnChange, sideOf } from '../scripts/run/rules/fault.mts';
-import { afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type RoundFacts } from '../scripts/run/rules/rounds.mts';
+import { GATE_LOOP, afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type RoundFacts } from '../scripts/run/rules/rounds.mts';
+import { LABEL_PARTS } from '../scripts/run/labels.mts';
 
 const facts = (over: Partial<RoundFacts> = {}): RoundFacts => ({ spent: 0, moved: null, progress: null, ...over });
 
@@ -321,15 +322,33 @@ describe('each rule has one module', () => {
   test('a gate round is read by the number its answer names, or by the content it ran on, never by its place among the answers', () => {
     const readers = [path.join('scripts', 'run', 'view.mts'), path.join('workflows', 'src', 'flow.mts')];
     expect(readers.filter((file) => /\bclaimed\b|\broundBefore\b|\b(?:round|r|o)\.at\s*[<>]|\bin h\b[^\n]*\bround\b/.test(read(file)))).toEqual([]);
-    expect(read(path.join('scripts', 'run', 'view.mts'))).toMatch(/round\.round === e\.output\.round/);
+    expect(read(path.join('scripts', 'run', 'view.mts'))).toMatch(/round\.round === answer\.round/);
   });
 
   test('no file but the workflow\'s flow states the order of a run', () => {
     const flow = path.join('workflows', 'src', 'flow.mts');
-    // A step is asked only where its label is built, and a run's stages are named in sequence only there.
-    const asking = sources.filter((file) => file !== flow && file !== path.join('scripts', 'run', 'labels.mts') && /\blabelOf\(/.test(read(file)));
-    const sequencing = sources.filter((file) => file !== flow && /\[[^\]]*'plan'[^\]]*'implement'|\[[^\]]*'implement'[^\]]*'verify'|\b(?:LEGS|ORDER)\s*=/.test(read(file)));
-    expect([asking, sequencing]).toEqual([[], []]);
+    const grammar = path.join('scripts', 'run', 'labels.mts');
+    // The names of a run's steps and stages: its labels' kinds, and the gate's loop.
+    const stages = [...Object.keys(LABEL_PARTS), GATE_LOOP];
+    const code = (file: string) => read(file).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+    /** Every list literal of a source, nested ones included, as its text. */
+    const lists = (text: string) => [...text.matchAll(/\[/g)].map(({ index }) => {
+      let depth = 0;
+      for (let at = index; at < text.length; at++) {
+        depth += text[at] === '[' ? 1 : text[at] === ']' ? -1 : 0;
+        if (depth === 0) return text.slice(index, at + 1);
+      }
+      return text.slice(index);
+    });
+    const named = (list: string) => new Set([...list.matchAll(/['"`]([\w-]+)['"`]/g)].map((m) => m[1]!).filter((word) => stages.includes(word)));
+    // A step is asked only where its label is built: a label built anywhere else, by the grammar or by hand, names a step to ask.
+    const asking = sources.filter((file) => file !== flow && file !== grammar
+      && (/\blabelOf\(/.test(code(file)) || new RegExp(`['"\`](?:${stages.join('|')}):`).test(code(file))));
+    // A list naming two or more of a run's stages is a sequence of them, as a run's legs and what remained of each were; a repository's gate steps are its own.
+    const sequencing = sources.filter((file) => file !== flow && !file.startsWith(path.join('scripts', 'gate', '')) && lists(code(file)).some((list) => named(list).size >= 2));
+    // A leg was a stretch of the order kept beside the flow.
+    const legs = sources.filter((file) => /\blegs?\b|\bLEGS?\b/i.test(code(file)));
+    expect({ asking, sequencing, legs }).toEqual({ asking: [], sequencing: [], legs: [] });
     expect(read(flow)).toMatch(/\bfunction\* order\(/);
   });
 });

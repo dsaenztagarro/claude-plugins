@@ -22,11 +22,12 @@ import { liveDigest } from '../scripts/run/rules/live.mts';
 import { view } from '../scripts/run/view.mts';
 import { FINDING, built as buildLeg, planned as planLeg, run } from './run-fixture.mts';
 import { DESIGNED, ROADMAP, audited, call, drive, fakeGh, scene, type Spec } from './drive-fixture.mts';
+import type { DriveBody } from '../scripts/run/drive-contract.mts';
 
 const [E1, A, B, DECISIONS] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#9'];
 const SESSION = 'session-d';
 
-const DESIGN = {
+const DESIGN: DriveBody<'design'> = {
   kind: 'story', decisions: ['reuse the cart total, as the module does'], repositories: ['acme/api'], acceptance: ['an empty cart totals zero'], cause: '',
   live: [{ title: 'the total', role: 'staging', environment: 'shared', access: 'read', run: ['echo ok'], exit: 0, stdout: 'ok' }],
   open: [] as { question: string; paths: string[]; theme: string }[],

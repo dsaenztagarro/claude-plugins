@@ -17,33 +17,42 @@ let __result;
 
 // ../../scripts/run/model.mts
 var PLUGIN = "relay";
+var MAX_NOTES = 3;
 var SEVERITIES = ["high", "medium", "low"];
 
 // ../../scripts/run/rules/miss.mts
 var OUTCOMES = ["ran", "not-needed", "not-run"];
 
 // ../../scripts/run/answer-contract.mts
+var SENTENCE = 400;
 var text = (description) => ({ type: "string", description });
-var summary = text("What was done, in a sentence or two.");
-var answer = (properties = {}, required = []) => ({
+var sentence = (description) => ({ type: "string", description, maxLength: SENTENCE });
+var summary = sentence("What was done, in a sentence or two.");
+var answer = (properties, required) => ({
   type: "object",
   properties: { label: text("The label this answer was asked for, verbatim."), launch: text("The launch id this answer was asked for, verbatim."), ...properties },
   required: ["label", "launch", ...required]
 });
 var reported = (properties, required) => ({
   type: "object",
-  properties: { where: text("The file and line, as path:line."), what: text("What is wrong, and what a user meets because of it."), ...properties },
+  properties: { where: text("The file and line, as path:line."), what: sentence("What is wrong, and what a user meets because of it."), ...properties },
   required: ["where", "what", ...required]
 });
 var plan = answer({
-  summary: text("The plan in a sentence or two, for the developer at the plan checkpoint."),
+  summary: sentence("The plan in a sentence or two, for the developer at the plan checkpoint."),
   text: text("The plan the test-author and then the implementer read, as Markdown: what each writes, in which repositories and modules."),
-  why: text("What changed since the last plan, when this replans.")
+  why: sentence("What changed since the last plan, when this replans.")
 }, ["summary", "text"]);
+var recheck = (id) => answer({
+  answers: {
+    type: "array",
+    items: { type: "object", properties: { id, status: { type: "string", enum: ["fixed", "open"] } }, required: ["id", "status"] }
+  }
+}, ["answers"]);
 var SCHEMAS = {
   plan,
-  test: answer({ summary }),
-  implement: answer({ summary }),
+  test: answer({ summary }, []),
+  implement: answer({ summary }, []),
   gate: answer({
     summary,
     round: { type: "integer", description: "The round the gate printed: the record reads its result from the gate's own file." },
@@ -52,30 +61,21 @@ var SCHEMAS = {
     fixable: { type: "boolean", description: "Whether a step of the round is red on the change and green on its base: one a fixer can mend." },
     notNeeded: { type: "array", items: { type: "string" }, description: "The checking agents the round printed as not needed for the change." }
   }, ["round", "green", "moved", "fixable", "notNeeded"]),
-  fix: answer({ summary }),
+  fix: answer({ summary }, []),
   check: answer({
     outcome: { type: "string", enum: OUTCOMES, description: "ran: the check ran, and findings and notes are what it found; not-needed: the change gives it nothing to check; not-run: it could not run." },
-    why: text("Why the check was not needed, or did not run; given with either."),
+    why: sentence("Why the check was not needed, or did not run; given with either."),
     findings: {
       type: "array",
       description: "What the change breaks; a high or medium finding blocks, a low one is a note.",
       items: reported({
         severity: { type: "string", enum: SEVERITIES },
-        question: text("Only when no fix can answer the finding without changing a decision of the design: the question that decision settles.")
+        question: sentence("Only when no fix can answer the finding without changing a decision of the design: the question that decision settles.")
       }, ["severity"])
     },
-    notes: { type: "array", description: "What a reader of the pull request should know, blocking nothing.", items: reported({}, []) }
+    notes: { type: "array", maxItems: MAX_NOTES, description: "What a reader of the pull request should know, blocking nothing.", items: reported({}, []) }
   }, ["outcome"]),
-  recheck: answer({
-    answers: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: { id: text("The finding's id."), status: { type: "string", enum: ["fixed", "open"] } },
-        required: ["id", "status"]
-      }
-    }
-  }, ["answers"])
+  recheck: recheck(text("The finding's id."))
 };
 
 // ../../scripts/run/drive-contract.mts
@@ -92,7 +92,7 @@ function parseDriveLabel(label) {
 }
 var driveAgentOf = (label) => `${PLUGIN}:${DRIVE_AGENT[label.kind]}`;
 var list = (description) => ({ type: "array", description, items: { type: "string" } });
-var point = (extra = {}, required = []) => ({
+var point = (extra, required) => ({
   type: "object",
   properties: {
     question: text("The question only a decision can settle."),
@@ -144,7 +144,7 @@ var DRIVE_SCHEMAS = {
     acceptance: { type: "array", minItems: 1, description: "One line per behaviour the change must show, each provable by a test or a command.", items: { type: "string" } },
     cause: text("A bug's cause and the failing test, by file and name; empty for a story."),
     live: { type: "array", description: "Checks a command can run against a declared target; a check with no oracle is an open point instead.", items: live },
-    open: { type: "array", description: "What the ticket leaves open that only a decision settles.", items: point() }
+    open: { type: "array", description: "What the ticket leaves open that only a decision settles.", items: point({}, []) }
   }, ["kind", "decisions", "repositories", "acceptance", "live", "open"]),
   clarify: answer({
     points: {
@@ -290,8 +290,7 @@ async function conduct(flow2, rt, options) {
 
 // start.mts
 function pinned(schema, label, launch) {
-  const s = schema;
-  return { ...s, properties: { ...s.properties, label: { type: "string", const: label }, launch: { type: "string", const: launch } } };
+  return { ...schema, properties: { ...schema.properties, label: { type: "string", const: label }, launch: { type: "string", const: launch } } };
 }
 
 // drive-flow.mts
@@ -334,7 +333,7 @@ async function startDrive(raw, rt) {
     label: ask.label,
     phase: ask.phase,
     agentType: driveAgentOf(parseDriveLabel(ask.label)),
-    schema: pinned(DRIVE_SCHEMAS[ask.kind], ask.label, args2.launch)
+    schema: pinned(DRIVE_SCHEMAS[parseDriveLabel(ask.label).kind], ask.label, args2.launch)
   }));
   if (!result.done) rt.log(`stopped: ${result.next.join(" ")} gave no answer`);
   return result;

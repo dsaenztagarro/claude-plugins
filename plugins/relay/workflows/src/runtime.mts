@@ -15,17 +15,17 @@ export interface AgentOptions {
 
 export interface Runtime {
   /** The agent's answer, in the schema's shape; null when it was skipped or died. */
-  agent(prompt: string, options: AgentOptions): Promise<any>;
+  agent(prompt: string, options: AgentOptions): Promise<unknown>;
   /** Every thunk at once; one that throws gives null. */
   parallel<T>(thunks: (() => Promise<T>)[]): Promise<(T | null)[]>;
   log(message: string): void;
 }
 
-/** A step the flow asks an agent for: its label and kind, the brief, and the phase it shows under. */
-export interface Ask { label: string; kind: string; prompt: string; phase: string }
+/** A step the flow asks an agent for: its label and kind, the brief, the phase it shows under, and for a recheck the ids of the findings it is handed. */
+export interface Ask { label: string; kind: string; prompt: string; phase: string; ids?: readonly string[] }
 
 export type Yielded = { ask: Ask } | { all: Flow<unknown>[] };
-export type Flow<T> = Generator<Yielded, T, any>;
+export type Flow<T> = Generator<Yielded, T, unknown>;
 
 /** A step that answers nothing: the flow ends there, since every later step reads its answer. */
 export class Stopped extends Error {}
