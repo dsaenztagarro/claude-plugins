@@ -1,10 +1,12 @@
 ---
 name: plan
-description: "Publish a confirmed plan to the issue tracker (GitHub Issues or Jira) as a marked section of the epic, with the tickets it calls for. Use right after a plan is approved, or when asked to save, publish or update a plan or epic."
+description: "Publishes a confirmed plan to the issue tracker (GitHub Issues or Jira) as a marked section of the epic, with the tickets it calls for. Use right after a plan is approved, or when asked to save, publish or update a plan or epic."
 argument-hint: "[#N | <folder>#N | owner/repo#N | URL | PROJ-123]"
 ---
 
 # Publish a plan to the tracker
+
+Item: `$ARGUMENTS`
 
 The tracker is the only place a plan lives.
 A plan file on disk becomes a second record: its status table drifts the first time someone closes an issue without editing it, and nobody picking up the work thinks to look there.
