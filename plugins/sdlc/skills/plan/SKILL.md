@@ -7,13 +7,13 @@ argument-hint: "[#N | <folder>#N | owner/repo#N | URL | PROJ-123]"
 # Publish a plan to the tracker
 
 The tracker is the only place a plan lives.
-A plan file on disk becomes a second ledger: its status table drifts the first time someone closes an issue without editing it, and nobody picking up the work thinks to look there.
+A plan file on disk becomes a second record: its status table drifts the first time someone closes an issue without editing it, and nobody picking up the work thinks to look there.
 Plan mode's own file is scratch, not a record.
 
 ## 1. Find the tracker and the item
 
-- **Which tracker.** `node ${CLAUDE_PLUGIN_ROOT}/scripts/item.mts mode` says whether the session runs in one checkout or a workspace of them. A GitHub remote — the checkout's, or in a workspace that of the repository the item lives in — means GitHub Issues through `gh`. A Jira project named in the project's instructions means Jira, through the Atlassian MCP server or `acli`, whichever this session has. If neither tells you, ask. Never guess, and if the tracker has no tool here, stop and say so.
-- **Which item.** This is the epic or ticket the plan is for, usually named in the conversation, and resolved with `node ${CLAUDE_PLUGIN_ROOT}/scripts/item.mts resolve <argument>`. If there is none, propose one with a title and body, and create it only when the user confirms. A new epic's place among the others — under the roadmap issue, its own `## Sequence`, its phase section — is `/sdlc:roadmap`'s.
+- **Which tracker.** `${CLAUDE_PLUGIN_ROOT}/references/tracker.md` says whether the session runs in one checkout or a workspace of them, and how each tracker is reached. A GitHub remote — the checkout's, or in a workspace that of the repository the item lives in — means GitHub Issues through `gh`. A Jira project named in the project's instructions means Jira, through the Atlassian MCP server or `acli`, whichever this session has. If neither tells you, ask. Never guess, and if the tracker has no tool here, stop and say so.
+- **Which item.** This is the epic or ticket the plan is for, usually named in the conversation, and resolved by the same reference. If there is none, propose one with a title and body, and create it only when the user confirms. A new epic's place among the others — under the roadmap issue, its own `## Sequence`, its phase section — is `/sdlc:roadmap`'s.
 
 ## 2. Write it for the person who picks up the work
 

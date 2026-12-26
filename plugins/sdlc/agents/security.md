@@ -1,6 +1,6 @@
 ---
 name: security
-description: "Reviews a change that touches a trust boundary: /security-review's output and the project's scanners first, then judgment on who reaches each changed path and what crosses each boundary. Read-only. Dispatched by /sdlc:build when the checker says security: yes."
+description: "Reviews a change that touches a trust boundary: /security-review's output and the project's scanners first, then judgment on who reaches each changed path and what crosses each boundary. Read-only. Dispatched by /sdlc:run when the checker says security: yes."
 tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
