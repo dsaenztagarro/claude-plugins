@@ -55,6 +55,39 @@ class SyncTest < Minitest::Test
     assert_path_exists File.join(@root, "pages/surface.html")
   end
 
+  # A browser saves a second download beside the first under a numbered name.
+  test "with several downloads of the export, the newest is mirrored and named" do
+    ["board-ds-project_1.zip", "board-ds-project (1).zip"].each do |numbered|
+      checkout(kind: "project")
+      project_export
+      home = downloads("board-ds-project.zip" => @export)
+      File.write(File.join(@export, "surface.html"), "<main>newer</main>")
+      downloads(numbered => @export)
+      File.utime(Time.now - 60, Time.now - 60, File.join(home, "Downloads/board-ds-project.zip"))
+
+      status, out = sync(source: nil, home: home)
+
+      assert status.success?, out
+      assert_equal "<main>newer</main>", File.read(File.join(@root, "pages/surface.html"))
+      assert_includes out, numbered
+      FileUtils.rm_rf(@root)
+    end
+  end
+
+  test "an older numbered download does not replace a newer plain one" do
+    checkout(kind: "project")
+    project_export
+    home = downloads("board-ds-project_1.zip" => @export)
+    File.write(File.join(@export, "surface.html"), "<main>newer</main>")
+    downloads("board-ds-project.zip" => @export)
+    File.utime(Time.now - 60, Time.now - 60, File.join(home, "Downloads/board-ds-project_1.zip"))
+
+    status, out = sync(source: nil, home: home)
+
+    assert status.success?, out
+    assert_equal "<main>newer</main>", File.read(File.join(@root, "pages/surface.html"))
+  end
+
   test "a download under the repository's bare name is not taken for the export" do
     checkout(kind: "project")
     project_export
@@ -81,6 +114,27 @@ class SyncTest < Minitest::Test
     refute_path_exists File.join(@root, "pages/_runtime")
     refute_path_exists File.join(@root, "pages/README.md")
     assert_path_exists File.join(@export, "_runtime/open-from-disk.js"), "the export itself is left as downloaded"
+  end
+
+  # Every export writes a new key into every page, the snapshot's included.
+  test "two exports that differ only in their open-from-disk key mirror the same files" do
+    checkout(kind: "project")
+    project_export
+    write(File.join(@export, "_runtime/open-from-disk.js"), "")
+    mirrored = %w[first second].map do |key|
+      page = ->(up) { %(<head><script src="#{up}_runtime/open-from-disk.js" data-key="#{key}" data-libraries="react"></script><script src="app.js"></script></head>\n) }
+      write(File.join(@export, "surface.html"), page.call("./"))
+      write(File.join(@export, "_ds/shared/docs/type.html"), page.call("../../../"))
+
+      status, out = sync
+
+      assert status.success?, out
+      %w[surface.html _ds/shared/docs/type.html].map { |file| File.read(File.join(@root, "pages", file)) }
+    end
+
+    assert_equal mirrored.first, mirrored.last
+    assert_equal [%(<head><script src="app.js"></script></head>\n)], mirrored.first.uniq
+    assert_includes File.read(File.join(@export, "surface.html")), "second", "the export itself is left as downloaded"
   end
 
   test "the packing list an export renames beside the project's own readme is not a note" do
@@ -308,6 +362,27 @@ class SyncTest < Minitest::Test
 
     assert status.success?, out
     assert_path_exists File.join(@root, "pages/assets/photo.jpg")
+  end
+
+  test "a PNG a page, a stylesheet or a script draws is mirrored, until none does" do
+    checkout(kind: "project")
+    project_export
+    %w[cover tile frame].each { |name| write(File.join(@export, "assets/#{name}.png"), "") }
+    write(File.join(@export, "assets/page 1.png"), "")
+    File.write(File.join(@export, "surface.html"), %(<img src="assets/cover.png"><img src="assets/page%201.png">))
+    File.write(File.join(@export, "app.css"), ".t{background:url(assets/tile.png)}")
+    File.write(File.join(@export, "app.js"), "const F='assets/frame.png'")
+
+    status, out = sync
+
+    assert status.success?, out
+    assert_equal ["cover.png", "frame.png", "page 1.png", "tile.png"], Dir.children(File.join(@root, "pages/assets")).sort
+
+    File.write(File.join(@export, "surface.html"), "<main></main>")
+    status, out = sync
+
+    assert status.success?, out
+    assert_equal ["frame.png", "tile.png"], Dir.children(File.join(@root, "pages/assets")).sort
   end
 
   test "a symlinked snapshot is replaced by the export's own" do

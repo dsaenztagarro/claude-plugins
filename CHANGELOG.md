@@ -30,6 +30,10 @@ The repository is the plugins alone, renamed `claude-plugins`, with the marketpl
 - **`/sdlc:template-feedback` files its items on `dsaenztagarro/claude-plugins`**, where the pipeline is maintained.
 - **BREAKING: a `relay` run proves the content of its worktrees against the base recorded when each was cut, and only publish commits.** The agents are told nothing about commits: whatever one commits, amends or merges in moves the run only as far as it moved the files, and the gate no longer seals a round or reports a file left outside a commit. `run-record.mts publish <key> --title <title> --summary <summary>` writes one commit per repository of the content the gate proved, under the hooks and to the origin the cut recorded, and opens each pull request with a description it renders from the record; it takes no body file. A drive merges the commit publish wrote. A run started with relay 0.2.0 is finished with that version: 0.3.0 refuses its record. (#132)
 
+### Fixed
+
+- **A design repository's `bin/sync` mirrors only what an export changed, and all that its pages draw.** The script tag that opens a page from a folder, keyed anew in every export, is dropped with the `_runtime/` it loads, so a sync no longer touches every page. With no source named, the newest download is taken, a numbered `<project>-project_1.zip` included, and the source is printed. A PNG that a page, a stylesheet or a script names is mirrored; the rest stay out. A repository created earlier copies `bin/sync` and `test/sync_test.rb` again, keeping its own settings.
+
 ### Removed
 
 - **The project template:** `AGENTS.md`'s fill-in sections, the testing rule, the local settings example, `docs/SECURITY.md` and the decision-record convention now live in [agent-sdlc](https://github.com/dsaenztagarro/agent-sdlc), which a project is created from.
