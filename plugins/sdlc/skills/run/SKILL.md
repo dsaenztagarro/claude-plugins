@@ -122,6 +122,8 @@ git -C <checkout> worktree add .claude/worktrees/<item> -b <branch> origin/<defa
 git -C <checkout> worktree add .claude/worktrees/<item> <branch>
 ```
 
+A worktree `git -C <checkout> worktree list` already shows at that path is an earlier session's: use it as it stands.
+
 Record each worktree's base commit, then dispatch `sdlc:builder`.
 
 ### 4b. Check

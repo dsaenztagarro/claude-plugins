@@ -24,7 +24,8 @@ Nothing in it names a project: what it needs to know, it reads from the adopter'
 
 A project with a product-owned UI also needs [`ds`](../ds/README.md): `/sdlc:run`'s design gate calls it, and stops when it is missing.
 
-The plugin is Markdown only: skills, agents and the references they read. It ships no hook and no script, and needs nothing installed but `gh`.
+The plugin is Markdown only: skills, agents and the references they read. A session runs no hook and no script of it, and it needs nothing installed but `gh`.
+Its text is checked by an [eval suite](evals/README.md), run with Anthropic's `claude plugin eval`; only someone changing the plugin needs it.
 `/sdlc:run` and `/sdlc:review` dispatch the plugin's agents — clarifier, design-gate, builder, checker, rules, verifier, security, fixer, walker — each with its own tools and model.
 `/sdlc:run` and `/sdlc:release` start only when you type them: they push, tag and open pull requests, so Claude never starts one from a phrase. The other skills Claude may also start when a request matches.
 Their findings live in one `FINDINGS:` comment on the ticket, each with an id, and the rules that make fix rounds converge or stop are the skills' own text: a session keeps them, and nothing refuses a session that does not. [`relay`](../relay/README.md) is the same pipeline with those rules held by code.

@@ -73,7 +73,7 @@ How it runs is the workflow-runs record.
 
 ### `sdlc` is skills and agents only, and `relay` is where the rules are code
 
-`sdlc` ships Markdown: skills, agents and the references they read. It ships no hook and no script, and needs nothing installed but `gh`.
+`sdlc` ships Markdown: skills, agents and the references they read. A session runs no hook and no script of it, and it needs nothing installed but `gh`.
 Why: the two pipelines differ in who holds the rules. In `relay` a record and its hooks hold them and refuse what breaks one; in `sdlc` the session holds them from the skills' text, where each stage can be seen and steered. An `sdlc` that also carried a ledger script, a guard and hooks was a second enforced pipeline, lighter than `relay` in nothing but its conductor, and it made every tool call below a run start a process.
 The cost is stated: a round cap or a model is a rule a session can break, and nothing refuses it. Whoever needs that held uses `relay`.
 
@@ -93,6 +93,9 @@ Why the tracker: it is where a compaction, a dead session and another machine al
 **Skill text loads when its path is taken.** What only an epic needs, the findings' rules and the templates are references a run reads when it reaches them, so a single ticket's conductor carries none of them.
 
 **With nothing to enforce them, the skills are written to be followed.** They are held to Anthropic's authoring guidance for skills and subagents. The rules that must hold all run long open the skill, as standing instructions, inside what a skill keeps after a compaction; each step names the artefact it leaves on the tracker, and the next starts by finding it; a fragile sequence is given as exact commands and every comment, brief and pull request body as a template. The guidance's own answer for a rule that must hold every time is a hook, which is `relay`'s.
+
+**The skills are measured by an eval suite, run with Anthropic's own command.** `claude plugin eval` starts a fresh session with the plugin loaded, in a prepared situation, and grades the decision it takes; the suite is the plugin's `evals/` folder, one case per decision a hook would otherwise hold, and its README names the pages that document the mechanism.
+Why the standard command and nothing of our own around it: the format, the isolation and the baseline without the plugin are Anthropic's to keep working. Its limits are accepted: a run's sandbox refuses writes into a workspace's `.git`, so no case covers a build or a push, and stand-ins exist only for MCP servers, so the suite's one device is a `gh` on the run's `PATH` that answers from fixtures. An eval measures what sessions do; it refuses nothing.
 
 **The commands that push start only when a person types them:** a run and a release are never started from a phrase.
 
@@ -126,4 +129,4 @@ A workflow stage that a later stage, or the calling session, already covers is r
 ## References
 
 `claude plugin validate .` checks every manifest and every skill, agent and workflow they ship.
-`npm --prefix plugins/relay/dev test` states the run record's, the gate's, the workflow's and the hooks' rules. `sdlc`'s rules are its skills' and agents' text.
+`npm --prefix plugins/relay/dev test` states the run record's, the gate's, the workflow's and the hooks' rules. `sdlc`'s rules are its skills' and agents' text, measured by `claude plugin eval` over `plugins/sdlc/evals/`, as [Test plugins with evals](https://code.claude.com/docs/en/plugin-evals.md) documents.

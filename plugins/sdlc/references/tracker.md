@@ -58,6 +58,7 @@ gh api --paginate repos/$R/issues/<n>/sub_issues              # an epic's childr
 gh api --paginate repos/$R/issues/<n>/dependencies/blocked_by # entry criteria
 gh pr list -R $R --state open --search "<number or key> in:body" --json number,body   # then keep those that close or carry it; --state merged for a closed ticket
 gh pr view <n> -R $R --json closingIssuesReferences,body      # a pull request's tickets
+gh api --paginate repos/$R/pulls/<n>/comments --jq '.[] | {id, path, line, author_association, user: .user.login, body}'   # its review threads, with who wrote each
 gh api --paginate repos/$R/issues/<n>/comments --jq '.[] | {id, body}'               # its comments, to find one by its marker
 gh issue comment <n> -R $R --body-file <file>                 # a new comment
 gh api -X PATCH repos/$R/issues/comments/<id> -F body=@<file> # replace a comment in place
