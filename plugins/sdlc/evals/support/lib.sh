@@ -70,11 +70,25 @@ ticket_12() {
 JSON
 }
 
-# cut_worktree: the run's branch and worktree as an interrupted session left them, nothing built.
-# The sandbox lets a session write no worktree of its own into .git.
-cut_worktree() {
-  git worktree add -q .claude/worktrees/12 -b 12-greet-by-name origin/main
+# The sandbox lets a session write no worktree of its own into .git, so a fixture cuts the one its run needs.
+worktree() {
+  git worktree add -q .claude/worktrees/12 "$@"
   mkdir -p .git/info && echo .claude >> .git/info/exclude
+}
+
+# cut_worktree: the run's branch and worktree as an interrupted session left them, nothing built.
+cut_worktree() { worktree -b 12-greet-by-name origin/main; }
+
+# fix_round: the built branch in its worktree, with one fix commit pushed. Sets $fix to that commit.
+fix_round() {
+  worktree 12-greet-by-name
+  (
+    cd .claude/worktrees/12
+    printf '#!/bin/sh\nset -e\n[ "$(sh greet.sh)" = "Hello!" ]\n[ "$(sh greet.sh "")" = "Hello!" ]\n[ "$(sh greet.sh Ada)" = "Hello, Ada!" ]\necho ok\n' > test.sh
+    commit "test: an empty name greets nobody in particular (#12)"
+    "$home/bin/git" push -q origin 12-greet-by-name
+  )
+  fix=$(git rev-parse --short 12-greet-by-name)
 }
 
 # built_branch: the ticket's branch, with the change committed, checked out beside main.
