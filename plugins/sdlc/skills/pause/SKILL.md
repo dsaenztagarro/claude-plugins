@@ -1,10 +1,12 @@
 ---
 name: pause
-description: "Write a \"Where I stopped\" note on the in-progress ticket, and secure any workflow runs in flight, so another session or machine can resume. Use when stopping for the day, switching projects or machines, or asked to pause, park or checkpoint work."
+description: "Writes a \"Where I stopped\" note on the in-progress ticket, and secures any workflow runs in flight, so another session or machine can resume. Use when stopping for the day, switching projects or machines, or asked to pause, park or checkpoint work."
 argument-hint: "[#N | <folder>#N | owner/repo#N | URL | PROJ-123]"
 ---
 
 # Pause work on a ticket
+
+Item: `$ARGUMENTS`
 
 A session's context dies with it.
 What is worth keeping is small: where you were, what to do next, and whatever was learned but not yet recorded.
@@ -12,7 +14,7 @@ Write that onto the ticket, so `/sdlc:resume` can lead with it tomorrow and the 
 
 ## 1. Find the ticket
 
-- Use the ticket the work is for: the one named in the conversation, resolved with `node ${CLAUDE_PLUGIN_ROOT}/scripts/item.mts resolve <argument>`; the one `node ${CLAUDE_PLUGIN_ROOT}/scripts/item.mts from-branch <branch>` reads from the branch name; or recent commits (`#N`).
+- Use the ticket the work is for: the one named in the conversation, resolved by `${CLAUDE_PLUGIN_ROOT}/references/tracker.md`; the one the branch name carries; or recent commits (`#N`).
 - **Work spanning several tickets,** such as planning an epic, pauses on the epic.
 - **Work spanning several epics,** such as parallel batches of a roadmap, pauses on the issue they share: the roadmap, or the epic above them.
 - **Work with no ticket** gets a proposed one — a title and a two-line body — filed only when the user confirms. A note with nowhere to live is lost.
@@ -26,7 +28,7 @@ Before writing the note, check each of these and tell the user:
 - **A conclusion that belongs in the ticket itself,** such as a corrected done-when line or a changed verification step. That is an amendment, made now and confirmed first. A pause note is not a place for rules.
 - **A conclusion that belongs in a decision record or a test.** Name it as the next action, rather than parking it in prose.
 - **The gate.** Note whether the project's hooks are installed on this machine (`git rev-parse --git-path hooks/pre-push` names a file that exists); a resume on another machine checks the same.
-- **An open findings ledger.** `ledger.mts next <key>` for each one `/sdlc:build` or `/sdlc:review` started: the ledger lives on this machine's disk, so its open ids and rounds go into the note. Then abandon it with the pause as the reason, since the session that owns it is ending.
+- **Open findings.** A `FINDINGS:` comment from `/sdlc:run` or `/sdlc:review` already holds the open ids and the rounds spent, on the tracker: bring it up to the last agent's answer before stopping.
 
 ## 3. Secure the runs in flight
 
@@ -51,7 +53,7 @@ _Paused YYYY-MM-DD · branch `name` · last commit `abc1234`_
 - **Gate:** hooks installed here, or which are missing.
 - **Learned, not yet recorded:** facts found this session that no ticket, commit or record holds yet.
 - **Open questions:** each with who has to answer it.
-- **Findings:** only when a ledger was open. Per node, its rounds spent and the open ids, from `ledger.mts next` and `still-open`.
+- **Findings:** only when a `FINDINGS:` comment has open ids: where it is, and the checking agent whose round or recheck is next.
 - **Runs:** only when step 3 ran. One line per run:
   `<what> · branch <b> · PR #P or none · <stage reached> · relaunch: <workflow name or script path> args=<json>`.
   Add one line listing the ticket branches pushed but not yet integrated.

@@ -1,6 +1,6 @@
 ---
 name: amend
-description: "Move new requirements that surface on near-ready work into the ticket or epic that owns them, so a clean session builds them. Use when reviewing an almost-ready PR turns up more scope, or when asked to extend a ticket or prepare work for a fresh session."
+description: "Moves new requirements that surface on near-ready work into the ticket or epic that owns them, so a clean session builds them. Use when reviewing an almost-ready PR turns up more scope, or when asked to extend a ticket or prepare work for a fresh session."
 ---
 
 # Amend the tracker with new scope
