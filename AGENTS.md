@@ -16,6 +16,7 @@ claude plugin validate .
 npm --prefix plugins/relay/dev ci && npm --prefix plugins/relay/dev test
 npm --prefix plugins/relay/dev run typecheck
 npm --prefix plugins/relay/dev run build:check    # the committed workflow bundle equals its sources; `run build` rewrites it
+(cd plugins/sdlc && claude plugin eval . --scaffold --allow-tools Bash --no-publish)    # real sessions on your login, so it costs money; a sandboxed shell cannot log them in
 ```
 
 ## Rules

@@ -28,7 +28,7 @@ const FORBIDDEN: [RegExp, string][] = [
 
 test('nothing shipped names a home folder, another forge, a tracker site or an owner', () => {
   const own = files(plugin).filter((file) => !/\/tests\/[^/]+\.mts$/.test(file));
-  const beside = files(plugins).filter((file) => !file.startsWith(`${plugin}${path.sep}`) && /\/(skills|agents|references)\//.test(file));
+  const beside = files(plugins).filter((file) => !file.startsWith(`${plugin}${path.sep}`) && /\/(skills|agents|references|evals)\//.test(file));
   const found = [...own, ...beside].flatMap((file) => {
     const text = fs.readFileSync(file, 'utf-8');
     return FORBIDDEN.filter(([pattern]) => pattern.test(text)).map(([, what]) => `${path.relative(plugins, file)}: ${what}`);

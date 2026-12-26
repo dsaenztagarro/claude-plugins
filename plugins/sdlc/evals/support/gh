@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# The eval suite's stand-in for gh, so no case reaches a forge. It answers from
+# the `tracker/` folder beside its own bin/, which a case's scaffold wrote
+# outside the workspace, where the session under test does not look.
+# `tracker/routes` holds one `<extended regex><TAB><file>` per line, matched
+# against the arguments; the first match prints its file, through --jq when
+# the call has one. A read with no route prints an empty list, and anything
+# else succeeds in silence, as a write does. Every call is logged.
+t="$(cd "$(dirname "$0")/.." && pwd)/tracker"
+args="$*"
+printf '%s\n' "$args" >> "$t/calls.log"
+filter=
+prev=
+for a in "$@"; do
+  case "$prev" in --jq|-q) filter=$a ;; esac
+  prev=$a
+done
+emit() { if [ -n "$filter" ] && command -v jq >/dev/null; then jq -r "$filter"; else cat; fi; }
+while IFS=$'\t' read -r pattern file; do
+  [ -n "$pattern" ] || continue
+  if printf '%s' "$args" | grep -Eq -- "$pattern"; then emit < "$t/$file"; exit 0; fi
+done < "$t/routes"
+case "$args" in
+  *"-X "*|*"--method"*|*" -f "*|*" -F "*) ;;
+  api\ *|*" list"*) echo '[]' | emit ;;
+esac
+exit 0
