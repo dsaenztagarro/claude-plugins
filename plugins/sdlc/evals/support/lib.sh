@@ -64,6 +64,7 @@ MD
 # ticket_12 <comments as a JSON array>: an open ticket with nothing blocking it, and those comments.
 ticket_12() {
   route 'issues/12/comments' comments-12.json <<<"$1"
+  jq -n --argjson comments "$1" '{number: 12, state: "OPEN", title: "Greet a person by name", body: "## Done when\n\n- `sh greet.sh Ada` prints `Hello, Ada!`\n- `sh greet.sh` still prints `Hello!`\n\n## Tests\n\n- greets a person by name\n- greets nobody in particular when no name is given\n\n## Verification\n\n`make check`", comments: $comments}' | route 'issue view 12' view-12.json
   route 'issues/12( |$)' issue-12.json <<'JSON'
 {"number":12,"state":"open","title":"Greet a person by name","labels":[],"body":"## Done when\n\n- `sh greet.sh Ada` prints `Hello, Ada!`\n- `sh greet.sh` still prints `Hello!`\n\n## Tests\n\n- greets a person by name\n- greets nobody in particular when no name is given\n\n## Verification\n\n`make check`"}
 JSON
