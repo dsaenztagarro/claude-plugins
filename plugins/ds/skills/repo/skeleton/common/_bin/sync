@@ -13,11 +13,13 @@
 # pushes up (UPSTREAM below). Every delete is confined to this checkout.
 #
 # Authoring screenshots never cross, and neither does what the export packs beside the design to
-# open its pages from a folder: _runtime/ and the packing list README.md.
+# open its pages from a folder: _runtime/, the packing list README.md, and the script tag in each
+# page that loads _runtime/.
 #
 # Usage:
 #   bin/sync [SOURCE]   SOURCE is the export as a zip or a directory.
-#                       Default: ~/Downloads/__NAME__-project.zip, then ~/Downloads/__NAME__-project/
+#                       Default: the newest ~/Downloads/__NAME__-project.zip, a numbered copy
+#                       such as __NAME__-project_1.zip included, then ~/Downloads/__NAME__-project/
 #
 set -euo pipefail
 
@@ -40,8 +42,9 @@ REQUIRED_ROOT_FILES=()
 # project will draw it, where an export cannot delete it.
 PROJECT_FILES=(readme.md AGENTS.md CLAUDE.md)
 
-# Authoring noise a designer leaves in a project, referenced by nothing.
-EXCLUDES=(uploads/ scraps/ screenshots/ '*.png' .thumbnail)
+# Authoring noise a designer leaves in a project, referenced by nothing. A PNG outside these is
+# noise only when no page, stylesheet or script names it, which is judged below.
+EXCLUDES=(uploads/ scraps/ screenshots/ .thumbnail)
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 case "$KIND" in
@@ -61,11 +64,16 @@ canonicalize_within_repo() {
 }
 
 # --- Resolve the source ------------------------------------------------------
-# Claude Design names a downloaded export <project>-project.zip.
+# Claude Design names a downloaded export <project>-project.zip, and a browser numbers the next
+# download while that one is still there, so the newest is taken and named.
 source=${1:-}
 if [[ -z "$source" ]]; then
-  if [[ -f "$HOME/Downloads/$NAME-project.zip" ]]; then
-    source="$HOME/Downloads/$NAME-project.zip"
+  for zip in "$HOME/Downloads/$NAME-project.zip" "$HOME/Downloads/$NAME-project_"[0-9]*.zip \
+             "$HOME/Downloads/$NAME-project ("[0-9]*").zip"; do
+    if [[ -f "$zip" && ( -z "$source" || "$zip" -nt "$source" ) ]]; then source="$zip"; fi
+  done
+  if [[ -n "$source" ]]; then
+    echo "mirroring $source"
   elif [[ -d "$HOME/Downloads/$NAME-project" ]]; then
     source="$HOME/Downloads/$NAME-project"
   else
@@ -122,11 +130,27 @@ done
 # _runtime/ holds a second copy of every text file, and beside it the export writes its packing
 # list as README.md, or as README-2.md when the project keeps a readme.md of its own. Neither is
 # the design. The list is matched by its exact name, which find compares even on a filesystem
-# that would open README.md as readme.md.
+# that would open README.md as readme.md. Each page loads _runtime/ through a script tag whose key
+# is new in every export: dead without the folder, and a change to every page if it stayed.
 if [[ -d "$export_root/_runtime" ]]; then
   rm -rf "$export_root/_runtime"
   find "$export_root" -maxdepth 1 -type f \( -name README.md -o -name 'README-[0-9].md' \) -delete
+  find "$export_root" -type f -name '*.html' -exec perl -pi -e \
+    's{<script\b[^>]*\bsrc="[^"]*_runtime/open-from-disk\.js"[^>]*></script>}{}g' {} +
 fi
+
+# --- Drop the PNGs nothing draws ----------------------------------------------
+# Matched by file name, so a doubt keeps the image. Dropped from the staged copy rather than
+# excluded from the mirror, where rsync would protect a stale one from --delete.
+unread=()
+for pattern in "${EXCLUDES[@]}"; do unread+=(--exclude-dir="${pattern%/}"); done
+while IFS= read -r png; do
+  file=$(basename "$png")
+  if ! grep -rqF "${unread[@]}" --include='*.html' --include='*.css' --include='*.js' --include='*.jsx' \
+      -e "$file" -e "${file// /%20}" "$export_root"; then
+    rm -f "$png"
+  fi
+done < <(find "$export_root" -type f -name '*.png')
 
 # --- No note beside the pages ------------------------------------------------
 # Only what the mirror copies is judged: the snapshot and everything EXCLUDES drops are skipped.
