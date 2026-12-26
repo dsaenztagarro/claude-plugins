@@ -12,7 +12,7 @@ Several tickets are closed one at a time, each against its own evidence, and rep
 
 ## 1. Read
 
-Each ticket named resolves with `node ${CLAUDE_PLUGIN_ROOT}/scripts/item.mts resolve <argument>`; on exit 2, show its message and stop.
+Each ticket named resolves by `${CLAUDE_PLUGIN_ROOT}/references/tracker.md`; one that does not is refused with the reason.
 
 - The ticket's done-when, Tests section, verification level and procedure, parent epic, and the pull requests or commits that did the work.
 - The comments that resolved its rows, when its done-when is a table resolved in comments.

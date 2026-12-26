@@ -1,15 +1,15 @@
 // The plugin's boundaries, held on its source rather than on a behaviour.
 // It installs on a stranger's machine, so nothing it ships names a home
-// folder, a forge other than GitHub, a tracker's site or an owner. Its
-// tracker and forge adapters are the sdlc plugin's, which a plugin cannot
-// import, so the copies are held equal. And one module owns the names of a
-// run folder's files, so a renamed file is renamed once.
+// folder, a forge other than GitHub, a tracker's site or an owner; the same
+// holds for the text the plugins beside it ship, which have no tests of their
+// own. And one module owns the names of a run folder's files, so a renamed
+// file is renamed once.
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 
 const plugin = path.resolve(import.meta.dirname, '..');
-const sdlc = path.resolve(plugin, '..', 'sdlc');
+const plugins = path.resolve(plugin, '..');
 
 function files(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -27,18 +27,13 @@ const FORBIDDEN: [RegExp, string][] = [
 ];
 
 test('nothing shipped names a home folder, another forge, a tracker site or an owner', () => {
-  const shipped = files(plugin).filter((file) => !/\/tests\/[^/]+\.mts$/.test(file));
-  const found = shipped.flatMap((file) => {
+  const own = files(plugin).filter((file) => !/\/tests\/[^/]+\.mts$/.test(file));
+  const beside = files(plugins).filter((file) => !file.startsWith(`${plugin}${path.sep}`) && /\/(skills|agents|references)\//.test(file));
+  const found = [...own, ...beside].flatMap((file) => {
     const text = fs.readFileSync(file, 'utf-8');
-    return FORBIDDEN.filter(([pattern]) => pattern.test(text)).map(([, what]) => `${path.relative(plugin, file)}: ${what}`);
+    return FORBIDDEN.filter(([pattern]) => pattern.test(text)).map(([, what]) => `${path.relative(plugins, file)}: ${what}`);
   });
   expect(found).toEqual([]);
-});
-
-test('the tracker and forge adapters are byte-identical to sdlc\'s', () => {
-  for (const name of ['ports.mts', 'github.mts', 'jira.mts']) {
-    expect(fs.readFileSync(path.join(plugin, 'scripts', name), 'utf-8'), name).toBe(fs.readFileSync(path.join(sdlc, 'scripts', name), 'utf-8'));
-  }
 });
 
 // The writers read facts in order to write facts: the gate the round before, ingest the answers it has not taken.

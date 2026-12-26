@@ -45,7 +45,7 @@ Other tracker skills refer here rather than repeat it.
 | closing an epic; collapsing a finished phase; retiring merged worktrees; the audit | **this skill**, `housekeep` |
 | where a session stopped | `/sdlc:pause`, `/sdlc:resume` |
 | a release once an epic closes | `/sdlc:release` |
-| building a phase; closing its merged tickets | `/sdlc:build <epic>`, run again after the merge |
+| building a phase; closing its merged tickets | `/sdlc:run <epic>`, run again after the merge |
 
 ## 1. Status — the default, read-only
 
@@ -62,7 +62,7 @@ Other tracker skills refer here rather than repeat it.
 
    then:
    - **Live checks waiting on you:** per epic, the tickets; the commands are in each one's closing comment.
-   - **Mismatches:** an open epic with every child closed; an open ticket whose PR merged with no close run (it goes to `/sdlc:build`, which closes what a merged pull request carried); an epic not under the roadmap; an epic with no `## Sequence`, or one disagreeing with its neighbour or the roadmap's order; a roadmap phase table missing an epic.
+   - **Mismatches:** an open epic with every child closed; an open ticket whose PR merged with no close run (it goes to `/sdlc:run`, which closes what a merged pull request carried); an epic not under the roadmap; an epic with no `## Sequence`, or one disagreeing with its neighbour or the roadmap's order; a roadmap phase table missing an epic.
    - **Next:** the first epic in roadmap order that is not done or shipped, provided the epic before it is done or shipped; its first ticket by its own plan.
 
 Write nothing. Offer `housekeep` when there are mismatches.
