@@ -19,3 +19,4 @@ Thumbs.db
 
 plugins/sdlc/**/node_modules/
 plugins/relay/**/node_modules/
+plugins/sdlc/evals/results/

@@ -1,6 +1,6 @@
 ---
 name: git-push
-description: "Push local commits with `git pull --rebase` first, resolving or aborting on conflict and never forcing past a refusal. Use before every `git push`, in any repository."
+description: "Pushes local commits with `git pull --rebase` first, resolving or aborting on conflict and never forcing past a refusal. Use before every `git push`, in any repository."
 ---
 
 # Push with a rebase first

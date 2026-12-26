@@ -1,6 +1,6 @@
 ---
 name: resume
-description: "Pick a project back up from the pause note on its ticket, check it against git and the tracker, and brief the next action. Use when starting a session, when asked what's next or where we are, or before starting a ticket. Read-only unless confirmed."
+description: "Picks a project back up from the pause note on its ticket, checks it against git and the tracker, and briefs the next action. Use when starting a session, when asked what's next or where we are, or before starting a ticket. Read-only unless confirmed."
 ---
 
 # Resume work from the tracker

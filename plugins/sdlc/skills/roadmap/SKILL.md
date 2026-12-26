@@ -1,10 +1,12 @@
 ---
 name: roadmap
-description: "Say where a whole project stands across its epics, derived from the tracker, and keep its roadmap issue true; housekeep and audit on request. Use when asked what is done or next across epics, to close an epic, or to tidy or audit the roadmap."
+description: "Says where a whole project stands across its epics, derived from the tracker, and keeps its roadmap issue true; housekeeps and audits on request. Use when asked what is done or next across epics, to close an epic, or to tidy or audit the roadmap."
 argument-hint: "[status|housekeep|audit]"
 ---
 
 # Keep the roadmap true
+
+Mode: `$ARGUMENTS`
 
 Progress is the tracker's state, never prose about it.
 A roadmap that says "phase 5 is building" drifts the day phase 5 merges; a sub-issue's state cannot.
@@ -77,7 +79,7 @@ Read, splice and write every description as `/sdlc:plan` does, and read it back.
 3. **Close finished epics.** An epic whose children are all closed is closed by `/sdlc:close`'s procedure applied to the epic: its done-when lines against the merged default branch, one closing comment. One whose open children are all `live-check` gets the label and stays open.
 4. **Collapse finished phases.** When every epic of a phase is closed, its section of the roadmap's plan becomes one line: the epics, their PRs, the close date. A phase table in the roadmap's description lists every epic, each phase once; it never carries a state.
 5. **Retire.** Worktrees and branches whose PR merged and whose tickets are closed: list them, then `git worktree remove <path>` and `git branch -d <b>` (never `-D`). A branch with commits the default branch lacks is reported, not removed.
-6. **Release.** When an epic closes and the project tags releases, hand to `/sdlc:release`.
+6. **Release.** When an epic closes and the project tags releases, tell the user to type `/sdlc:release`: only a person starts it.
 
 ## 3. Audit — opt-in, after housekeeping closes an epic or a phase
 

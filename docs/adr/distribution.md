@@ -90,7 +90,11 @@ Why the tracker: it is where a compaction, a dead session and another machine al
 
 **A single ticket is checked once.** Its checker, rules agent and verifier hold the whole diff to the ticket's lines, and the run goes from the pull request to the acceptance walk. A review runs inside a run only for an epic's batch, where it reads what no per-ticket checker saw: the tickets together.
 
-**Skill text loads when its path is taken.** What only an epic needs, and the findings' rules, are references a run reads when it reaches them, so a single ticket's conductor carries neither.
+**Skill text loads when its path is taken.** What only an epic needs, the findings' rules and the templates are references a run reads when it reaches them, so a single ticket's conductor carries none of them.
+
+**With nothing to enforce them, the skills are written to be followed.** They are held to Anthropic's authoring guidance for skills and subagents. The rules that must hold all run long open the skill, as standing instructions, inside what a skill keeps after a compaction; each step names the artefact it leaves on the tracker, and the next starts by finding it; a fragile sequence is given as exact commands and every comment, brief and pull request body as a template. The guidance's own answer for a rule that must hold every time is a hook, which is `relay`'s.
+
+**The commands that push start only when a person types them:** a run and a release are never started from a phrase.
 
 ### The pipeline uses what Claude Code already ships
 

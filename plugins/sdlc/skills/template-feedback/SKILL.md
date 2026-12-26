@@ -1,10 +1,12 @@
 ---
 name: template-feedback
-description: "Raise a reusable, project-agnostic improvement to the agent-sdlc workflow as one item on the template's open feedback issue, after the user's OK. Use when such an improvement surfaces during other work, or as /sdlc:template-feedback [idea]."
+description: "Raises a reusable, project-agnostic improvement to the agent-sdlc workflow as one item on the template's open feedback issue, after the user's OK. Use when such an improvement surfaces during other work, or as /sdlc:template-feedback [idea]."
 argument-hint: "[short description of the improvement]"
 ---
 
 # Propose a template improvement upstream
+
+Improvement: `$ARGUMENTS`
 
 An improvement to the workflow found while using it is worth something only if it reaches every adopter. This skill sends it to `dsaenztagarro/claude-plugins`, where both the pipeline and the template are maintained, or to the upstream the user names if this project tracks a fork.
 
