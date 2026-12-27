@@ -4,7 +4,7 @@ The Claude Design handoff: design repositories, briefs, reading an export back a
 
 ```bash
 claude plugin marketplace add dsaenztagarro/claude-plugins
-claude plugin install ds@dsaenztagarro
+claude plugin install ds@dsaenz
 ```
 
 Every name it reads — the design repository, its checkout, the artefact and its commands — comes from the block of names in the adopter's `AGENTS.md` design section; a name missing there is asked for, never guessed.

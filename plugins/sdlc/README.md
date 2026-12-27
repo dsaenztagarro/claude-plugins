@@ -4,7 +4,7 @@ The delivery pipeline on the issue tracker (GitHub Issues or Jira): plan, build,
 
 ```bash
 claude plugin marketplace add dsaenztagarro/claude-plugins
-claude plugin install sdlc@dsaenztagarro
+claude plugin install sdlc@dsaenz
 ```
 
 Nothing in it names a project: what it needs to know, it reads from the adopter's `AGENTS.md`.

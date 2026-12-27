@@ -1,5 +1,5 @@
 {
-  "name": "dsaenztagarro",
+  "name": "dsaenz",
   "owner": { "name": "David Sáenz", "url": "https://github.com/dsaenztagarro" },
   "metadata": { "description": "Claude Code plugins: the agent-sdlc delivery pipeline, conducted from the session or by a workflow, and the Claude Design handoff" },
   "plugins": [

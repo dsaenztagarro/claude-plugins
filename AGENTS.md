@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Instructions for AI agents working on this repository: the `dsaenztagarro` marketplace of Claude Code plugins.
+Instructions for AI agents working on this repository: the `dsaenz` marketplace of Claude Code plugins.
 
 ## What lives here
 

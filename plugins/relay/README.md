@@ -4,7 +4,7 @@ A ticket whose design a person signed off, built to one pull request per reposit
 
 ```bash
 claude plugin marketplace add dsaenztagarro/claude-plugins
-claude plugin install relay@dsaenztagarro
+claude plugin install relay@dsaenz
 ```
 
 | | Does |

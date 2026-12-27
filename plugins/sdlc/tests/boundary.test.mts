@@ -1,6 +1,6 @@
 // The public boundary: the plugins install on a stranger's machine, so what
 // they hand the model names no one's home folder, no forge but GitHub, and no
-// owner but as the marketplace a plugin is installed from. A guard on the
+// owner but as the repository their feedback goes to. A guard on the
 // shipped text, not a behaviour; the hook-event fixtures ship with the plugin,
 // so they are checked too.
 import fs from 'node:fs';
@@ -23,7 +23,7 @@ const shipped = () => [...files(plugins)].filter((file) =>
 const FORBIDDEN: [RegExp, string][] = [
   [/\/(?:Users|home)\/(?!dev\/)[\w.-]+/, 'a home folder'],
   [/bitbucket|gitlab/i, 'a forge other than GitHub'],
-  [/dsaenztagarro(?!\/claude-plugins\b)(?<!@dsaenztagarro)/, 'an owner'],
+  [/dsaenztagarro(?!\/claude-plugins\b)/, 'an owner'],
 ];
 
 test('no file the plugins ship names a home path, another forge or a hard-coded owner', () => {
