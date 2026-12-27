@@ -14,7 +14,7 @@ It also grew by accretion: commands with identical bodies under two names, skill
 
 ### The kit ships as Claude Code plugins from this repository's marketplace
 
-This repository is the public marketplace `dsaenztagarro`, with three plugins: `sdlc`, the delivery pipeline, `ds`, the Claude Design handoff, and `relay`, the delivery pipeline conducted by a workflow.
+This repository is the public marketplace `dsaenz`, with three plugins: `sdlc`, the delivery pipeline, `ds`, the Claude Design handoff, and `relay`, the delivery pipeline conducted by a workflow.
 `sdlc` and `ds` stay two because a project without a product-owned UI needs the pipeline and none of the design skills, and they meet at one seam: `/sdlc:build`'s design gate calls `/ds:handoff`, and nothing in `ds` calls back.
 A public, project-agnostic plugin joins this marketplace with a `README.md` of its own in its directory; the root README indexes the plugins.
 A plugin is installed once per machine, every project on that machine reads the same copy, and `claude plugin update` moves them all.
@@ -26,7 +26,8 @@ A project never carries a copy of a plugin's skill or agent; what its copy did d
 The marketplace is `dsaenztagarro/claude-plugins`; the template a project is created from is `dsaenztagarro/agent-sdlc`.
 They change for different readers: a plugin moves every machine on `claude plugin update`, while the template is copied once into each new project and never updates in place.
 Kept together, every adopter's first commit deleted the marketplace from its copy, and a plugin that is not about the delivery pipeline had no honest home.
-The marketplace is named for its owner, not for one plugin, so installs read `sdlc@dsaenztagarro` and a new plugin joins without a rename; a generic name such as `claude-plugins` would read as Anthropic's own.
+The marketplace is named for its owner, not for one plugin, so installs read `sdlc@dsaenz` and a new plugin joins without a rename; a generic name such as `claude-plugins` would read as Anthropic's own.
+It takes the owner's bare name, and a private marketplace of the same owner carries a suffix, so the name alone says which of the two is public.
 Workflow feedback from either goes to one `template-feedback` issue on the plugins repository, where the pipeline is maintained.
 
 ### The public boundary is a stranger's machine
@@ -108,6 +109,7 @@ A workflow stage that a later stage, or the calling session, already covers is r
 
 ## Rejected
 
+- **One marketplace for the public and the private plugins.** A marketplace is one repository with one visibility, and listing the private plugins by reference leaves entries no stranger can install.
 - **APM packages deployed into each project.** Every project carried its own copy, and an update reached a project only when someone re-ran the install there.
 - **`sdlc` declaring `ds` in its `plugin.json` `dependencies`.** It would install the design skills on every machine, UI or not; the design gate instead stops and names the install command when a project with a design section lacks the plugin.
 - **Copying skills onto each machine from a config repository.** It is the same copy problem one level up, with no namespace and no version.

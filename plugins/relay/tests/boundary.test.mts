@@ -23,7 +23,7 @@ const FORBIDDEN: [RegExp, string][] = [
   [/\/(?:Users|home)\/(?!dev\/)[\w.-]+/, 'a home folder'],
   [/bitbucket|gitlab/i, 'a forge other than GitHub'],
   [/[\w-]+\.atlassian\.net/, 'a tracker site'],
-  [/dsaenztagarro(?!\/claude-plugins\b)(?<!@dsaenztagarro)/, 'an owner'],
+  [/dsaenztagarro(?!\/claude-plugins\b)/, 'an owner'],
 ];
 
 test('nothing shipped names a home folder, another forge, a tracker site or an owner', () => {

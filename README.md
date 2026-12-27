@@ -1,6 +1,6 @@
 # claude-plugins
 
-My Claude Code plugins, published as the `dsaenztagarro` marketplace.
+My Claude Code plugins, published as the `dsaenz` marketplace.
 
 ```bash
 claude plugin marketplace add dsaenztagarro/claude-plugins
@@ -8,9 +8,9 @@ claude plugin marketplace add dsaenztagarro/claude-plugins
 
 | Plugin | Does | Install |
 |---|---|---|
-| [`sdlc`](plugins/sdlc/README.md) | the delivery pipeline on the issue tracker: plan, build, amend, review, close, pause, resume, release and roadmap | `claude plugin install sdlc@dsaenztagarro` |
-| [`ds`](plugins/ds/README.md) | the Claude Design handoff: design repositories, briefs, reading an export back and adopting it | `claude plugin install ds@dsaenztagarro` |
-| [`relay`](plugins/relay/README.md) | the same pipeline conducted by a workflow: a signed-off ticket to a pull request in legs, with a person's checkpoint between them | `claude plugin install relay@dsaenztagarro` |
+| [`sdlc`](plugins/sdlc/README.md) | the delivery pipeline on the issue tracker: plan, build, amend, review, close, pause, resume, release and roadmap | `claude plugin install sdlc@dsaenz` |
+| [`ds`](plugins/ds/README.md) | the Claude Design handoff: design repositories, briefs, reading an export back and adopting it | `claude plugin install ds@dsaenz` |
+| [`relay`](plugins/relay/README.md) | the same pipeline conducted by a workflow: a signed-off ticket to a pull request in legs, with a person's checkpoint between them | `claude plugin install relay@dsaenz` |
 
 Each plugin's README lists its skills and agents.
 A plugin is installed once per machine, never copied into a project: every project on the machine reads the same copy, and `claude plugin update` moves them all.
@@ -27,11 +27,11 @@ npm --prefix plugins/relay/dev ci && npm --prefix plugins/relay/dev test
 npm --prefix plugins/relay/dev run typecheck && npm --prefix plugins/relay/dev run build:check
 ```
 
-To use the plugins you are changing, add the marketplace from a clone instead of from GitHub; the install names stay `sdlc@dsaenztagarro`, `ds@dsaenztagarro` and `relay@dsaenztagarro`.
+To use the plugins you are changing, add the marketplace from a clone instead of from GitHub; the install names stay `sdlc@dsaenz`, `ds@dsaenz` and `relay@dsaenz`.
 
 ```bash
 claude plugin marketplace add <path-to-clone>
-claude plugin install sdlc@dsaenztagarro
+claude plugin install sdlc@dsaenz
 ```
 
 A directory marketplace's plugin is read from its folder, never copied, so an edit takes effect at the next session start or `/reload-plugins`, with no `claude plugin update`.
