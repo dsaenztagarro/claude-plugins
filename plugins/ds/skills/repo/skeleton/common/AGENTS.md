@@ -23,9 +23,9 @@ A brief for this project goes in `briefs/proposed/`. A request for something a s
 
 In this order, each step on what the one before it left:
 
-1. **`bin/sync`** mirrors the export, and a product's run shoots every page. A refusal mirrors nothing: fix the export in the design project and download it again. A note beside the pages is refused too: its content goes to the open brief of the repository whose project will draw it, and the note is deleted in the design project.
-2. **Settle each new stand-in**, in a product bound to a shared system (`grep -rn 'STAND-IN' pages/ --exclude-dir=_ds`): a generic component amends the shared system's open brief for its theme; one that is not loses its marker through this repository's brief.
-3. **Review the diff by rule and section**, `git diff` on the export folder: a rule changed or only a comment, every changed page well-formed, a removal that orphaned a heading, a drawing gone with the prose around it and a page `bin/shots` named.
+1. **`bin/sync`** mirrors the export, and a product's run then holds every state of every page to the page contract, taking no screenshot; `bin/shots` takes them, when a person wants to look. A refusal mirrors nothing: fix the export in the design project and download it again. A note beside the pages is refused too: its content goes to the open brief of the repository whose project will draw it, and the note is deleted in the design project.
+2. **Settle each new stand-in**, in a product bound to a shared system (`grep -rn 'STAND-IN' pages/ --exclude-dir=ds --exclude-dir=_ds`): a generic component amends the shared system's open brief for its theme; one that is not loses its marker through this repository's brief.
+3. **Review the diff by rule and section**, `git diff` on the export folder: a rule changed or only a comment, every changed page well-formed, a removal that orphaned a heading, a drawing gone with the prose around it and a page `bin/sync` named.
 4. **Regenerate** `dist/` with the generator's task.
 5. **`rake`**, the gate.
 6. **Commit and push the mirror as produced**, defects included, each defect named in the commit message. A defect is fixed through a brief, never by an edit in the mirror.

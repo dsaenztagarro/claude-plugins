@@ -8,6 +8,8 @@
 #
 # Usage:
 #   bin/shots [PAGES_DIR [OUT_DIR]]   Default: pages/ into tmp/shots/
+#   bin/shots --check [PAGES_DIR]     hold every state to the contract and take no screenshot;
+#                                     what bin/sync runs
 #
 # Exit 0 when every page keeps the contract, 1 when one does not, 2 when node or a browser is missing.
 set -euo pipefail
@@ -22,4 +24,6 @@ if [[ ! -d "$cache/node_modules/playwright-core" ]]; then
     { echo "error: could not install playwright-core into $cache." >&2; exit 2; }
 fi
 
-NODE_PATH="$cache/node_modules" exec node "$root/lib/shots.js" "${1:-$root/pages}" "${2:-$root/tmp/shots}"
+check=()
+if [[ "${1:-}" == --check ]]; then check=(--check); shift; fi
+NODE_PATH="$cache/node_modules" exec node "$root/lib/shots.js" "${check[@]+"${check[@]}"}" "${1:-$root/pages}" "${2:-$root/tmp/shots}"

@@ -33,6 +33,7 @@ The repository is the plugins alone, renamed `claude-plugins`, with the marketpl
 ### Fixed
 
 - **A design repository's `bin/sync` mirrors only what an export changed, and all that its pages draw.** The script tag that opens a page from a folder, keyed anew in every export, is dropped with the `_runtime/` it loads, so a sync no longer touches every page. With no source named, the newest download is taken, a numbered `<project>-project_1.zip` included, and the source is printed. A PNG that a page, a stylesheet or a script names is mirrored; the rest stay out. A repository created earlier copies `bin/sync` and `test/sync_test.rb` again, keeping its own settings.
+- **A design repository takes the export whose copy of the shared system is `ds/<id>/`**, with no `_ds_manifest.json`; one carrying `_ds/<id>/` is still taken. `bin/ds-status` reads the stylesheets and the bundle, and a manifest only where there is no bundle. `bin/sync` runs `bin/shots --check`, which holds every state of every page to the page contract and takes no screenshot; `bin/shots` takes them on request, up to four pages at once, and loads again a page that came up empty. `bin/sync` also runs under GNU `find`, which refused the expression that drops the per-export key. A repository created earlier copies `bin/sync`, `bin/shots`, `bin/ds-status`, `lib/shots.js` and their tests again, keeping its own settings.
 
 ### Removed
 

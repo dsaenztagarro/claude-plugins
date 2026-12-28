@@ -29,7 +29,44 @@ class SyncTest < Minitest::Test
 
     assert status.success?, out
     assert_path_exists File.join(@root, "pages/surface.html")
-    assert_path_exists File.join(@root, "pages/_ds/shared/_ds_manifest.json")
+    assert_path_exists File.join(@root, "pages/ds/shared/components/bundle.js")
+  end
+
+  test "a project export from before the Design System format is mirrored with its _ds snapshot" do
+    checkout(kind: "project")
+    write(File.join(@export, "_ds/shared/_ds_manifest.json"), "{}")
+    write(File.join(@export, "_ds/shared/readme.md"), "")
+    write(File.join(@export, "surface.html"), "<main></main>")
+
+    status, out = sync
+
+    assert status.success?, out
+    assert_path_exists File.join(@root, "pages/surface.html")
+    assert_path_exists File.join(@root, "pages/_ds/shared/readme.md")
+  end
+
+  test "an export in the new layout replaces a mirrored _ds snapshot" do
+    checkout(kind: "project")
+    project_export
+    write(File.join(@root, "pages/_ds/shared/_ds_manifest.json"), "{}")
+
+    status, out = sync
+
+    assert status.success?, out
+    refute_path_exists File.join(@root, "pages/_ds")
+    assert_path_exists File.join(@root, "pages/ds/shared/components/bundle.js")
+  end
+
+  test "a design system known by its design-system.json is mirrored into system" do
+    checkout(kind: "system")
+    system_export
+    FileUtils.rm(File.join(@export, "_ds_manifest.json"))
+    write(File.join(@export, "design-system.json"), "{}")
+
+    status, out = sync
+
+    assert status.success?, out
+    assert_path_exists File.join(@root, "system/components/button.css")
   end
 
   test "with no source named, the export is the project zip Claude Design downloads" do
@@ -124,12 +161,12 @@ class SyncTest < Minitest::Test
     mirrored = %w[first second].map do |key|
       page = ->(up) { %(<head><script src="#{up}_runtime/open-from-disk.js" data-key="#{key}" data-libraries="react"></script><script src="app.js"></script></head>\n) }
       write(File.join(@export, "surface.html"), page.call("./"))
-      write(File.join(@export, "_ds/shared/docs/type.html"), page.call("../../../"))
+      write(File.join(@export, "ds/shared/docs/type.html"), page.call("../../../"))
 
       status, out = sync
 
       assert status.success?, out
-      %w[surface.html _ds/shared/docs/type.html].map { |file| File.read(File.join(@root, "pages", file)) }
+      %w[surface.html ds/shared/docs/type.html].map { |file| File.read(File.join(@root, "pages", file)) }
     end
 
     assert_equal mirrored.first, mirrored.last
@@ -166,16 +203,16 @@ class SyncTest < Minitest::Test
     refute_path_exists File.join(@root, "pages/surface.html")
   end
 
-  test "a project mirror is followed by shots, and a breach does not undo it" do
+  test "a project mirror is followed by the page check without screenshots, and a breach does not undo it" do
     checkout(kind: "project")
     project_export
-    File.write(File.join(@root, "bin/shots"), "#!/bin/sh\ntouch \"$(dirname \"$0\")/../shot\"\nexit 1\n")
+    File.write(File.join(@root, "bin/shots"), "#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/../shot\"\nexit 1\n")
     File.chmod(0o755, File.join(@root, "bin/shots"))
 
     status, out = sync
 
     assert status.success?, out
-    assert_path_exists File.join(@root, "shot")
+    assert_equal "--check\n", File.read(File.join(@root, "shot"))
     assert_path_exists File.join(@root, "pages/surface.html")
   end
 
@@ -225,10 +262,10 @@ class SyncTest < Minitest::Test
     refute_path_exists File.join(@root, "system")
   end
 
-  test "an export with no design-system manifest is refused and nothing is mirrored" do
+  test "an export with no copy of a design system is refused and nothing is mirrored" do
     checkout(kind: "project")
     project_export
-    FileUtils.rm(File.join(@export, "_ds/shared/_ds_manifest.json"))
+    FileUtils.rm(File.join(@export, "ds/shared/components/bundle.js"))
 
     status, out = sync
 
@@ -306,12 +343,12 @@ class SyncTest < Minitest::Test
   test "a note inside the design-system snapshot is mirrored" do
     checkout(kind: "project")
     project_export
-    write(File.join(@export, "_ds/shared/components/tables/Table.prompt.md"), "")
+    write(File.join(@export, "ds/shared/components/tables/Table.prompt.md"), "")
 
     status, out = sync
 
     assert status.success?, out
-    assert_path_exists File.join(@root, "pages/_ds/shared/components/tables/Table.prompt.md")
+    assert_path_exists File.join(@root, "pages/ds/shared/components/tables/Table.prompt.md")
   end
 
   # A design system's export documents each component in Markdown of its own, wherever it sits.
@@ -391,14 +428,14 @@ class SyncTest < Minitest::Test
     elsewhere = File.join(@root, "elsewhere")
     FileUtils.mkdir_p(elsewhere)
     File.write(File.join(elsewhere, "local.css"), "")
-    FileUtils.mkdir_p(File.join(@root, "pages/_ds"))
-    File.symlink(elsewhere, File.join(@root, "pages/_ds/shared"))
+    FileUtils.mkdir_p(File.join(@root, "pages/ds"))
+    File.symlink(elsewhere, File.join(@root, "pages/ds/shared"))
 
     status, out = sync
 
     assert status.success?, out
-    refute File.symlink?(File.join(@root, "pages/_ds/shared"))
-    assert_path_exists File.join(@root, "pages/_ds/shared/_ds_manifest.json")
+    refute File.symlink?(File.join(@root, "pages/ds/shared"))
+    assert_path_exists File.join(@root, "pages/ds/shared/components/bundle.js")
     assert_path_exists File.join(elsewhere, "local.css"), "the checkout the link pointed at is left alone"
   end
 
@@ -418,10 +455,10 @@ class SyncTest < Minitest::Test
   # A product repository mirrors into pages/ and authors its palette under system/: the guard reads
   # the authored file where it lives, not under the export folder.
   test "an authored palette outside the export folder is compared with the export's copy" do
-    checkout(kind: "project", upstream: ["system/tokens/colors.css:_ds/shared/tokens/colors.css"])
+    checkout(kind: "project", upstream: ["system/tokens/colors.css:ds/shared/tokens/colors.css"])
     project_export
     write(File.join(@root, "system/tokens/colors.css"), "--accent: blue;")
-    write(File.join(@export, "_ds/shared/tokens/colors.css"), "--accent: blue;")
+    write(File.join(@export, "ds/shared/tokens/colors.css"), "--accent: blue;")
 
     status, out = sync
 
@@ -429,12 +466,12 @@ class SyncTest < Minitest::Test
     assert_path_exists File.join(@root, "pages/surface.html")
 
     FileUtils.rm_rf(File.join(@root, "pages"))
-    File.write(File.join(@export, "_ds/shared/tokens/colors.css"), "--accent: red;")
+    File.write(File.join(@export, "ds/shared/tokens/colors.css"), "--accent: red;")
 
     status, out = sync
 
     refute status.success?
-    assert_includes out, "_ds/shared/tokens/colors.css"
+    assert_includes out, "ds/shared/tokens/colors.css"
     refute_path_exists File.join(@root, "pages")
   end
 
@@ -486,13 +523,14 @@ class SyncTest < Minitest::Test
   end
 
   def project_export
-    write(File.join(@export, "_ds/shared/_ds_manifest.json"), "{}")
+    write(File.join(@export, "ds/shared/components/bundle.js"), "{}")
     write(File.join(@export, "surface.html"), "<main></main>")
   end
 
   def system_export
     write(File.join(@export, "_ds_manifest.json"), "{}")
     write(File.join(@export, "components/button.css"), ".btn{}")
+    write(File.join(@export, "components/bundle.js"), "")
     write(File.join(@export, "tokens/colors.css"), "--accent: blue;")
   end
 
