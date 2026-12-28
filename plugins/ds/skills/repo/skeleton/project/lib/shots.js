@@ -19,19 +19,27 @@
 //   [data-design-chrome]                      the switcher and anything else drawn around the surface,
 //                                             hidden in every shot
 //
-// Usage: node lib/shots.js PAGES_DIR OUT_DIR
+// With --check every state is still reached and held to the contract, and nothing is captured or written.
+//
+// Usage: node lib/shots.js [--check] PAGES_DIR OUT_DIR
 // Exit 0 when every page keeps the contract, 1 when one does not, 2 when no browser can be launched.
 
 const fs = require("fs");
 const http = require("http");
+const os = require("os");
 const path = require("path");
 const { chromium } = require("playwright-core");
 
-const [pagesDir, outDir] = process.argv.slice(2).map((p) => path.resolve(p));
+const args = process.argv.slice(2);
+const check = args[0] === "--check";
+const [pagesDir, outDir] = args.slice(check ? 1 : 0).map((p) => path.resolve(p));
+// Pages open at once: half the cores and four at most, since each one is a renderer of its own.
+const WORKERS = Math.max(1, Math.min(4, Math.floor(os.cpus().length / 2)));
 const SCALE = 2;
 const VIEWPORT = { width: 1440, height: 900 };
 // Chrome refuses a screenshot taller than about 32,000 device pixels; a taller surface is cut here.
 const MAX_HEIGHT = Math.floor(32000 / SCALE);
+const LOADS = 5;
 const BAR = '[role="tablist"][aria-label="State"]';
 const CHROME = "[data-design-chrome]";
 const SEP = " · ";
@@ -40,10 +48,11 @@ const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascrip
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
+// The design system's copy, ds/ at the root or _ds/ in an older export, holds no page of this project.
 function pages(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === "_ds" ? [] : pages(full);
+    if (entry.isDirectory()) return entry.name === "_ds" || full === path.join(pagesDir, "ds") ? [] : pages(full);
     return entry.name.endsWith(".html") ? [full] : [];
   }).sort();
 }
@@ -121,6 +130,10 @@ async function shoot(page, rel, states, hasBar) {
         return { breach: `at the "${name}" state, its state bar reads ${JSON.stringify(tab?.text ?? null)}, not "${label(name)}"` };
       }
     }
+    if (check) {
+      shots.push({ name });
+      continue;
+    }
     await page.evaluate((chrome) => document.querySelectorAll(chrome).forEach((c) => { c.style.visibility = "hidden"; }), CHROME);
     const file = path.join(rel.replace(/\.html$/, ""), `${String(i + 1).padStart(2, "0")}-${slug(name)}.png`);
     fs.mkdirSync(path.join(outDir, path.dirname(file)), { recursive: true });
@@ -134,9 +147,9 @@ async function shoot(page, rel, states, hasBar) {
     });
     const height = VIEWPORT.height + overflow;
     if (height > MAX_HEIGHT) cut.push(name);
-    await page.setViewportSize({ ...VIEWPORT, height: Math.min(height, MAX_HEIGHT) });
+    if (overflow) await page.setViewportSize({ ...VIEWPORT, height: Math.min(height, MAX_HEIGHT) });
     await page.locator("[data-surface]").screenshot({ path: path.join(outDir, file), animations: "disabled" });
-    await page.setViewportSize(VIEWPORT);
+    if (overflow) await page.setViewportSize(VIEWPORT);
     await page.evaluate((chrome) => document.querySelectorAll(chrome).forEach((c) => { c.style.visibility = ""; }), CHROME);
     shots.push({ name, file });
   }
@@ -154,6 +167,27 @@ img{max-width:720px;border:1px solid #ccc;display:block}figcaption{margin-top:4p
 ${sections.join("\n")}\n`;
 }
 
+// One page, loaded and walked: its shots, or what it breaks, and what a reader is told beside them.
+async function walk(browser, base, rel) {
+  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: SCALE });
+  const notes = [];
+  // A page whose scripts race can come up empty; it is loaded again, and the page is named for it.
+  let found;
+  let loads = 0;
+  do {
+    await page.goto(base + rel.split(path.sep).map(encodeURIComponent).join("/"), { waitUntil: "networkidle" });
+    found = await contract(page);
+    loads += 1;
+  } while (found.surfaces === 0 && loads < LOADS);
+  if (found.surfaces > 0 && loads > 1) notes.push(`drew nothing on ${loads - 1} of ${loads} loads — its scripts do not load in a fixed order`);
+  const breach = breaches(found);
+  const result = breach.length ? {} : await shoot(page, rel, found.states, found.hasBar);
+  if (result.breach) breach.push(result.breach);
+  result.cut?.forEach((name) => notes.push(`the ${name} state is cut at ${MAX_HEIGHT}px, taller than one screenshot holds`));
+  await page.close();
+  return { rel, shots: result.shots, breaches: breach, notes };
+}
+
 (async () => {
   const server = await serve(pagesDir);
   let browser;
@@ -165,36 +199,39 @@ ${sections.join("\n")}\n`;
     process.exit(2);
   }
 
-  fs.rmSync(outDir, { recursive: true, force: true });
-  fs.mkdirSync(outDir, { recursive: true });
+  if (!check) {
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.mkdirSync(outDir, { recursive: true });
+  }
   const base = `http://127.0.0.1:${server.address().port}/`;
   const shot = {};
   const broken = [];
   const cuts = [];
 
-  for (const file of pages(pagesDir)) {
-    const rel = path.relative(pagesDir, file);
-    const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: SCALE });
-    await page.goto(base + rel.split(path.sep).map(encodeURIComponent).join("/"), { waitUntil: "networkidle" });
-    const found = await contract(page);
-    const breach = breaches(found);
-    if (breach.length) {
-      breach.forEach((b) => broken.push(`${rel}: ${b}`));
-    } else {
-      const result = await shoot(page, rel, found.states, found.hasBar);
-      if (result.breach) broken.push(`${rel}: ${result.breach}`);
-      else shot[rel] = result.shots;
-      result.cut?.forEach((name) => cuts.push(`${rel}: the ${name} state is cut at ${MAX_HEIGHT}px, taller than one screenshot holds`));
+  // Pages are walked a few at a time and reported in their order, whichever finishes first.
+  const files = pages(pagesDir);
+  const walked = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(WORKERS, files.length) }, async () => {
+    while (next < files.length) {
+      const i = next++;
+      walked[i] = await walk(browser, base, path.relative(pagesDir, files[i]));
     }
-    await page.close();
+  }));
+  for (const { rel, shots, breaches: found, notes } of walked) {
+    if (shots) shot[rel] = shots;
+    broken.push(...found.map((b) => `${rel}: ${b}`));
+    cuts.push(...notes.map((n) => `${rel}: ${n}`));
   }
 
   await browser.close();
   server.close();
-  fs.writeFileSync(path.join(outDir, "index.html"), index(shot));
+  if (!check) fs.writeFileSync(path.join(outDir, "index.html"), index(shot));
 
   const count = Object.values(shot).reduce((n, s) => n + s.length, 0);
-  console.log(`${count} shots of ${Object.keys(shot).length} pages — open ${path.join(outDir, "index.html")}`);
+  console.log(check
+    ? `${count} states of ${Object.keys(shot).length} pages keep the page contract`
+    : `${count} shots of ${Object.keys(shot).length} pages — open ${path.join(outDir, "index.html")}`);
   cuts.forEach((c) => console.log(`  ${c}`));
   if (broken.length) {
     console.error(`${broken.length} page contract breach(es) — a brief fixes them, never an edit in the mirror:`);

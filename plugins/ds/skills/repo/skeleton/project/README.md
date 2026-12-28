@@ -14,7 +14,7 @@ Its export is mirrored into one folder, and nothing else here is Claude Design's
 
 ```
 pages/                 the Project's export, mirrored by bin/sync; never edited here
-pages/_ds/<id>/        the snapshot of the linked Design System the pages render against, committed
+pages/ds/<id>/         the snapshot of the linked Design System the pages render against, committed
 ```
 
 <!-- FILL: keep this paragraph when the Project draws against a file authored here, else delete it. -->
@@ -37,7 +37,7 @@ lib/                   the generators, shots.js among them
 dist/                  what crosses into the application — generated, committed
 test/                  the generators' tests, and bin/sync's
 bin/sync               mirror a fresh export into pages/
-bin/ds-status          whether pages/_ds/ carries what the linked Design System does
+bin/ds-status          whether pages/ds/ carries what the linked Design System does
 bin/shots              every page in every state, the application surface alone, into tmp/shots/
 bin/serve              every page from a real origin, with a directory listing at /
 ```
@@ -48,7 +48,7 @@ bin/serve              every page from a real origin, with a directory listing a
 bundle install  # once: the gems rake needs
 bin/sync        # mirror ~/Downloads/__NAME__-project.zip; refuses an incomplete export, a Design System's, a note, or an edited upstream file
 rake            # every check, then the tests — the gate before each merge
-bin/ds-status   # what pages/_ds/ lacks, from the two manifests
+bin/ds-status   # what pages/ds/ lacks, against the shared system's checkout
 bin/shots       # screenshot every page in every state, and name each page that breaks the page contract
 bin/serve       # browse every page on http://localhost:8000
 ```

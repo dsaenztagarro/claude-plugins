@@ -8,7 +8,7 @@ Read this file before creating a design repository, adding a folder to one, or r
 
 | kind | what it designs | its Claude Design project | who consumes what it generates |
 |---|---|---|---|
-| **a product's design** — `<project>-ds` | one application's own surfaces | a **Project**: pages, plus a `_ds/` snapshot of the design system it is bound to | that application |
+| **a product's design** — `<project>-ds` | one application's own surfaces | a **Project**: pages, plus a `ds/` snapshot of the design system it is bound to | that application |
 | **a shared design system** — `<brand>-ds` | what every application in a family shares: components, tokens, patterns | a **Design System**, which each product's Project is linked to | each product design, and each application in the family |
 
 **A product's design is a Project linked to the shared Design System; anything several applications share is a Design System, in a repository of its own.**
@@ -18,7 +18,7 @@ A Project's repository may keep files under `system/` only when it authors them 
 
 **What a Design System export holds**, as observed in exports:
 
-- `_ds_manifest.json`, the index of every token and component, which a Project's `_ds/` snapshot carries too;
+- `tokens.css`, `components/bundle.css` and `components/bundle.js`, every token and component as pages load them, which a Project's `ds/` snapshot carries too; a system from before the Design System format has `_ds_manifest.json`, the index of both;
 - `components/`, `tokens/` and `guidelines/`, the system itself;
 - `templates/`, starter layouts the system offers the Projects linked to it — never an application's pages, which are that application's Project, in its own repository;
 - `_ds_bundle.js`, the compiled components the design agent renders;
@@ -47,7 +47,7 @@ A Project's repository may keep files under `system/` only when it authors them 
 |   +-- README.md           what belongs here, the lifecycle, how to write one
 |   +-- proposed/           <theme>.brief.md, one open brief per theme
 +-- pages/                  a Project export, mirrored                     (product)
-|   +-- _ds/<project-id>/   the design-system snapshot the pages render against, committed
+|   +-- ds/<system-id>/     the design-system snapshot the pages render against, committed
 +-- system/                 a Design System export, mirrored; authored and pushed up  (a Project's: upstream files only)
 +-- references/             hand-authored material the projects draw on; never touched by bin/sync
 +-- vendor/<shared>-ds/     the shared system's build inputs, copied whole  (when the generator needs them)
@@ -57,7 +57,7 @@ A Project's repository may keep files under `system/` only when it authors them 
 +-- dist/                   the generated artefacts that cross, committed
 +-- bin/
 |   +-- sync                mirror a fresh export
-|   +-- ds-status           whether pages/_ds/ carries what the shared system does   (product)
+|   +-- ds-status           whether pages/ds/ carries what the shared system does   (product)
 |   +-- shots               every page in every state, the surface alone, into tmp/shots/   (product)
 |   +-- serve               every page from a real origin, with a directory listing
 |   +-- vendor-sync         refresh vendor/ from the shared system's checkout
@@ -86,9 +86,9 @@ The requests made **to this repository's Claude Design project**, and nothing el
 ### `pages/` — a Project export
 
 - **A mirror.** `bin/sync` writes it with `rsync -a --delete`; nobody edits it by hand, and it is committed as produced, defects included.
-- **`pages/_ds/<project-id>/` is committed.** It is the snapshot of the shared system the pages were drawn and render against, as the export carries it. A page must render the same on any clone, so it is never a symlink to a local checkout of the shared system, and never git-ignored.
+- **`pages/ds/<system-id>/` is committed**, or `pages/_ds/<project-id>/` in an export from before the Design System format. It is the snapshot of the shared system the pages were drawn and render against, as the export carries it. A page must render the same on any clone, so it is never a symlink to a local checkout of the shared system, and never git-ignored.
 - **`bin/ds-status` says whether that snapshot is current**, by comparing its `_ds_manifest.json` with the shared system's; `ds:handoff` §5 has how the copy is refreshed.
-- The snapshot is not a second source: the shared system's repository is. A diff between `pages/_ds/<project-id>/` and the shared system's `system/` shows how far behind it is.
+- The snapshot is not a second source: the shared system's repository is. A diff between `pages/ds/<system-id>/` and the shared system's `system/` shows how far behind it is.
 - What a page may hold is ruled in §4 of the skill: the surface, never the application, marked up so `bin/shots` can find the surface and walk its states.
 
 ### `system/` — a Design System project
@@ -105,7 +105,7 @@ Hand-authored material the projects draw on and the generators do not read: cros
 ### `vendor/<shared>-ds/`
 
 What the **generator** needs from the shared system — its generator code, its base palette, its component tier — copied whole by `bin/vendor-sync` and committed, so `rake` runs on a clone with nothing else checked out.
-It is not the rendering snapshot (that is `pages/_ds/`), and it is absent when the generator needs nothing from the shared system.
+It is not the rendering snapshot (that is `pages/ds/`), and it is absent when the generator needs nothing from the shared system.
 
 ### `dist/`
 
@@ -123,14 +123,14 @@ The generators, and their tests. `test/` also holds `bin/sync`'s tests, each run
 ### `bin/`
 
 - **`sync`** mirrors a fresh export. Its refusals are the review gate, each leaves the mirror untouched, and each has a test:
-  - an incomplete export — no `_ds_manifest.json`, or a root file the repository lists as required missing: a web export's root stylesheet, while a terminal client's export lists none;
+  - an incomplete export — no design system in it, neither a Project's copy nor a Design System's own marker, or a root file the repository lists as required missing: a web export's root stylesheet, while a terminal client's export lists none;
   - an export of the other kind — a Project's export into a Design System's repository, or a Design System's into a Project's;
   - an export whose copy of a file this repository authors upstream differs or is missing;
-  - a note beside the pages — any Markdown file outside `_ds/` other than the project's own files the repository lists, by default `readme.md`, `AGENTS.md` and `CLAUDE.md`: a request it carries belongs in the open brief of the repository whose project will draw it.
+  - a note beside the pages — any Markdown file outside `ds/` other than the project's own files the repository lists, by default `readme.md`, `AGENTS.md` and `CLAUDE.md`: a request it carries belongs in the open brief of the repository whose project will draw it.
 - It never mirrors authoring screenshots, and replaces a symlinked snapshot with the export's own.
 - It stages into a git-ignored `tmp/`, deletes only inside the checkout, mirrors, reports what changed, and leaves committing to a person.
-- **`ds-status`**, in a product's repository, compares the `_ds/` snapshot's manifest with the shared system's, and exits 1 when the snapshot lacks a token or component the shared system carries.
-- **`shots`**, in a product's repository, runs after every sync: it reaches each state of each page at its address, `#state=<family>/<state>`, checks that the State row names it, hides `[data-design-chrome]`, and screenshots the `[data-surface]` element whole into the git-ignored `tmp/shots/`, with an `index.html` contact sheet; it exits 1 naming each page that breaks the page contract (§4 of the skill). The generator is `lib/shots.js`; Playwright drives the installed Chrome from a cache outside the repository, and its test skips, saying so, where node or a browser is missing.
+- **`ds-status`**, in a product's repository, compares the tokens and components the `ds/` snapshot carries with the shared system's, and exits 1 when the snapshot lacks a token or component the shared system carries.
+- **`shots`**, in a product's repository, reaches each state of each page at its address, `#state=<family>/<state>`, checks that the State row names it, hides `[data-design-chrome]`, and screenshots the `[data-surface]` element whole into the git-ignored `tmp/shots/`, with an `index.html` contact sheet; it exits 1 naming each page that breaks the page contract (§4 of the skill). `bin/sync` runs it with `--check`, which reaches every state and takes no screenshot, since the pictures are most of its time and only a person who looks needs them. The generator is `lib/shots.js`; Playwright drives the installed Chrome from a cache outside the repository, and its test skips, saying so, where node or a browser is missing.
 - **`serve`** serves the checkout on a real origin with `python3 -m http.server`, so a page that fetches anything works as it does in Claude Design.
 - **`vendor-sync`** refreshes `vendor/` from a checkout of the shared system.
 

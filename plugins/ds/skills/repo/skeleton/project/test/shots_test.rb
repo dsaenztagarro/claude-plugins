@@ -133,6 +133,24 @@ class ShotsTest < Minitest::Test
     assert_match(%r{surface\.html: its address #state=list/error does not show the "List · Error" state}, out)
   end
 
+  test "a page that draws nothing on a load is loaded again, and named for it" do
+    late = <<~HTML
+      <script>
+        if (!sessionStorage.getItem("loaded")) {
+          sessionStorage.setItem("loaded", "1");
+          document.querySelector("main").remove();
+        }
+      </script>
+    HTML
+    page "surface.html", states: ["List"], bar: false, prose: late
+
+    out, status = shots
+
+    assert status.success?, out
+    assert_match(/1 shots of 1 pages/, out)
+    assert_match(/surface\.html: drew nothing on 1 of 2 loads/, out)
+  end
+
   test "a state named Family · state belongs to the family before the separator" do
     page "surface.html", states: ["List", "List · Filtered", "Record · Read", "Record · Edit"]
 
@@ -141,6 +159,50 @@ class ShotsTest < Minitest::Test
     assert status.success?, out
     assert_equal %w[01-list.png 02-list-filtered.png 03-record-read.png 04-record-edit.png],
                  Dir.children(File.join(@out, "surface")).sort
+  end
+
+  test "a check reaches every state and takes no screenshot" do
+    page "surface.html", states: ["List", "List · Error"]
+
+    out, status = shots("--check")
+
+    assert status.success?, out
+    assert_includes out, "2 states of 1 pages keep the page contract"
+    refute_path_exists @out
+  end
+
+  test "a check names the breach a full run names" do
+    page "surface.html", states: ["List", "List · Error"], tabs: %w[Default Failed]
+
+    out, status = shots("--check")
+
+    assert_equal 1, status.exitstatus
+    assert_match(/surface\.html: at the "List · Error" state, its state bar reads "Failed"/, out)
+  end
+
+  test "a page inside the design system's copy is not this project's" do
+    page "surface.html", states: ["Empty"]
+    %w[ds _ds].each do |folder|
+      FileUtils.mkdir_p(File.join(@pages, folder, "shared"))
+      File.write(File.join(@pages, folder, "shared/preview.html"), "<main></main>")
+    end
+
+    out, status = shots("--check")
+
+    assert status.success?, out
+    assert_includes out, "1 states of 1 pages"
+  end
+
+  # Pages are walked several at a time, so the slowest one finishes last whatever its name.
+  test "breaches are named in the pages' order" do
+    names = %w[a b c d e f].map { |name| "#{name}.html" }
+    names.each { |name| page name, states: ["Empty"], surface: false }
+    page "a.html", states: ["List", "List · Error"], addressable: false
+
+    out, status = shots("--check")
+
+    assert_equal 1, status.exitstatus
+    assert_equal names, out.scan(/^  (\w\.html):/).flatten
   end
 
   private
@@ -182,8 +244,8 @@ class ShotsTest < Minitest::Test
     state.split(" · ", 2).map { |part| part.downcase.gsub(/[^a-z0-9]+/, "-").gsub(/\A-|-\z/, "") }.join("/")
   end
 
-  def shots
-    out, err, status = Open3.capture3(SCRIPT, @pages, @out)
+  def shots(*options)
+    out, err, status = Open3.capture3(SCRIPT, *options, @pages, @out)
     skip "bin/shots cannot run here — #{err.lines.first&.strip}" if status.exitstatus == 2
     [out + err, status]
   end

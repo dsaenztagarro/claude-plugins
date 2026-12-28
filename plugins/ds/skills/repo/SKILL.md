@@ -68,7 +68,7 @@ Then resolve every `FILL` marker (`grep -rn FILL .`):
 - **`.design-sync/`**, a Design System's — the system's id in `config.json`, and in `NOTES.md` the paths that flow each way.
 - **`AGENTS.md`** — the consuming application, and which paths flow which way.
 - **`briefs/README.md`** — what belongs here, for this kind.
-- **`bin/sync`** — `REQUIRED_ROOT_FILES` lists what a complete export carries at its root: a web export's root stylesheet, nothing for a terminal client's. `UPSTREAM` lists each authored file as `<path in this repository>:<path in the export>`, so a product's palette authored under `system/` is compared with the copy its export carries. `PROJECT_FILES` lists the Markdown files the project keeps as its own — by default `readme.md`, `AGENTS.md` and `CLAUDE.md` — and a shared system adds the patterns of its component and skill documents; any other Markdown outside `_ds/` is a note, and the export is refused. `EXCLUDES` keeps its default unless the project carries other authoring noise.
+- **`bin/sync`** — `REQUIRED_ROOT_FILES` lists what a complete export carries at its root: a web export's root stylesheet, nothing for a terminal client's. `UPSTREAM` lists each authored file as `<path in this repository>:<path in the export>`, so a product's palette authored under `system/` is compared with the copy its export carries. `PROJECT_FILES` lists the Markdown files the project keeps as its own — by default `readme.md`, `AGENTS.md` and `CLAUDE.md` — and a shared system adds the patterns of its component and skill documents; any other Markdown outside `ds/` is a note, and the export is refused. `EXCLUDES` keeps its default unless the project carries other authoring noise.
 - **`Rakefile`** — the generator's task and its `:check`, ahead of `:test`.
 
 ## 4. Add the generator
@@ -85,7 +85,7 @@ The README states the kind and the link, never the clicks that make them: the st
 
 Seed its own `readme.md` with the rules that must hold in every export, so that no brief has to restate them — through `/design-sync` for a Design System; for a Project, which `/design-sync` does not reach, a person adds the file:
 
-- for a product's project, the surface-only rule and its markup contract (`ds:handoff` §4), so that `bin/shots` can shoot every page;
+- for a product's project, the surface-only rule and its markup contract (`ds:handoff` §4), so that `bin/sync` can check every page and `bin/shots` shoot it;
 - for every project, that it never writes a request, a note or a plan into its files: a component it thinks every application should share is raised in the design chat, and `bin/sync` refuses an export carrying such a file;
 - for a product's project bound to a shared system, that a stand-in's marker reads `STAND-IN — delete when the design system lands <Component>`, where `<Component>` is the one PascalCase name the shared system will list it under.
 A Design System records its id in `.design-sync/config.json`, and what a future `/design-sync` must know in `.design-sync/NOTES.md`. A Project keeps neither: nothing reaches it through `/design-sync`.
@@ -93,7 +93,7 @@ A Design System records its id in `.design-sync/config.json`, and what a future 
 ## 6. First export, then the gate
 
 ```bash
-bin/sync       # mirror the first export; a product's also shoots every page into tmp/shots/
+bin/sync       # mirror the first export; a product's also checks every page against the page contract
 rake           # the generator's check, then every test
 ```
 

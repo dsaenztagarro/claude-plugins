@@ -3,7 +3,7 @@
 # sync — mirror a fresh Claude Design export of the __NAME__ project into this repository.
 #
 # KIND names the project type, and with it where the export lands:
-#   project  a Project export     -> pages/   (its _ds/ snapshot included, committed)
+#   project  a Project export     -> pages/   (its copy of the design system, ds/, included, committed)
 #   system   a Design System export -> system/
 #
 # The mirror is `rsync -a --delete`: a hand edit inside it is reverted without warning, and
@@ -37,7 +37,7 @@ UPSTREAM=()
 REQUIRED_ROOT_FILES=()
 
 # The Markdown files the project keeps as its own, each a path relative to the export root, or a
-# pattern whose * also crosses folders, matched in any case. Any other Markdown outside _ds/ is a note — a request, a
+# pattern whose * also crosses folders, matched in any case. Any other Markdown outside the design system's copy is a note — a request, a
 # plan — and the export is refused: a request belongs in the open brief of the repository whose
 # project will draw it, where an export cannot delete it.
 PROJECT_FILES=(readme.md AGENTS.md CLAUDE.md)
@@ -100,20 +100,26 @@ fi
 search_root="$stage"
 
 # --- Locate the export root, and refuse an incomplete one or the other kind --
-# Both kinds carry _ds_manifest.json: a Design System at its root, a Project nested under
-# _ds/<project>/, the snapshot of the design system its pages are bound to.
-manifest=$(find "$search_root" -type f -name _ds_manifest.json -print | awk '{ print length, $0 }' | sort -n | head -1 | cut -d' ' -f2-)
-if [[ -z "$manifest" ]]; then
-  echo "error: no _ds_manifest.json under $source — an incomplete export, or not a Claude Design one. Nothing was mirrored." >&2
+# A Design System carries design-system.json or _ds_manifest.json at its root. A Project carries a
+# copy of the design system its pages are bound to, one folder down: ds/<system>/, known by its
+# components/bundle.js, or _ds/<system>/, known by its _ds_manifest.json, in an export from before
+# the Design System format. The shallowest marker is the root's.
+marker=$(cd "$search_root" && find . -type f \( -name design-system.json -o -name _ds_manifest.json -o -name bundle.js \) -print |
+  { grep -E '/(design-system\.json|_ds_manifest\.json|ds/[^/]+/components/bundle\.js)$' || true; } |
+  awk '{ print length, $0 }' | sort -n | head -1 | cut -d' ' -f2-)
+if [[ -z "$marker" ]]; then
+  echo "error: no design system under $source — neither a copy in ds/<system>/ or _ds/<system>/, nor a design-system.json or _ds_manifest.json: an incomplete export, a project linked to no design system, or not a Claude Design export. Nothing was mirrored." >&2
   exit 1
 fi
-manifest_dir=$(dirname "$manifest")
-if [[ "$(basename "$(dirname "$manifest_dir")")" == "_ds" ]]; then
+system_dir=$(dirname "$search_root/${marker#./}")
+if [[ "$(basename "$marker")" == bundle.js ]]; then system_dir=$(dirname "$system_dir"); fi
+snapshot=$(basename "$(dirname "$system_dir")")
+if [[ "$snapshot" == ds || "$snapshot" == _ds ]]; then
   export_kind=project
-  export_root=$(dirname "$(dirname "$manifest_dir")")
+  export_root=$(dirname "$(dirname "$system_dir")")
 else
   export_kind=system
-  export_root="$manifest_dir"
+  export_root="$system_dir"
 fi
 if [[ "$export_kind" != "$KIND" ]]; then
   echo "error: this is a $export_kind export, and this repository mirrors a $KIND export. Nothing was mirrored." >&2
@@ -132,11 +138,12 @@ done
 # the design. The list is matched by its exact name, which find compares even on a filesystem
 # that would open README.md as readme.md. Each page loads _runtime/ through a script tag whose key
 # is new in every export: dead without the folder, and a change to every page if it stayed.
+# The expression holds no {}, which GNU find would take for a second file list and refuse.
 if [[ -d "$export_root/_runtime" ]]; then
   rm -rf "$export_root/_runtime"
   find "$export_root" -maxdepth 1 -type f \( -name README.md -o -name 'README-[0-9].md' \) -delete
   find "$export_root" -type f -name '*.html' -exec perl -pi -e \
-    's{<script\b[^>]*\bsrc="[^"]*_runtime/open-from-disk\.js"[^>]*></script>}{}g' {} +
+    's#<script\b[^>]*\bsrc="[^"]*_runtime/open-from-disk\.js"[^>]*></script>##g' {} +
 fi
 
 # --- Drop the PNGs nothing draws ----------------------------------------------
@@ -155,6 +162,7 @@ done < <(find "$export_root" -type f -name '*.png')
 # --- No note beside the pages ------------------------------------------------
 # Only what the mirror copies is judged: the snapshot and everything EXCLUDES drops are skipped.
 skipped=(-name _ds)
+if [[ "$export_kind" == project ]]; then skipped+=(-o -path "./$snapshot"); fi
 for pattern in "${EXCLUDES[@]}"; do skipped+=(-o -name "${pattern%/}"); done
 notes=()
 shopt -s nocasematch
@@ -222,15 +230,17 @@ if git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   fi
 fi
 
-# --- Shots of every page, the surface alone ----------------------------------
-# A contract breach is reported, not refused: the mirror is the record of what the project drew,
-# and the fix is a brief.
+# --- The page contract -------------------------------------------------------
+# Every state of every page is reached and none is photographed: the pictures take many times as
+# long, and only a reader of them needs any. A breach is reported, not refused: the mirror is the
+# record of what the project drew, and the fix is a brief.
 if [[ "$KIND" == "project" && -x "$repo_root/bin/shots" ]]; then
-  shots_status=0
-  "$repo_root/bin/shots" || shots_status=$?
-  case "$shots_status" in
+  check_status=0
+  "$repo_root/bin/shots" --check || check_status=$?
+  case "$check_status" in
     0) ;;
     1) echo "  brief the pages named above; commit the mirror as produced." ;;
-    *) echo "  no shots taken; the mirror is complete." ;;
+    *) echo "  the pages were not checked; the mirror is complete." ;;
   esac
+  echo "screenshots, when you want to look: bin/shots"
 fi
