@@ -10,7 +10,7 @@ claude plugin marketplace add dsaenztagarro/claude-plugins
 |---|---|---|
 | [`lean`](plugins/lean/README.md) | the agent-sdlc delivery pipeline as skills and agents only: plan, run, amend, review, close, pause, resume, release and roadmap | `claude plugin install lean@dsaenz` |
 | [`ds`](plugins/ds/README.md) | the Claude Design handoff: design repositories, briefs, reading an export back and adopting it | `claude plugin install ds@dsaenz` |
-| [`relay`](plugins/relay/README.md) | the same pipeline conducted by a workflow: a signed-off ticket to a pull request as one flow, with a person's checkpoint where it waits | `claude plugin install relay@dsaenz` |
+| [`flow`](plugins/flow/README.md) | the same pipeline conducted by a workflow: a signed-off ticket to a pull request as one flow, with a person's checkpoint where it waits | `claude plugin install flow@dsaenz` |
 
 Each plugin's README lists its skills and agents.
 A plugin is installed once per machine, never copied into a project: every project on the machine reads the same copy, and `claude plugin update` moves them all.
@@ -21,11 +21,11 @@ The project template these plugins read from, `AGENTS.md` and its routing table,
 
 ```bash
 claude plugin validate .                                   # every manifest, skill, agent and workflow
-npm --prefix plugins/relay/dev ci && npm --prefix plugins/relay/dev test
-npm --prefix plugins/relay/dev run typecheck && npm --prefix plugins/relay/dev run build:check
+npm --prefix plugins/flow/dev ci && npm --prefix plugins/flow/dev test
+npm --prefix plugins/flow/dev run typecheck && npm --prefix plugins/flow/dev run build:check
 ```
 
-To use the plugins you are changing, add the marketplace from a clone instead of from GitHub; the install names stay `lean@dsaenz`, `ds@dsaenz` and `relay@dsaenz`.
+To use the plugins you are changing, add the marketplace from a clone instead of from GitHub; the install names stay `lean@dsaenz`, `ds@dsaenz` and `flow@dsaenz`.
 
 ```bash
 claude plugin marketplace add <path-to-clone>

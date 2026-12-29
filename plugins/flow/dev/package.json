@@ -1,0 +1,23 @@
+{
+  "name": "flow-plugin-dev",
+  "private": true,
+  "description": "What the plugin's tests and type check need; the plugin itself has no dependencies.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:update": "vitest run -u",
+    "record": "vitest run --config record.config.mts",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node build.mts",
+    "build:check": "node build.mts --check"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.3",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  }
+}

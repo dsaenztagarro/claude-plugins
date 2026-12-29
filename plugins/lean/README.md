@@ -28,7 +28,7 @@ The plugin is Markdown only: skills, agents and the references they read. A sess
 Its text is checked by an [eval suite](evals/README.md), run with Anthropic's `claude plugin eval`; only someone changing the plugin needs it.
 `/lean:run` and `/lean:review` dispatch the plugin's agents — clarifier, design-gate, builder, checker, rules, verifier, security, fixer, walker — each with its own tools and model.
 `/lean:run` and `/lean:release` start only when you type them: they push, tag and open pull requests, so Claude never starts one from a phrase. The other skills Claude may also start when a request matches.
-Their findings live in one `FINDINGS:` comment on the ticket, each with an id, and the rules that make fix rounds converge or stop are the skills' own text: a session keeps them, and nothing refuses a session that does not. [`relay`](../relay/README.md) is the same pipeline with those rules held by code.
+Their findings live in one `FINDINGS:` comment on the ticket, each with an id, and the rules that make fix rounds converge or stop are the skills' own text: a session keeps them, and nothing refuses a session that does not. [`flow`](../flow/README.md) is the same pipeline with those rules held by code.
 A code-intelligence plugin for the project's language gives the agents diagnostics and references through the LSP tool, and turning on push notifications in `/config` tells you when a run needs you.
 
 ## How to use it

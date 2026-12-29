@@ -9,14 +9,14 @@ permissions:
   contents: read
 
 jobs:
-  relay-plugin:
+  flow-plugin:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22.18'
-      - run: npm --prefix plugins/relay/dev ci
-      - run: npm --prefix plugins/relay/dev test
-      - run: npm --prefix plugins/relay/dev run typecheck
-      - run: npm --prefix plugins/relay/dev run build:check
+      - run: npm --prefix plugins/flow/dev ci
+      - run: npm --prefix plugins/flow/dev test
+      - run: npm --prefix plugins/flow/dev run typecheck
+      - run: npm --prefix plugins/flow/dev run build:check
