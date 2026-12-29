@@ -2,12 +2,12 @@
 
 **Status:** Accepted
 
-When `relay` gains a check, a guard or a refusal, what a change to it has to say, and what its decision records hold.
+When `flow` gains a check, a guard or a refusal, what a change to it has to say, and what its decision records hold.
 How a run works is the workflow-runs record.
 
 ## Context
 
-`relay` went from nothing to about 7,700 lines of source in ten days, and much of that guards against failures nobody had seen: each change added the refusal it could imagine.
+`flow` went from nothing to about 7,700 lines of source in ten days, and much of that guards against failures nobody had seen: each change added the refusal it could imagine.
 Every such part can fail on its own, and when it does it stops a run that did nothing wrong.
 Its decision record grew the same way, restating the code's mechanism until the decisions were hard to find in it.
 
@@ -26,7 +26,7 @@ Each is listed below with its reason.
 
 ### A change says what it removes
 
-Every change leaves `relay` more robust and its code simpler.
+Every change leaves `flow` more robust and its code simpler.
 A brittle part is replaced, not worked around: a convention in free text by a type, a special case by one rule where the value is written, a guard in one reader by a rule at the writer, a list of what is refused by a rule derived from what is declared.
 A change adds a mechanism beside an old one only with the reason the old one cannot carry it.
 
@@ -63,4 +63,4 @@ Each change that removes one adds a line here: the check, why no run needed it, 
 
 ## References
 
-`.claude/rules/relay.md` states these rules where a session working on `relay` meets them.
+`.claude/rules/flow.md` states these rules where a session working on `flow` meets them.

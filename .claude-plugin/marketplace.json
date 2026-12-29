@@ -14,9 +14,9 @@
       "description": "The Claude Design handoff: design repositories, briefs, reading an export back and adopting it"
     },
     {
-      "name": "relay",
-      "source": "./plugins/relay",
-      "description": "A signed-off ticket to a pull request, or a roadmap to merged epics, conducted by workflows in legs: a person's checkpoint between them, or a drive's record in their place"
+      "name": "flow",
+      "source": "./plugins/flow",
+      "description": "The agent-sdlc delivery pipeline conducted by workflows: a signed-off ticket to a pull request, or a roadmap to merged epics, as one flow run from the top over the answers a run holds, with a person's checkpoint where the flow waits, or a drive's record in their place"
     }
   ]
 }

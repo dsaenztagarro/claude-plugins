@@ -3,7 +3,7 @@
 **Status:** Accepted.
 Being built under epic #125: a section that names an open ticket states a position its code does not hold yet, and loses the name when the ticket closes.
 
-What a repository declares to `relay`, how a run proves a change against it, and how a design's live checks run.
+What a repository declares to `flow`, how a run proves a change against it, and how a design's live checks run.
 How the run around them works is the workflow-runs record.
 
 ## Context
@@ -13,10 +13,10 @@ A gate that runs what the repository itself declares, records the result against
 
 ## Decisions
 
-### A repository states itself in one file, `relay.json`, read at the base
+### A repository states itself in one file, `flow.json`, read at the base
 
 A repository the run changes declares, at its root, the steps that prove a change — install, build, check, test — its subsystems with their paths, test files and the command that runs only their tests, and the roles its live checks run as.
-It is the only file `relay` reads from a repository.
+It is the only file `flow` reads from a repository.
 The gate reads it at the run's recorded base, so a change cannot edit its own gate.
 It is JSON: Node parses it with nothing installed, and an install of the plugin carries no package.
 Machine facts, such as where a live role's target is, come from environment variables the file names; behaviour the agents follow stays in the repository's `AGENTS.md` and its path-scoped rules.
@@ -79,4 +79,4 @@ Preflight checks each role a line of the ticket names, and fails only for those.
 
 ## References
 
-`npm --prefix plugins/relay/dev test` states the gate's and the live checks' rules.
+`npm --prefix plugins/flow/dev test` states the gate's and the live checks' rules.

@@ -3,8 +3,8 @@
 **Status:** Accepted.
 Being built under epic #125: a section that names an open ticket states a position its code does not hold yet, and loses the name when the ticket closes.
 
-How `relay` takes a signed-off ticket to a pull request with a Workflow script as the conductor: what a run records, the one flow every start of the workflow runs, what it trusts from an agent, and what may leave the machine.
-What a repository declares for its gate and live checks is the gate record; when a check is worth building is the principles record; what ships, and why `relay` is a plugin of its own beside `lean`, is the distribution record.
+How `flow` takes a signed-off ticket to a pull request with a Workflow script as the conductor: what a run records, the one flow every start of the workflow runs, what it trusts from an agent, and what may leave the machine.
+What a repository declares for its gate and live checks is the gate record; when a check is worth building is the principles record; what ships, and why `flow` is a plugin of its own beside `lean`, is the distribution record.
 
 ## Context
 
@@ -16,10 +16,10 @@ Its agents are not dispatched through the Agent tool, and its journal's layout i
 
 ### A run is a record, and every judgement is read from it
 
-A run's record is one append-only file in `.relay/runs/<ticket>/`, below the folder the session started in, beside the run's worktrees.
+A run's record is one append-only file in `.flow/runs/<ticket>/`, below the folder the session started in, beside the run's worktrees.
 It holds facts only: the run's launch and each start of its workflow, each agent's answer, each gate round, each live run, each publish, and each approval, note, dismissal and decision.
 Where the run stands — the next step, a checkpoint it waits at, the open findings, whether a fix moved anything — is derived from those facts each time it is read, by one view that every reader asks; nothing writes a judgement down, so a later fact never leaves one stale.
-A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it, naming the relay version that finishes it; a drive's record is refused the same way, naming the command that opens a new record over it.
+A record carries its format, and a version of the plugin refuses a pass written in another format rather than guess at it, naming the flow version that finishes it; a drive's record is refused the same way, naming the command that opens a new record over it.
 Only the plugin's scripts write the record and the gate's results; the hooks refuse an edit of either.
 
 ### Every rule of a run has one module, which the flow and the record both ask
@@ -87,7 +87,7 @@ A schema built at run time narrows one declared once — the label and launch an
 
 ### Whoever answers at a checkpoint is recorded, and a decision makes a question fixable
 
-An approval, a note, a dismissal and a decision carry who gave it: `developer` from the command line, which cannot name anyone else, or `relay:decider` from a drive alone.
+An approval, a note, a dismissal and a decision carry who gave it: `developer` from the command line, which cannot name anyone else, or `flow:decider` from a drive alone.
 A drive's run takes no answer from the command line at all, the approval of its live lines included: nobody is present in an unattended drive, so `developer` would record a word nobody gave.
 A decision turns a question into a finding the fix rounds take, and hands the decision to the fixer.
 The round cap does not move for it: a decided question with no fix round left stays under Still open, where the drive's merge rule refuses its ticket, since a decision that bought a round would be a second place deciding whether a loop gets one.
@@ -131,14 +131,14 @@ A run's start records each repository's source, and the cut fetches it, reads th
 One module owns each kind of IO — the worktrees, the forge's pull requests, the push of a branch — and a source test refuses any other file that spells them.
 
 _Built by #133:_ a worktree a cut replaces is recorded by its content id, and nothing else is kept of it: taking the id writes its tree into the repository's object store, and the cut prints the one command that restores it.
-No cut is refused for what an earlier pass left, and relay keeps nothing under a ref of its own.
+No cut is refused for what an earlier pass left, and flow keeps nothing under a ref of its own.
 The restore window is git's: a tree no ref names is pruned once its grace period has passed, two weeks by default.
 
 ### What an agent's shell may run is derived from what its repository declares
 
 _Built by #130._
 
-An agent that writes code — the planner, the test-author, the implementer and the fixer — runs in its shell only a program a declared step of its repository's `relay.json` starts with, read at the base; git, less a push and a write to the stash; and the relay scripts it is told to run.
+An agent that writes code — the planner, the test-author, the implementer and the fixer — runs in its shell only a program a declared step of its repository's `flow.json` starts with, read at the base; git, less a push and a write to the stash; and the flow scripts it is told to run.
 A command of several segments is held segment by segment, and a pipe into a text filter passes.
 It reads with its own tools and writes with its own edits.
 The rule is derived from the declaration, so it covers today's way of merging, opening a pull request or reaching an API and the next one, with no list of them; a contract the change edits does not widen it.
@@ -150,7 +150,7 @@ It is no sandbox: it holds agents to their own tools, which is what goes wrong, 
 While a run or a drive below the session is open, the hooks refuse the session a raw push or pull request, whatever it names, and every way to merge a pull request or mark one ready, and point to publish and to the drive's merge: a person merges what a person's run published.
 They refuse it a write to a record or the gate's results and an import of the modules that write them, since a single shell line could otherwise append a fact only a script may.
 The guard reads a command's text, so a command run through another shell, built at run time, written to a script then run, or sent to the forge's API by another tool stays open; the boundary that holds an unattended merge is the forge's branch protection, which the drive never bypasses.
-The hooks start below any folder holding `.relay`, so a drive with no run yet is guarded too, and a session below none starts no process for them.
+The hooks start below any folder holding `.flow`, so a drive with no run yet is guarded too, and a session below none starts no process for them.
 A closed or abandoned run guards nothing.
 
 ### A run posts its status on the ticket when it closes
@@ -159,7 +159,7 @@ The status is what two pipelines are compared on: each node with its wall-clock,
 
 ### A drive's work merges through the record
 
-A drive builds a roadmap one ticket at a time, each in a run of its own, and its record (`.relay/drives/<roadmap>/record.jsonl`, in a format of its own) holds facts only: what the tracker showed, each epic branch made, each run started, each merge, each epic pull request and live run, each stop.
+A drive builds a roadmap one ticket at a time, each in a run of its own, and its record (`.flow/drives/<roadmap>/record.jsonl`, in a format of its own) holds facts only: what the tracker showed, each epic branch made, each run started, each merge, each epic pull request and live run, each stop.
 One view reads it: the queue in the tracker's sub-issue order, a ticket ready when it is open and every blocker is closed or merged in this drive, and each ticket's state.
 A run's outcome is read through the run's own view, never by folding its events, and `next` names the one action that is due, so a session that died resumes from it.
 Readiness, both merges and stopping are one rule each, in `rules/queue.mts`, `rules/merge.mts` and `rules/stop.mts`, and a source test refuses any other file that decides them.
@@ -173,7 +173,7 @@ The push goes through the git seam as a plain push of a given commit: no upstrea
 An outcome is `failed` for an abandoned run, a draft red on its change, or a run closed with a blocking finding open; `unverified` for a draft no change of its own caused; `blocked` for a ticket a rule refused.
 `failed` and `unverified` count toward `--max-failures` and `blocked` does not, a merge resets the count, and the drive goes on to the next epic only when the current one has no ticket that is not merged and no live line red on its head: verified over more.
 
-An epic merges into the default branch through one pull request per repository, only with `--merge-epics`, with every ticket merged, each ticket's live lines run again on the epic head by the drive itself in a detached worktree (each as its run approved it, its `relay.json` read at its own run's base, its targets from the roles' variables alone), the reviewer's approval of that head, and the forge reporting the pull request clean with its required checks green.
+An epic merges into the default branch through one pull request per repository, only with `--merge-epics`, with every ticket merged, each ticket's live lines run again on the epic head by the drive itself in a detached worktree (each as its run approved it, its `flow.json` read at its own run's base, its targets from the roles' variables alone), the reviewer's approval of that head, and the forge reporting the pull request clean with its required checks green.
 The merge is a merge commit pinned to the approved head with `--match-head-commit`, never `--admin`, `--auto`, `--squash` or `--rebase`, and its state is read back: a pull request the forge left unmerged (queued, auto-merge enabled, merge commits not allowed) stops the drive at the epic boundary for a person.
 A merge commit keeps each ticket's published commit, whose content the gate proved, on the default branch; a squash or a rebase would write commits no gate ran on.
 A drive's live approval is pinned from what the drive posted, never from the session: `drive.mts approve` appends it to the run's record after the brief is written, and a ticket whose design has live lines nobody posted is blocked.
@@ -184,10 +184,10 @@ The drive's record and result files are script-owned like a run's, and a plugin 
 
 ### A drive designs and decides what a ticket leaves open, autonomously
 
-A ticket with no signed-off design is designed by `relay:designer`, which follows the design skill's procedure and answers with structured output instead of asking; what only a decision settles it returns as an open point.
-`drive.mts design-body` renders the design block with `**Autonomous:** relay:drive <roadmap>, <date>` where a person's `**Signed off:**` would stand, so an autonomous design is never read as signed off.
-`relay:clarifier` merges the raw points (a design's open points, a plan the record refused, a question a check asked) and attaches every ticket each affects; each point carries the `path:line` of the code it touches and a theme, the file name of one of the adopter's decision records or `none`, so that a later look across the epic can count them.
-`relay:decider` decides each point with a rationale and sources, researching the code, the records and the web, and `relay:epic-reviewer` reviews an epic's diff against every ticket's design.
+A ticket with no signed-off design is designed by `flow:designer`, which follows the design skill's procedure and answers with structured output instead of asking; what only a decision settles it returns as an open point.
+`drive.mts design-body` renders the design block with `**Autonomous:** flow:drive <roadmap>, <date>` where a person's `**Signed off:**` would stand, so an autonomous design is never read as signed off.
+`flow:clarifier` merges the raw points (a design's open points, a plan the record refused, a question a check asked) and attaches every ticket each affects; each point carries the `path:line` of the code it touches and a theme, the file name of one of the adopter's decision records or `none`, so that a later look across the epic can count them.
+`flow:decider` decides each point with a rationale and sources, researching the code, the records and the web, and `flow:epic-reviewer` reviews an epic's diff against every ticket's design.
 Agents that write and agents that judge run on different models.
 
 `rules/decision.mts` alone decides that a decision stands: with a rationale and at least one source, a `path:line`, a decision-record path or an `https://` URL.
@@ -196,7 +196,7 @@ A ticket named by a point not yet decided is `deferred-on-decision`, and one wit
 
 The `drive-nodes` workflow runs these agents over what `drive.mts args` draws for the agents the drive is at and records with a launch id.
 The hooks record the workflow's start and each answer in the drive's record by that id, as a run's are, and `drive.mts ingest` takes an answer only from the agent type its label names, in the shape the drive contract gives it, and only for what the launch was handed.
-The decider's answers reach a run's checkpoint through that ingest alone, as `note`, `dismiss` or `decide` with `by: relay:decider`; the command line takes no `--by` and refuses a drive's run, and a source test refuses any other module naming the decider's word.
+The decider's answers reach a run's checkpoint through that ingest alone, as `note`, `dismiss` or `decide` with `by: flow:decider`; the command line takes no `--by` and refuses a drive's run, and a source test refuses any other module naming the decider's word.
 
 The drive never writes to the tracker itself, since the Tracker port is read-only and a Jira write goes through an MCP server a script cannot call.
 `design-body` and `decisions-body` print each write, the session makes it, and `posted` records it.
@@ -226,14 +226,14 @@ Its limits are stated rather than closed: a Jira editor is judged by Edit Issues
 
 The resolver has two drive forms.
 `item.mts resolve --for drive` takes a roadmap or an epic, which a build refuses, and `--for build --drive <roadmap>` accepts an autonomous design only while that drive is open and building that ticket.
-A plain `/relay:build` refuses it, naming the drive, even with a `**Signed off:**` line beside the `**Autonomous:**` line: `**Autonomous:**` wins until a person replaces it with `**Signed off:**`, so a person's word is never inferred from a line that sits next to the drive's.
+A plain `/flow:build` refuses it, naming the drive, even with a `**Signed off:**` line beside the `**Autonomous:**` line: `**Autonomous:**` wins until a person replaces it with `**Signed off:**`, so a person's word is never inferred from a line that sits next to the drive's.
 The decisions ticket is named by a `Decisions: <id>` line in the roadmap's body and is never a child of the roadmap or an epic, which `sync` stops the drive on; the navigator is handed the decisions as `drive-render.mts` renders them from the record, never the tracker's body.
 
 ### A drive audits an epic's live lines before it builds, and navigates it while it does
 
 No ticket of an epic builds until the epic's live lines are autonomous, and the drive decides that, not an agent.
-After it has designed every ticket and settled their points, the drive probes each live line itself (`drive.mts probe`, which runs `live.mts probe` over the line) and records each result as a `probed` fact: `relay.json` is read through git from the drive's bare clone at the epic branch's tip, or `origin/<default>` before the branch exists, and targets come from the roles' variables alone, never from a committed `relay.local.json`.
-`relay:verification-auditor` then judges every line beside its recorded probe and maps every line of the epic's done-when to the live lines that prove it; it has no shell and reports no probe result, and an answer that carries one is read for its judgement alone.
+After it has designed every ticket and settled their points, the drive probes each live line itself (`drive.mts probe`, which runs `live.mts probe` over the line) and records each result as a `probed` fact: `flow.json` is read through git from the drive's bare clone at the epic branch's tip, or `origin/<default>` before the branch exists, and targets come from the roles' variables alone, never from a committed `flow.local.json`.
+`flow:verification-auditor` then judges every line beside its recorded probe and maps every line of the epic's done-when to the live lines that prove it; it has no shell and reports no probe result, and an answer that carries one is read for its judgement alone.
 `rules/verifiable.mts` alone decides: a line is autonomous only when its structure is complete (a step with no command or oracle is manual), the drive's probe is green and the auditor judged it so; a done-when line mapped to no ticket's live line fails the same way.
 
 A failing line is a raw point like any other, and its decision must be a re-plan: an autonomous equivalent as a new ticket, an enabling ticket placed first, or a redesign of a ticket the drive designed.
@@ -242,7 +242,7 @@ A line stays failing until its digest changes or its ticket is superseded: an un
 An enabling ticket holds the failure off only while it is unbuilt, and once it is built the line is probed and audited again before its ticket builds; a step that states no command or oracle is never held off by one.
 A manual step in a ticket a person signed off therefore always stops the drive: nothing may edit it, and the person who wrote it is the one to change it.
 
-`relay:navigator`, fresh on every dispatch, looks across the epic with the plan, the remaining designs, the decisions ticket, each repository's epic branch head and `drive.mts signals`, and answers `continue`, `amend`, `insert` or `redirect` with its evidence; an answer with no evidence is `continue`.
+`flow:navigator`, fresh on every dispatch, looks across the epic with the plan, the remaining designs, the decisions ticket, each repository's epic branch head and `drive.mts signals`, and answers `continue`, `amend`, `insert` or `redirect` with its evidence; an answer with no evidence is `continue`.
 `rules/navigate.mts` decides when it runs: after a merge only when a count crossed its threshold since it last ran (a file in findings from three tickets, a theme decided twice), once when merged tickets first reach half of the epic's, and before the epic merges, after `epic-pr` has run the live lines on the head and before the review, with or without `--merge-epics`.
 Signals are derived from the records when read and never stored: each run's fix rounds, findings per file and red live lines, every decision point by the paths and theme it carries, and every refused plan, each with the tickets it touches.
 The auditor and the navigator are stages of the `drive-nodes` workflow, drawn by `drive.mts args` and taken by `ingest` like the others.
@@ -292,4 +292,4 @@ A decision to let a manual step through as accepted, or to run the navigator aft
 
 ## References
 
-`npm --prefix plugins/relay/dev test` states the run's rules, and the record's, the workflow's, the hooks' and the skills'.
+`npm --prefix plugins/flow/dev test` states the run's rules, and the record's, the workflow's, the hooks' and the skills'.
