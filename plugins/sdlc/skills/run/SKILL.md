@@ -99,7 +99,7 @@ A contradiction with a decision record is a question, never a silent amendment o
 ## 3. The design gate
 
 - **No design section in `AGENTS.md`:** no gate, no agent, no `DESIGN:` comment. Go to step 4.
-- **A design section, and `/ds:handoff` not among the available skills:** stop and name `claude plugin install ds@dsaenztagarro`. Another plugin's skill of a similar name is never a stand-in.
+- **A design section, and `/ds:handoff` not among the available skills:** stop and name `claude plugin install ds@dsaenz`. Another plugin's skill of a similar name is never a stand-in.
 - **Otherwise:**
   1. Dispatch `sdlc:design-gate`. It returns one verdict per surface: drawn, undrawn or conflict.
   2. Add each ask to its theme's open brief in the design repository, by that repository's own workflow; open a brief only for a theme none covers. Add the ticket's checkbox for each ask leaving its brief.
