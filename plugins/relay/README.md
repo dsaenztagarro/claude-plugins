@@ -13,7 +13,7 @@ claude plugin install relay@dsaenz
 | `/relay:build` | builds a signed-off ticket: the plan, the implementation, the gate, the checks and the fix rounds as one workflow flow, with a checkpoint for you after the plan and after the findings, then one pull request per repository and the run's status on the ticket. Never merges |
 | `/relay:drive` | builds a roadmap, or one epic of it, ticket after ticket with nobody at the checkpoints: designs the tickets that have no design, decides what they leave open from sources, builds each in a run of its own, merges each into its epic's branch through the record, probes and audits each epic's live checks before it builds, has a navigator re-evaluate the plan while it builds, and with `--merge-epics` merges each finished epic into the default branch. The only command that merges |
 
-`relay` is the same delivery pipeline as [`sdlc`](../sdlc/README.md), conducted the other way: `sdlc` runs every stage from the session, where each one can be seen and steered, and `relay` hands the stretch from the plan to the last check to a workflow, so the order is code and the agents' reports stay out of the session's context.
+`relay` is the same delivery pipeline as [`lean`](../lean/README.md), conducted the other way: `lean` runs every stage from the session, where each one can be seen and steered, and `relay` hands the stretch from the plan to the last check to a workflow, so the order is code and the agents' reports stay out of the session's context.
 The two are installed side by side so the same kind of ticket can be built both ways and compared on what each run records.
 
 It needs Node 22.18 or later, and each repository it builds needs a `relay.json` at its root: the steps that prove a change, and the subsystems they belong to. A session below no `.relay/runs` folder never runs Node.
@@ -131,11 +131,11 @@ A session that ended mid-run, or a workflow that died, continues with the same c
 
 ### Where to start a session
 
-As with `sdlc`: in the repository's checkout, or, for a ticket whose `### Repositories` lists several, in the folder that holds their checkouts. The run lives below it, in `.relay/runs/<ticket>/`, with one worktree per repository in `ws/`; your checkouts are never written.
+As with `lean`: in the repository's checkout, or, for a ticket whose `### Repositories` lists several, in the folder that holds their checkouts. The run lives below it, in `.relay/runs/<ticket>/`, with one worktree per repository in `ws/`; your checkouts are never written.
 
-## A run's record against an `sdlc` run
+## A run's record against a `lean` run
 
-| | `/sdlc:run` | `/relay:build` |
+| | `/lean:run` | `/relay:build` |
 |---|---|---|
 | conducts the order | the session, from the skill's text | the record and a workflow, in code |
 | stops for a person | clarify questions and the design gate, before code | the plan and the findings checkpoints, where the flow waits for an answer; the design is settled before, by `/relay:design` |
@@ -144,7 +144,7 @@ As with `sdlc`: in the repository's checkout, or, for a ticket whose `### Reposi
 | what holds the rules | the skills' text, which a session keeps | hooks and the record, which refuse |
 | what is measured | the `FINDINGS:` comment on the ticket: rounds per checking agent, findings by id | `run-record.mts status`: each node's wall-clock, rounds per node, findings raised, fixed, dismissed and left open, posted on the ticket |
 
-To compare them, build like tickets with each and read the status `relay` posts beside the `FINDINGS:` comment `sdlc` keeps.
+To compare them, build like tickets with each and read the status `relay` posts beside the `FINDINGS:` comment `lean` keeps.
 
 ## The scripts
 

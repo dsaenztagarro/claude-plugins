@@ -4,7 +4,7 @@
 Being built under epic #125: a section that names an open ticket states a position its code does not hold yet, and loses the name when the ticket closes.
 
 How `relay` takes a signed-off ticket to a pull request with a Workflow script as the conductor: what a run records, the one flow every start of the workflow runs, what it trusts from an agent, and what may leave the machine.
-What a repository declares for its gate and live checks is the gate record; when a check is worth building is the principles record; what ships, and why `relay` is a plugin of its own beside `sdlc`, is the distribution record.
+What a repository declares for its gate and live checks is the gate record; when a check is worth building is the principles record; what ships, and why `relay` is a plugin of its own beside `lean`, is the distribution record.
 
 ## Context
 

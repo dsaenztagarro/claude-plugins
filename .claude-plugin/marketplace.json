@@ -4,9 +4,9 @@
   "metadata": { "description": "Claude Code plugins: the agent-sdlc delivery pipeline, conducted from the session or by a workflow, and the Claude Design handoff" },
   "plugins": [
     {
-      "name": "sdlc",
-      "source": "./plugins/sdlc",
-      "description": "The delivery pipeline on the issue tracker: plan, run, amend, review, close, pause, resume, release and roadmap"
+      "name": "lean",
+      "source": "./plugins/lean",
+      "description": "The agent-sdlc delivery pipeline as skills and agents only: plan, run, amend, review, close, pause, resume, release and roadmap"
     },
     {
       "name": "ds",
