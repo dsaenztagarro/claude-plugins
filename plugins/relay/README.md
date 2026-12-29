@@ -131,17 +131,18 @@ A session that ended mid-run continues it with the same command: `/relay:build #
 
 As with `sdlc`: in the repository's checkout, or, for a ticket whose `### Repositories` lists several, in the folder that holds their checkouts. The run lives below it, in `.relay/runs/<ticket>/`, with one worktree per repository in `ws/`; your checkouts are never written.
 
-## A run's record against an `sdlc` build
+## A run's record against an `sdlc` run
 
-| | `/sdlc:build` | `/relay:build` |
+| | `/sdlc:run` | `/relay:build` |
 |---|---|---|
 | conducts the order | the session, from the skill's text | the record and a workflow, in code |
 | stops for a person | clarify questions and the design gate, before code | the plan and the findings checkpoints, between legs; the design is settled before, by `/relay:design` |
 | the agents' reports | land in the session's context | go to the record through hooks; the session reads only what `ingest` prints |
 | the gate | the project's `AGENTS.md` command, run by the session | `relay.json`'s steps, run by `gate.mts`, which writes each round's result against the content it ran on |
-| what is measured | the findings ledger: rounds per node, findings by id | `run-record.mts status`: each leg's wall-clock, rounds per node, findings raised, refuted, fixed, dismissed and left open, posted on the ticket |
+| what holds the rules | the skills' text, which a session keeps | hooks and the record, which refuse |
+| what is measured | the `FINDINGS:` comment on the ticket: rounds per checking agent, findings by id | `run-record.mts status`: each leg's wall-clock, rounds per node, findings raised, refuted, fixed, dismissed and left open, posted on the ticket |
 
-To compare them, build like tickets with each and read the status `relay` posts beside the ledger `sdlc` keeps.
+To compare them, build like tickets with each and read the status `relay` posts beside the `FINDINGS:` comment `sdlc` keeps.
 
 ## The scripts
 

@@ -2,9 +2,8 @@
 // and forge ports. Contract: relay works on one open ticket at a time, and
 // builds only from a design a person signed off in its description; every
 // refusal names the relay command that applies instead. An argument takes the
-// forms sdlc's does, from one checkout or a workspace of checkouts, and the
-// resolver is relay's own copy, so its forms are held here too. The ports here
-// are in-memory fakes of a forge-native tracker, "Hub".
+// forms sdlc's does, from one checkout or a workspace of checkouts, and they
+// are held here. The ports here are in-memory fakes of a forge-native tracker, "Hub".
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

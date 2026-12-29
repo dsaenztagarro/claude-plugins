@@ -13,8 +13,7 @@
 // A design a drive wrote carries `**Autonomous:**` instead, and wins over a
 // sign-off beside it: it builds only under its open drive, while that drive is
 // building the ticket. A drive takes a roadmap or an epic, which a build refuses.
-// Its refusals name relay's own commands, so this module is relay's, while the
-// adapters behind the ports are the sdlc plugin's.
+// Its refusals name relay's own commands.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
