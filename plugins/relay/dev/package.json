@@ -8,6 +8,8 @@
   },
   "scripts": {
     "test": "vitest run",
+    "test:update": "vitest run -u",
+    "record": "vitest run --config record.config.mts",
     "typecheck": "tsc -p tsconfig.json",
     "build": "node build.mts",
     "build:check": "node build.mts --check"

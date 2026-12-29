@@ -1,6 +1,6 @@
 // The drive's verification audit, its navigator and its re-plans: probing an
-// epic's live lines itself, the arguments of the audit and navigate legs, the
-// vouched answers of those legs, and the writes a re-plan asks the session to
+// epic's live lines itself, what the auditor and the navigator are handed,
+// their answers once taken, and the writes a re-plan asks the session to
 // make and `posted` reads back. The decisions are the rules': rules/verifiable,
 // rules/navigate and rules/replan; this module hands them facts and records
 // what they answer.
@@ -13,6 +13,7 @@ import { repositories } from '../resolver.mts';
 import { probeAt } from '../live.mts';
 import { liveBody, next, nextStep, trackerOf, type Deps } from './drive.mts';
 import { decisionsBody as renderDecisions } from './drive-render.mts';
+import type { DriveBody } from './drive-contract.mts';
 import { driveView, type DriveView, type EpicView, type PointView } from './drive-view.mts';
 import { defaultBranch, remoteTip, revParse } from './git.mts';
 import { Refused } from './lifecycle.mts';
@@ -60,7 +61,7 @@ export async function probeEpic(drive: DriveRecord, epicId: string, deps: Deps):
   return out;
 }
 
-/** A ticket closed in the tracker that the drive did not merge: nothing of it is built or judged, so no leg reads it. */
+/** A ticket closed in the tracker that the drive did not merge: nothing of it is built or judged, so no agent reads it. */
 export const neverBuilt = (t: { state: string; merged: boolean }): boolean => t.state === 'done' && !t.merged;
 
 export async function auditArgs(drive: DriveRecord, epic: EpicView, deps: Deps) {
@@ -90,31 +91,30 @@ export async function navigateArgs(drive: DriveRecord, v: DriveView, epic: EpicV
 }
 
 type Launch = NonNullable<DriveView['launch']>;
-const objects = (value: unknown): Record<string, any>[] => (Array.isArray(value) ? value : []);
 
 /** Take the auditor's answer: every line handed with a probe judged once, every done-when line mapped, every mapped line the epic's own. */
-export function takeAudit(drive: DriveRecord, launch: Launch, epic: string, out: Record<string, any>): string[] {
-  const handed = launch.args.audit as { epic: string; doneWhen: string[]; tickets: { id: string; lines: { id: string; digest: string; probe: unknown }[] }[] } | null;
+export function takeAudit(drive: DriveRecord, launch: Launch, epic: string, out: DriveBody<'audit'>): string[] {
+  const handed = launch.args.audit;
   if (!handed || handed.epic !== epic) return [`${epic} is not the epic handed to the auditor`];
   const lines = handed.tickets.flatMap((t) => t.lines.map((l) => ({ ticket: t.id, ...l })));
-  const judged = objects(out.lines);
+  const judged = out.lines;
   const problems: string[] = [];
   for (const j of judged) if (!lines.some((l) => l.ticket === j.ticket && l.id === j.line)) problems.push(`${j.ticket} ${j.line} is no line handed to the auditor`);
   for (const l of lines.filter((x) => x.probe !== null)) {
     const count = judged.filter((j) => j.ticket === l.ticket && j.line === l.id).length;
     if (count !== 1) problems.push(`${l.ticket} ${l.id} is judged ${count} times, and once is due`);
   }
-  const coverage = objects(out.coverage);
+  const coverage = out.coverage;
   for (const c of coverage) {
     if (!handed.doneWhen.includes(c.done)) problems.push(`"${c.done}" is no done-when line handed to the auditor`);
-    for (const r of objects(c.covered)) if (!lines.some((l) => l.ticket === r.ticket && l.id === r.line)) problems.push(`"${c.done}" names ${r.ticket} ${r.line}, a line the epic does not have`);
+    for (const r of c.covered) if (!lines.some((l) => l.ticket === r.ticket && l.id === r.line)) problems.push(`"${c.done}" names ${r.ticket} ${r.line}, a line the epic does not have`);
   }
   for (const done of handed.doneWhen) if (coverage.filter((c) => c.done === done).length !== 1) problems.push(`"${done}" is mapped ${coverage.filter((c) => c.done === done).length} times, and once is due`);
   if (problems.length) return problems;
   drive.append('audited', {
     epic, launch: launch.id, summary: out.summary,
-    judged: judged.map((j) => ({ ticket: j.ticket, line: j.line, digest: lines.find((l) => l.ticket === j.ticket && l.id === j.line)!.digest, autonomous: j.autonomous === true, why: j.why })),
-    coverage: coverage.map((c) => ({ done: c.done, covered: objects(c.covered).map((r) => ({ ticket: r.ticket, line: r.line })) })),
+    judged: judged.map((j) => ({ ticket: j.ticket, line: j.line, digest: lines.find((l) => l.ticket === j.ticket && l.id === j.line)!.digest, autonomous: j.autonomous, why: j.why })),
+    coverage: coverage.map((c) => ({ done: c.done, covered: c.covered.map((r) => ({ ticket: r.ticket, line: r.line })) })),
   });
   return [];
 }
@@ -149,10 +149,10 @@ export function takeReplan(drive: DriveRecord, v: DriveView, point: PointView, r
 }
 
 /** Take the navigator's answer: its verdict as it counts, and the re-plan it asks for, or a refused plan. */
-export function takeNavigate(drive: DriveRecord, v: DriveView, launch: Launch, epic: string, out: Record<string, any>): string[] {
-  const handed = launch.args.navigate as { epic: string; reason: string; crossed: string[]; heads: Record<string, string> } | null;
+export function takeNavigate(drive: DriveRecord, v: DriveView, launch: Launch, epic: string, out: DriveBody<'navigate'>): string[] {
+  const handed = launch.args.navigate;
   if (!handed || handed.epic !== epic) return [`${epic} is not the epic handed to the navigator`];
-  const evidence = ((out.evidence ?? []) as string[]).filter((e) => e.trim());
+  const evidence = out.evidence.filter((e) => e.trim());
   const verdict = verdictOf({ verdict: out.verdict, evidence });
   drive.append('navigated', { epic, reason: handed.reason, crossed: handed.crossed, heads: handed.heads, verdict, evidence, summary: out.summary, launch: launch.id });
   const plan = normalise(out.replan);

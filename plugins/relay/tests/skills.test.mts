@@ -1,13 +1,13 @@
 // The skills, held to the code they drive. A skill is prose the session
 // follows, so nothing runs it: a script it names that moved, an agent it
-// dispatches that the guard refuses, or a leg it lists that the record does
-// not have, would only show in a live run, as a session told to do what
-// cannot be done.
+// dispatches that the guard refuses, or a verb the record does not have,
+// would only show in a live run, as a session told to do what cannot be
+// done.
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { decide } from '../scripts/guard.mts';
-import { CHECKPOINT_AFTER, LEGS, PLUGIN } from '../scripts/run/model.mts';
+import { PLUGIN } from '../scripts/run/model.mts';
 import { run } from './run-fixture.mts';
 
 const plugin = path.resolve(import.meta.dirname, '..');
@@ -56,11 +56,13 @@ test('the build skill cuts its worktrees through the record and spells no git wo
   expect(build).not.toMatch(/\bgit\b[^\n]*\bworktree\s+(?:add|remove|prune)|\bcloned <key>/);
 });
 
-test('the build skill\'s legs are the record\'s', () => {
+test('every verb the build skill runs is one run-record.mts has, and the skill states no order of the run\'s own', () => {
   const build = skills.find((s) => s.name === 'build')!.text;
-  const section = /^## The legs$([\s\S]*?)(?=^## )/m.exec(build)?.[1] ?? '';
-  const rows = [...section.matchAll(/^\| `(\w+)` \|.*\| (?:`(\w+)`|—) \|$/gm)].map((m) => [m[1], m[2] ?? null]);
-  expect(rows).toEqual(LEGS.map((leg) => [leg, CHECKPOINT_AFTER[leg] ?? null]));
+  const script = fs.readFileSync(path.join(plugin, 'scripts', 'run-record.mts'), 'utf-8');
+  const has = new Set([...script.matchAll(/case '([\w-]+)'/g)].map((m) => m[1]!).concat('start'));
+  const verbs = [...new Set([...build.matchAll(/run-record\.mts ([a-z][\w-]*)/g)].map((m) => m[1]!))];
+  expect(verbs.filter((verb) => !has.has(verb))).toEqual([]);
+  expect(build).not.toMatch(/\blegs?\b/i);
 });
 
 test('the drive skill names drive.mts and the drive-nodes workflow and spells no branch', () => {
@@ -77,7 +79,7 @@ test('every verb the drive skill runs is one drive.mts has, and every step next 
   const has = new Set([...script.matchAll(/case '([\w-]+)'/g)].map((m) => m[1]!).concat('start'));
   const verbs = [...new Set([...drive.matchAll(/drive\.mts ([a-z][\w-]*)/g)].map((m) => m[1]!))];
   expect(verbs.filter((verb) => !has.has(verb))).toEqual([]);
-  const table = /^\| `next` names[\s\S]*?(?=^A leg is run)/m.exec(drive)?.[0] ?? '';
+  const table = /^\| `next` names[\s\S]*?(?=^The drive's agents are run)/m.exec(drive)?.[0] ?? '';
   const steps = ['launch', 'ingest', 'clarify', 'decide', 'design', 'post', 'review', 'probe', 'audit', 'replan', 'navigate', 'sync', 'run', 'build', 'merge', 'epic-pr', 'merge-epic', 'resume', 'stop', 'end'];
   expect(steps.filter((step) => !table.includes(`\`${step}\``))).toEqual([]);
 });

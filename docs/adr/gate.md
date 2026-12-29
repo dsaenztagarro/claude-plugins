@@ -49,7 +49,9 @@ The same worktree of the base answers whether a red step is red on the base too.
 A design may list live checks — commands run against a target, each with an exit code and a pattern over stdout — and an unattended run is only worth trusting if every one has run, on the content it publishes, before anything merges.
 The record takes the parsed lines from the brief once, before the first start; a check with no oracle, command, role or access is an open point, never a line.
 One seam runs a line: it records exit codes and output against the content it ran on, and a line passes only on a recorded run on the content the gate last ran on whose output matches its oracle.
-A red line is a finding the fix rounds take and recheck by running it again; a line red by its environment — setup or teardown failing, a role with no target, a missing tool, a refused write — goes to no fixer, and publishes as a draft with it under Still open.
+A file a live command writes and the repository does not ignore moves the content, as a gate step's does.
+A red line is a finding the fix rounds take and recheck by running it again: publish holds while one is red with rounds left, and publishes as a draft with it under Still open once they are spent.
+A line red by its environment — setup or teardown failing, a role with no target, a missing tool, a refused write — goes to no fixer, and publishes as a draft with it under Still open.
 An interactive check counts only when a command drives it through that seam with its output recorded.
 
 _Built by #128:_ the lines run in the session between two starts, as a gate round does, never by an agent.

@@ -1,25 +1,27 @@
 // The run's rules, each stated by its tests, one block per module of
 // scripts/run/rules/: when a loop gets a fix round, what is red on the change,
-// what blocks the work, which checks are needed, when the proof is taken again,
-// what remains of a build leg and how the run publishes. Each rule is a pure
-// function of its facts, so its test needs no run; the record and the workflow
-// meeting it over whole legs are stated in record.test.mts and
-// workflow.test.mts.
+// what blocks the work, which checks are needed, whether a check's answer
+// stands, when the proof is taken again, where a run waits for an answer and how the run publishes. Each rule is a
+// pure function of its facts, so its test needs no run; the flow meeting them
+// over a whole run is stated in record.test.mts and workflow.test.mts.
 //
-// The record and the workflow both ask these rules. While each kept its own
-// copy, every rule one learned and the other lacked sent a fixer the record
-// would not have sent, or ended a run the record still meant to fix; the last
-// block holds each rule to its one module.
+// The record and the workflow run one flow, and the flow asks these rules.
+// While each kept its own copy, every rule one learned and the other lacked
+// sent a fixer the record would not have sent, or ended a run the record still
+// meant to fix; the last block holds each rule, and the order of a run, to its
+// one module.
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { blocking, fixable, awaitsVerdict } from '../scripts/run/rules/blocking.mts';
+import { asks, blocking, fixable } from '../scripts/run/rules/blocking.mts';
 import { neededFor, dispatches, isNeeded, kindOf, triageOf } from '../scripts/run/rules/triage.mts';
-import { complete, remainingNodes, remainingOf, triageFor } from '../scripts/run/rules/remaining.mts';
+import { waits, type WaitFacts } from '../scripts/run/rules/checkpoint.mts';
+import { afterMisses, missed } from '../scripts/run/rules/miss.mts';
 import { holds } from '../scripts/run/rules/proof.mts';
 import { publication } from '../scripts/run/rules/publication.mts';
 import { redOnChange, sideOf } from '../scripts/run/rules/fault.mts';
-import { afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type RoundFacts } from '../scripts/run/rules/rounds.mts';
+import { GATE_LOOP, afterMoved, gateMayFix, nodeMayFix, progressOf, stopOf, type RoundFacts } from '../scripts/run/rules/rounds.mts';
+import { LABEL_PARTS } from '../scripts/run/labels.mts';
 
 const facts = (over: Partial<RoundFacts> = {}): RoundFacts => ({ spent: 0, moved: null, progress: null, ...over });
 
@@ -90,24 +92,24 @@ describe('fault.mts', () => {
 });
 
 describe('blocking.mts', () => {
-  const finding = { open: true, verdict: 'holds', severity: 'high' };
+  const finding = { open: true, severity: 'high' };
 
   test('a high or medium finding blocks the work, a low one does not', () => {
     expect(['high', 'medium', 'low'].map((severity) => blocking({ severity }))).toEqual([true, true, false]);
   });
 
-  test('the fix rounds take a blocking finding only once the verifier upheld it, and while it is open', () => {
+  test('the fix rounds take a blocking finding as its check reported it, while it is open', () => {
     expect(fixable(finding)).toBe(true);
-    expect(fixable({ ...finding, verdict: undefined })).toBe(false);
-    expect(fixable({ ...finding, verdict: 'refuted' })).toBe(false);
-    expect(fixable({ ...finding, verdict: 'needs-design' })).toBe(false);
+    expect(fixable({ ...finding, severity: 'low' })).toBe(false);
     expect(fixable({ ...finding, open: false })).toBe(false);
   });
 
-  test('a blocking finding no verifier answered awaits a verdict, and one answered awaits none', () => {
-    expect(awaitsVerdict({ ...finding, verdict: undefined })).toBe(true);
-    expect(awaitsVerdict(finding)).toBe(false);
-    expect(awaitsVerdict({ ...finding, verdict: undefined, severity: 'low' })).toBe(false);
+  test('a finding marked as a question waits for a decision, and a decided one is the fix rounds\' again', () => {
+    const question = { ...finding, question: 'should an empty cart total zero?' };
+    expect(asks(question)).toBe(true);
+    expect(fixable(question)).toBe(false);
+    expect(asks({ ...question, decision: 'zero' })).toBe(false);
+    expect(fixable({ ...question, decision: 'zero' })).toBe(true);
   });
 });
 
@@ -166,38 +168,17 @@ describe('proof.mts', () => {
   });
 });
 
-describe('remaining.mts', () => {
-  const needed = ['check:review:reviewer:api', 'check:judge:judge:all'];
-  const finding = { open: true, severity: 'high' };
+describe('checkpoint.mts', () => {
+  const at = (over: Partial<WaitFacts>): boolean => waits({ checkpoint: 'plan', straight: false, drive: false, fixDue: false, questions: false, ...over });
 
-  test('steps still to land leave a gate round and every needed check, whatever answered before', () => {
-    expect(remainingOf({ steps: [1], gatedSinceChange: false, needed, answered: new Set(needed), findings: [] })).toEqual({ steps: [1], gate: true, checks: needed, verify: [] });
+  test('the plan waits on a person\'s run unless the start is straight', () => {
+    expect([at({}), at({ straight: true }), at({ drive: true })]).toEqual([true, false, false]);
   });
 
-  test('once the steps landed, a gate round remains until one ran, and only the checks that have not answered since', () => {
-    const remaining = remainingOf({ steps: [], gatedSinceChange: true, needed, answered: new Set([needed[0]!]), findings: [] });
-    expect(remaining).toEqual({ steps: [], gate: false, checks: [needed[1]], verify: [] });
-    expect(remainingOf({ steps: [], gatedSinceChange: false, needed, answered: new Set(needed), findings: [] }).gate).toBe(true);
-  });
-
-  test('a blocking finding no verifier answered awaits a verdict', () => {
-    const remaining = remainingOf({ steps: [], gatedSinceChange: true, needed: [], answered: new Set(), findings: [finding, { ...finding, verdict: 'holds' }] });
-    expect(remaining.verify).toEqual([finding]);
-  });
-
-  test('while a gate round remains, its triage is not taken, so every check is needed', () => {
-    const triage = neededFor(new Set(['docs']));
-    expect(triageFor(true, triage)).toBeUndefined();
-    expect(triageFor(false, triage)).toBe(triage);
-  });
-
-  test('what remains of a build leg is named by its nodes in their order, and the leg is complete once nothing remains', () => {
-    const remaining = { steps: [0], gate: true, checks: ['check:prove:prover:all', 'check:review:reviewer:api'], verify: [finding] };
-    expect(remainingNodes(remaining)).toEqual(['implement', 'verify', 'review', 'prove', 'verdicts']);
-    expect(complete('build', true, remaining)).toBe(false);
-    expect(complete('build', true, { steps: [], gate: false, checks: [], verify: [] })).toBe(true);
-    expect(complete('plan', false, remaining)).toBe(false);
-    expect(complete('fix', false, remaining)).toBe(true);
+  test('the findings wait on a person\'s run while a fix round is due, and on a drive\'s run while a question is open', () => {
+    const findings = (over: Partial<WaitFacts>) => at({ checkpoint: 'findings', ...over });
+    expect([findings({ fixDue: true }), findings({ fixDue: true, straight: true }), findings({ questions: true })]).toEqual([true, false, false]);
+    expect([findings({ drive: true, questions: true, straight: true }), findings({ drive: true, fixDue: true })]).toEqual([true, false]);
   });
 });
 
@@ -224,6 +205,21 @@ describe('publication.mts', () => {
   });
 });
 
+describe('miss.mts', () => {
+  test('a check that did not run is a miss, and so is a not-needed its triage contradicts unless the agent has the say', () => {
+    const triage = neededFor(new Set(['source']));
+    expect(missed('not-run', 'judge', triage)).toBe(true);
+    expect(missed('not-needed', 'security', triage)).toBe(true);
+    expect(missed('not-needed', 'security', neededFor(new Set(['docs'])))).toBe(false);
+    expect(missed('not-needed', 'rules', triage)).toBe(false);
+    expect(missed('ran', 'judge', triage)).toBe(false);
+  });
+
+  test('a first miss asks the check again, and a second finishes it as not run', () => {
+    expect([1, 2].map(afterMisses)).toEqual(['ask', 'not-run']);
+  });
+});
+
 describe('each rule has one module', () => {
   const plugin = path.resolve(import.meta.dirname, '..');
   const sources = ['scripts', path.join('workflows', 'src')].flatMap((dir) => fs.readdirSync(path.join(plugin, dir), { recursive: true, encoding: 'utf-8' })
@@ -235,8 +231,12 @@ describe('each rule has one module', () => {
     expect(outside('rounds.mts', /\.(?:rounds|spent)!?\s*[<>]|[<>]=?\s*[A-Za-z_.!]+\.(?:rounds|spent)\b/)).toEqual([]);
   });
 
-  test('only the blocking rule names the severities a fixer takes, or an upheld verdict as fixable', () => {
-    expect(outside('blocking.mts', /\[\s*'high',\s*'medium'\s*\]|verdict\s*===\s*'holds'/)).toEqual([]);
+  test('only the blocking rule names the severities a fixer takes, or whether a question waits for a decision', () => {
+    expect(outside('blocking.mts', /\[\s*'high',\s*'medium'\s*\]|\.question\s*!==\s*undefined/)).toEqual([]);
+  });
+
+  test('only the miss rule reads what a check answered of itself', () => {
+    expect(outside('miss.mts', /\.outcome\s*[!=]==|'not-(?:run|needed)'/)).toEqual([]);
   });
 
   test('only the triage rule reads whether an agent is needed', () => {
@@ -248,8 +248,8 @@ describe('each rule has one module', () => {
   });
 
   test('only the checkpoint rule decides when a run stops at a checkpoint', () => {
-    expect(outside('checkpoint.mts', /\bdrive\b[^\n]*&&[^\n]*\bquestions\b|\bquestions\b[^\n]*&&[^\n]*\bdrive\b/)).toEqual([]);
-    expect(read(path.join('scripts', 'run', 'lifecycle.mts'))).toMatch(/\bheldByDrive\(/);
+    expect(outside('checkpoint.mts', /\bdrive\b[^\n]*&&[^\n]*\bquestions\b|\bquestions\b[^\n]*&&[^\n]*\bdrive\b|\bstraight\b[^\n]*&&[^\n]*\bfixDue\b/)).toEqual([]);
+    expect(read(path.join('workflows', 'src', 'flow.mts'))).toMatch(/\bwaits\(/);
   });
 
   test('only the queue rule reads whether a blocker still holds a ticket', () => {
@@ -299,19 +299,56 @@ describe('each rule has one module', () => {
 
   test('only the proof rule decides whether a recorded gate round, proof or live run holds for a content', () => {
     expect(outside('proof.mts', /\.contents(?:\?\.)?(?:\[[^\]]*\])?\s*[!=]==|[!=]==\s*[\w.?]*\.contents\b|\bsameContent\b|\bproofStale\b/)).toEqual([]);
-    for (const file of [path.join('scripts', 'gate.mts'), path.join('scripts', 'run', 'lifecycle.mts'), path.join('scripts', 'run', 'view.mts'), path.join('scripts', 'run', 'rules', 'live.mts')]) {
+    for (const file of [path.join('scripts', 'gate.mts'), path.join('scripts', 'run', 'lifecycle.mts'), path.join('workflows', 'src', 'flow.mts'), path.join('scripts', 'run', 'rules', 'live.mts')]) {
       expect(read(file), file).toMatch(/\bholds\(/);
     }
   });
 
-  test('the record and the workflow ask the same rules whether a loop gets a round and whether the proof is taken again', () => {
-    const workflow = sources.filter((file) => file.startsWith(path.join('workflows', 'src'))).map(read).join('\n');
-    const sides = { record: read(path.join('scripts', 'run', 'view.mts')), workflow };
-    for (const [side, text] of Object.entries(sides)) {
-      expect(text, side).toMatch(/\bgateMayFix\(/);
-      expect(text, side).toMatch(/\bnodeMayFix\(/);
-      expect(text, side).toMatch(/\bholds\(/);
-      expect(text, side).toMatch(/\bafterMoved\(/);
-    }
+  test('the record and the workflow run one flow, which asks the rules whether a loop gets a round and whether the proof is taken again', () => {
+    const flow = read(path.join('workflows', 'src', 'flow.mts'));
+    for (const rule of ['gateMayFix', 'nodeMayFix', 'holds', 'afterMoved']) expect(flow, rule).toMatch(new RegExp(`\\b${rule}\\(`));
+    expect(read(path.join('scripts', 'run', 'view.mts'))).toMatch(/from '\.\.\/\.\.\/workflows\/src\/flow\.mts'[\s\S]*\breplay\(flow\(/);
+    expect(read(path.join('workflows', 'src', 'start.mts'))).toMatch(/\bconduct\(flow\(/);
+  });
+
+  test('where a run stands is read from one replay of its flow, which no other reader derives apart', () => {
+    const view = path.join('scripts', 'run', 'view.mts');
+    expect(sources.filter((file) => file !== view && /\breplay\(/.test(read(file)) && !file.startsWith(path.join('workflows', 'src')))).toEqual([]);
+    expect(read(view).match(/\breplay\(flow\(/g)).toHaveLength(1);
+    // Which rounds count and where a run waits are the flow's: no reader picks a round out of the gate's or reads a start's own terms.
+    expect(sources.filter((file) => /\bargs\??\.straight\b|\.at\(-1\)[^\n]*\bclaimed\b|\bclaimed\b[^\n]*\.at\(-1\)/.test(read(file)))).toEqual([]);
+  });
+
+  test('a gate round is read by the number its answer names, or by the content it ran on, never by its place among the answers', () => {
+    const readers = [path.join('scripts', 'run', 'view.mts'), path.join('workflows', 'src', 'flow.mts')];
+    expect(readers.filter((file) => /\bclaimed\b|\broundBefore\b|\b(?:round|r|o)\.at\s*[<>]|\bin h\b[^\n]*\bround\b/.test(read(file)))).toEqual([]);
+    expect(read(path.join('scripts', 'run', 'view.mts'))).toMatch(/round\.round === answer\.round/);
+  });
+
+  test('no file but the workflow\'s flow states the order of a run', () => {
+    const flow = path.join('workflows', 'src', 'flow.mts');
+    const grammar = path.join('scripts', 'run', 'labels.mts');
+    // The names of a run's steps and stages: its labels' kinds, and the gate's loop.
+    const stages = [...Object.keys(LABEL_PARTS), GATE_LOOP];
+    const code = (file: string) => read(file).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+    /** Every list literal of a source, nested ones included, as its text. */
+    const lists = (text: string) => [...text.matchAll(/\[/g)].map(({ index }) => {
+      let depth = 0;
+      for (let at = index; at < text.length; at++) {
+        depth += text[at] === '[' ? 1 : text[at] === ']' ? -1 : 0;
+        if (depth === 0) return text.slice(index, at + 1);
+      }
+      return text.slice(index);
+    });
+    const named = (list: string) => new Set([...list.matchAll(/['"`]([\w-]+)['"`]/g)].map((m) => m[1]!).filter((word) => stages.includes(word)));
+    // A step is asked only where its label is built: a label built anywhere else, by the grammar or by hand, names a step to ask.
+    const asking = sources.filter((file) => file !== flow && file !== grammar
+      && (/\blabelOf\(/.test(code(file)) || new RegExp(`['"\`](?:${stages.join('|')}):`).test(code(file))));
+    // A list naming two or more of a run's stages is a sequence of them, as a run's legs and what remained of each were; a repository's gate steps are its own.
+    const sequencing = sources.filter((file) => file !== flow && !file.startsWith(path.join('scripts', 'gate', '')) && lists(code(file)).some((list) => named(list).size >= 2));
+    // A leg was a stretch of the order kept beside the flow.
+    const legs = sources.filter((file) => /\blegs?\b|\bLEGS?\b/i.test(code(file)));
+    expect({ asking, sequencing, legs }).toEqual({ asking: [], sequencing: [], legs: [] });
+    expect(read(flow)).toMatch(/\bfunction\* order\(/);
   });
 });

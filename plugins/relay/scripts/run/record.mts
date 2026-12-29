@@ -8,12 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { Origin } from './git.mts';
-import { DEFAULT_FIX_ROUNDS, DRIVES, RUNS, type Kind } from './model.mts';
+import { DEFAULT_FIX_ROUNDS, DRIVES, RUNS, shellWord, type Kind } from './model.mts';
 
-export const RECORD_FORMAT = 3;
+export const RECORD_FORMAT = 4;
 
 /** The relay version that finishes a pass written in each earlier format. */
-const FINISHED_BY: Record<number, string> = { 1: '0.1.0', 2: '0.2.0' };
+const FINISHED_BY: Record<number, string> = { 1: '0.1.0', 2: '0.2.0', 3: '0.3.0' };
 
 export type Event = { at: string; event: string } & Record<string, any>;
 
@@ -63,7 +63,6 @@ export function checkRepoName(name: string): void {
 export interface Start {
   kind: Kind;
   rounds?: number;
-  straight?: boolean;
   /** Per repository, the checkout its worktree is cut from. */
   sources?: Record<string, string>;
   /** The drive this run is a ticket of; a person's run has none. */
@@ -152,9 +151,9 @@ export class RunRecord {
     return { base, wrote, kept };
   }
 
-  get terms(): { kind: Kind; rounds: number; straight: boolean } {
+  get terms(): { kind: Kind; rounds: number } {
     const start = this.pass().findLast((e) => e.event === 'start' || e.event === 'carried')!;
-    return { kind: start.kind, rounds: start.rounds, straight: start.straight === true };
+    return { kind: start.kind, rounds: start.rounds };
   }
 
   /** Per repository, the checkout its worktree is cut from, as the pass's start recorded it. */
@@ -264,7 +263,7 @@ const folderOf = (key: string) => key.replace(/[\\/]/g, '-');
 // A drive's record: `record.jsonl` in `.relay/drives/<roadmap>/` below the same folder as the runs, facts only and
 // appended only, in a format of its own. It also owns the drive's bare clones, the detached worktrees an epic's
 // live checks run in, and the results of those runs.
-export const DRIVE_FORMAT = 1;
+export const DRIVE_FORMAT = 2;
 
 export interface DriveLayout {
   record: string;
@@ -313,17 +312,20 @@ export class DriveRecord {
 
   constructor(folder: string) {
     this.folder = folder;
-    this.events = fs.readFileSync(driveLayout(folder).record, 'utf-8').split('\n').filter(Boolean).flatMap((line) => {
+    const all = fs.readFileSync(driveLayout(folder).record, 'utf-8').split('\n').filter(Boolean).flatMap((line) => {
       try {
         return [JSON.parse(line) as Event];
       } catch {
         return [];
       }
     });
-    const format = this.events.find((e) => e.event === 'start')?.format;
-    if (format !== DRIVE_FORMAT) {
-      throw new FormatRefused(`the drive ${path.basename(folder)}'s record is in format ${format ?? 'unknown'}, and this plugin reads ${DRIVE_FORMAT}: `
-        + 'finish the drive with the plugin version that started it, or end it and start again');
+    // A start opens the drive's record again over one an earlier format wrote: only what follows the latest start is read.
+    this.events = all.slice(Math.max(0, all.findLastIndex((e) => e.event === 'start')));
+    const start = this.events.find((e) => e.event === 'start');
+    if (start?.format !== DRIVE_FORMAT) {
+      const roadmap = start?.roadmap ?? path.basename(folder);
+      throw new FormatRefused(`the drive ${roadmap}'s record is in format ${start?.format ?? 'unknown'}, and this plugin reads ${DRIVE_FORMAT}: `
+        + `finish the drive with the plugin version that started it, or start it again with \`drive.mts start ${shellWord(roadmap)}\`, which opens a new record over it`);
     }
   }
 
@@ -394,11 +396,21 @@ export function findDrive(cwd: string, roadmap: string): DriveRecord | null {
   return fs.existsSync(driveLayout(folder).record) ? new DriveRecord(folder) : null;
 }
 
-/** Open a drive; a roadmap already started is refused. */
+/** The drive's record, or null when another format wrote its latest start: a new start then opens a record this version reads. */
+function readableDrive(folder: string): DriveRecord | null {
+  try {
+    return new DriveRecord(folder);
+  } catch (error) {
+    if (error instanceof FormatRefused) return null;
+    throw error;
+  }
+}
+
+/** Open a drive; a roadmap already started in this format is refused, and one in another format is started again over its record. */
 export function startDrive(cwd: string, roadmap: string, terms: DriveStart): DriveRecord {
   const base = driveRoot(cwd) ?? root(cwd) ?? toplevel(cwd);
   const folder = path.join(base, DRIVES, folderOf(roadmap));
-  if (fs.existsSync(driveLayout(folder).record)) throw new FormatRefused(`${roadmap} has a drive here already: \`drive.mts next\` names what is due`);
+  if (fs.existsSync(driveLayout(folder).record) && readableDrive(folder)) throw new FormatRefused(`${roadmap} has a drive here already: \`drive.mts next\` names what is due`);
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(base, path.dirname(DRIVES), '.gitignore'), '*\n');
   fs.appendFileSync(driveLayout(folder).record, `${JSON.stringify({ at: new Date().toISOString(), event: 'start', format: DRIVE_FORMAT, roadmap, ...terms })}\n`);
@@ -420,7 +432,7 @@ export function start(cwd: string, key: string, terms: Start): RunRecord {
   [...Object.keys(terms.sources ?? {}), ...Object.keys(terms.baseBranches ?? {})].forEach(checkRepoName);
   const base = root(cwd) ?? toplevel(cwd);
   const folder = path.join(base, RUNS, folderOf(key));
-  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, straight: terms.straight === true, sources: terms.sources ?? {}, drive: terms.drive ?? null, baseBranches: terms.baseBranches ?? {} };
+  const stated = { kind: terms.kind, rounds: terms.rounds ?? DEFAULT_FIX_ROUNDS, sources: terms.sources ?? {}, drive: terms.drive ?? null, baseBranches: terms.baseBranches ?? {} };
   const existing = fs.existsSync(layout(folder).record) ? readable(folder) : null;
   if (existing && existing.ended() === null && existing.last('cloned') === undefined) {
     existing.append('carried', stated);

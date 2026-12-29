@@ -20,6 +20,8 @@ import { audit, type AuditFacts } from '../scripts/run/rules/verifiable.mts';
 import { crossed, navigateDue, verdictOf } from '../scripts/run/rules/navigate.mts';
 import { auditPlanProblems, replanProblems, type PlanTicket, type Replan } from '../scripts/run/rules/replan.mts';
 import { DESIGNED, ENV, LIVE_CONTRACT, MANUAL, ROADMAP, audited, beginDrive, call, drive, liveBody, liveDigest, ticketRun, type Spec } from './drive-fixture.mts';
+import { raised } from './run-fixture.mts';
+import type { DriveBody } from '../scripts/run/drive-contract.mts';
 
 const [E1, A, B, C, D, E, F, G, H, N] = ['acme/api#2', 'acme/api#4', 'acme/api#5', 'acme/api#6', 'acme/api#7', 'acme/api#8', 'acme/api#9', 'acme/api#11', 'acme/api#12', 'acme/api#20'];
 const SOURCE = ['docs/adr/workflow-runs.md:40'];
@@ -47,7 +49,7 @@ describe('the verification audit', () => {
 
     expect(step()).toMatchObject({ do: 'probe', epic: expect.objectContaining({ id: E1 }) });
     expect((await start()).err).toMatch(/is not what the drive is at/);
-    expect((await call(['args', ROADMAP, 'audit', E1], b.s.session, b.deps)).err).toMatch(/is not what the drive is at/);
+    expect((await call(['args', ROADMAP], b.s.session, b.deps)).err).toMatch(/no agent is due/);
 
     const probed = await call(['probe', ROADMAP, E1], b.s.session, b.deps);
     expect(probed.code, probed.err).toBe(0);
@@ -183,7 +185,7 @@ describe('the verification audit', () => {
 describe('the navigator', () => {
   const many = (n: number): Spec => ({ epics: [{ id: E1, tickets: [A, B, C, D, E, F, G, H, N].slice(0, n).map((id) => ({ id })) }] });
   const finding = (d: ReturnType<typeof drive>, ticket: string, id: string) => {
-    ticketRun(d, ticket, E1, 'published')!.record.append('finding', { id, place: 'p', node: 'review', agent: 'reviewer', repo: 'api', severity: 'high', where: 'a.rb:1', what: 'x' });
+    raised(ticketRun(d, ticket, E1, 'published')!, 'a.rb:1', id);
     d.record.append('merged', { ticket, epic: E1, heads: {} });
   };
   const step = (d: ReturnType<typeof drive>) => nextStep(driveView(d.record));
@@ -257,7 +259,7 @@ describe('the navigator', () => {
     const at = { dir: b.s.session, record: b.record() };
     b.record().append('posted', { ticket: D, digest: 'x', lines: {} });
     for (const [i, t] of [A, B, C].entries()) {
-      ticketRun(at, t, E1, 'published')!.record.append('finding', { id: `F${i}`, place: 'p', node: 'review', agent: 'reviewer', repo: 'api', severity: 'high', where: 'a.rb:1', what: 'the same fix' });
+      raised(ticketRun(at, t, E1, 'published')!, 'a.rb:1', 'the same fix');
       b.record().append('merged', { ticket: t, epic: E1, heads: {} });
       if (i < 2) expect(nextStep(driveView(b.record())), `${i + 1} tickets`).not.toMatchObject({ do: 'navigate', reason: 'crossing' });
     }
@@ -451,7 +453,7 @@ describe('a re-plan', () => {
     });
 
     test('is cured by an amend of a ticket the drive designed: the amended body is the design, its digest the one the run is approved against', () => {
-      const answer = { kind: 'story', decisions: ['d'], repositories: ['acme/api'], acceptance: ['a'], cause: '', live: [{ title: 'the total', role: 'staging', environment: 'shared', access: 'read', run: ['echo bad'], exit: 0, stdout: 'ok' }], open: [] };
+      const answer: DriveBody<'design'> = { kind: 'story', decisions: ['d'], repositories: ['acme/api'], acceptance: ['a'], cause: '', live: [{ title: 'the total', role: 'staging', environment: 'shared', access: 'read', run: ['echo bad'], exit: 0, stdout: 'ok' }], open: [] };
       const old = designBlock(answer, ROADMAP, '2026-12-03');
       const amended = liveBody('echo ok');
       const d = drive({ epics: [{ id: E1, tickets: [{ id: A, body: old }, { id: B }] }] });
@@ -500,7 +502,7 @@ describe('a re-plan', () => {
 describe('signals', () => {
   test('signals are derived from the records and never stored', async () => {
     const d = drive({ epics: [{ id: E1, tickets: [{ id: A }, { id: B }] }] });
-    ticketRun(d, A, E1, 'building')!.record.append('finding', { id: 'F1', place: 'p', node: 'review', agent: 'reviewer', repo: 'api', severity: 'high', where: 'a.rb:1', what: 'x' });
+    raised(ticketRun(d, A, E1, 'building')!, 'a.rb:1', 'x');
     d.record.append('point', { id: 'D1', from: [], question: 'q', tickets: [A], paths: ['a.rb:1'], theme: 'cart.md', launch: 'L1' });
     const before = fs.readFileSync(d.record.paths.record, 'utf-8');
     const first = signals(d.record);
@@ -521,7 +523,7 @@ describe('signals', () => {
     d.record.append('decided', { point: 'D1', decision: 'x', rationale: 'y', sources: SOURCE, dismiss: false, launch: 'L2' });
     d.record.append('point', { id: 'D2', from: [], question: 'q2', tickets: [B], paths: ['a.rb:9', 'b.rb:2'], theme: 'cart.md', launch: 'L1' });
     d.record.append('decided', { point: 'D2', decision: 'x', rationale: 'y', sources: SOURCE, dismiss: false, launch: 'L2' });
-    d.record.append('point', { id: 'D3', from: [`${A}:plan:L7`], question: 'q3', tickets: [A], paths: [], theme: 'none', launch: 'L1' });
+    d.record.append('point', { id: 'D3', from: [`${A}:F1`], question: 'q3', tickets: [A], paths: [], theme: 'none', launch: 'L1' });
     d.record.append('point-refused', { point: 'D3', why: 'the decision has no source' });
     d.record.append('point', { id: 'D4', from: [], question: 'q4', tickets: [], touches: [B], plan: true, paths: [], theme: 'none', launch: 'L1' });
     d.record.append('point-refused', { point: 'D4', why: 'B carries a design a person signed off' });
@@ -533,7 +535,7 @@ describe('signals', () => {
     ]);
     expect(s.themes).toEqual({ 'cart.md': ['D1', 'D2'] });
     expect(s.paths).toEqual({ 'a.rb': ['D1', 'D2'], 'b.rb': ['D2'] });
-    expect(s.refusedPlans).toEqual([expect.objectContaining({ point: 'D3', tickets: [A] }), expect.objectContaining({ point: 'D4', tickets: [B] })]);
+    expect(s.refusedPlans).toEqual([expect.objectContaining({ point: 'D4', tickets: [B] })]);
     expect(driveView(d.record).tickets.map((t) => [t.id, t.state])).toEqual([[A, 'blocked'], [B, 'planned']]);
   });
 });
