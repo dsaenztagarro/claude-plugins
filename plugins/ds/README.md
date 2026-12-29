@@ -19,4 +19,4 @@ Every name it reads — the design repository, its checkout, the artefact and it
 | `curator` (agent) | deletes the application's copies of what the design ships, and uses what it ships instead |
 | `brief-closer` (agent) | verifies a brief's asks landed, then deletes or amends it |
 
-[`sdlc`](../sdlc/README.md)'s `/sdlc:run` calls `/ds:handoff` at its design gate; nothing here calls back into the pipeline.
+[`lean`](../lean/README.md)'s `/lean:run` calls `/ds:handoff` at its design gate; nothing here calls back into the pipeline.

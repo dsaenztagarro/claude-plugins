@@ -8,7 +8,7 @@ claude plugin marketplace add dsaenztagarro/claude-plugins
 
 | Plugin | Does | Install |
 |---|---|---|
-| [`sdlc`](plugins/sdlc/README.md) | the delivery pipeline on the issue tracker: plan, run, amend, review, close, pause, resume, release and roadmap | `claude plugin install sdlc@dsaenz` |
+| [`lean`](plugins/lean/README.md) | the agent-sdlc delivery pipeline as skills and agents only: plan, run, amend, review, close, pause, resume, release and roadmap | `claude plugin install lean@dsaenz` |
 | [`ds`](plugins/ds/README.md) | the Claude Design handoff: design repositories, briefs, reading an export back and adopting it | `claude plugin install ds@dsaenz` |
 | [`relay`](plugins/relay/README.md) | the same pipeline conducted by a workflow: a signed-off ticket to a pull request as one flow, with a person's checkpoint where it waits | `claude plugin install relay@dsaenz` |
 
@@ -25,11 +25,11 @@ npm --prefix plugins/relay/dev ci && npm --prefix plugins/relay/dev test
 npm --prefix plugins/relay/dev run typecheck && npm --prefix plugins/relay/dev run build:check
 ```
 
-To use the plugins you are changing, add the marketplace from a clone instead of from GitHub; the install names stay `sdlc@dsaenz`, `ds@dsaenz` and `relay@dsaenz`.
+To use the plugins you are changing, add the marketplace from a clone instead of from GitHub; the install names stay `lean@dsaenz`, `ds@dsaenz` and `relay@dsaenz`.
 
 ```bash
 claude plugin marketplace add <path-to-clone>
-claude plugin install sdlc@dsaenz
+claude plugin install lean@dsaenz
 ```
 
 A directory marketplace's plugin is read from its folder, never copied, so an edit takes effect at the next session start or `/reload-plugins`, with no `claude plugin update`.
@@ -38,7 +38,7 @@ Keep that clone on `master` and make changes in worktrees: every session then ru
 To try a branch before it merges, start one session on its worktree; the session-only copy replaces the installed plugin of the same name for that session alone.
 
 ```bash
-claude --plugin-dir <worktree>/plugins/sdlc
+claude --plugin-dir <worktree>/plugins/lean
 ```
 
 ## License
