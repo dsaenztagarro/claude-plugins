@@ -1,7 +1,8 @@
 ---
 name: drive
-description: "Build a roadmap, or one epic of it, ticket after ticket without a person at each checkpoint: designs the tickets that have none, decides what they leave open from sources, builds each in a run of its own, merges each into its epic's branch through the record, and with --merge-epics merges each epic into the default branch. Use when asked to drive, run or build a roadmap or an epic with flow, or for /flow:drive <roadmap>."
+description: "Build a roadmap, or one epic of it, ticket after ticket without a person at each checkpoint: designs the tickets that have none, decides what they leave open from sources, builds each in a run of its own, merges each into its epic's branch through the record, and with --merge-epics merges each epic into the default branch."
 argument-hint: "<owner/repo#N | PROJ-123 | URL> [--merge-epics] [--max-tickets N] [--max-failures N]"
+disable-model-invocation: true
 ---
 
 # Drive a roadmap
@@ -71,7 +72,7 @@ A tracker write the drive prints is made with the printed command and nothing el
 
 When the run waits at a checkpoint, its `next` names `drive.mts next '<roadmap>'`: follow it, since a question a check asked or a plan the record refused is a raw point the drive's clarify and decide agents answer. The session never stops for a person at a drive's checkpoint, and never runs `approve`, `note`, `dismiss` or `decide`.
 
-Then the run is conducted as `/flow:build` §4 to §6 say, under its "Under a drive" section: every start of the workflow, the publication and the close, with the run's own `run-record.mts next '<ticket>'` naming what is due.
+Then the run is conducted as `${CLAUDE_PLUGIN_ROOT}/skills/build/SKILL.md` says in §4 to §6, under its "Under a drive" section: read that file, since `/flow:build` is a command only a person types. It covers every start of the workflow, the publication and the close, with the run's own `run-record.mts next '<ticket>'` naming what is due.
 When the run is closed, `drive.mts next` names its merge.
 
 ## 4. The epic boundary

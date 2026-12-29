@@ -27,7 +27,7 @@ A project with a product-owned UI also needs [`ds`](../ds/README.md): `/lean:run
 The plugin is Markdown only: skills, agents and the references they read. A session runs no hook and no script of it, and it needs nothing installed but `gh`.
 Its text is checked by an [eval suite](evals/README.md), run with Anthropic's `claude plugin eval`; only someone changing the plugin needs it.
 `/lean:run` and `/lean:review` dispatch the plugin's agents — clarifier, design-gate, builder, checker, rules, verifier, security, fixer, walker — each with its own tools and model.
-`/lean:run` and `/lean:release` start only when you type them: they push, tag and open pull requests, so Claude never starts one from a phrase. The other skills Claude may also start when a request matches.
+Every command starts only when you type it: Claude never starts one from a phrase, so a request in plain words never leaves it choosing between this pipeline and [`flow`](../flow/README.md). Two skills are the exception, since each exists to be reached during other work: `/lean:git-push` before every push, and `/lean:template-feedback` when a reusable improvement surfaces.
 Their findings live in one `FINDINGS:` comment on the ticket, each with an id, and the rules that make fix rounds converge or stop are the skills' own text: a session keeps them, and nothing refuses a session that does not. [`flow`](../flow/README.md) is the same pipeline with those rules held by code.
 A code-intelligence plugin for the project's language gives the agents diagnostics and references through the LSP tool, and turning on push notifications in `/config` tells you when a run needs you.
 

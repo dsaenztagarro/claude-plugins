@@ -1,6 +1,6 @@
 ---
 name: run
-description: "Takes a ticket, or an epic's next batch, to a pull request that is checked, walked and ready to merge, then closes it once merged. Started only by a person typing /lean:run, since it dispatches agents, writes to the tracker, pushes and opens pull requests."
+description: "Takes a ticket, or an epic's next batch, to a pull request that is checked, walked and ready to merge, then closes it once merged."
 argument-hint: "[#N | <folder>#N | owner/repo#N | URL | PROJ-123]"
 disable-model-invocation: true
 ---
@@ -18,6 +18,7 @@ These hold from the first step to the last, and after every compaction:
 - **Each step leaves its artefact on the tracker before the next starts.** When you have lost your place — after a compaction, a new session, a long wait — read the ticket's comments and the pull request, not your memory, and read again the reference the current step names.
 - **Findings only shrink.** Every finding has an id in the ticket's `FINDINGS:` comment; a recheck answers its round's ids and adds none; at most three fix rounds per checking agent, and none after a round that fixed nothing.
 - **Never merge, never force-push, never close an epic.** A person merges.
+- **Another skill of this plugin is a file to read, never a command to call.** Only a person types `/lean:<skill>`. Where a step is another skill's, read the file the step names and carry its procedure out here; a path that file gives by a variable starts at this plugin's folder, `${CLAUDE_PLUGIN_ROOT}`.
 
 ## References
 
@@ -169,6 +170,6 @@ Send a `PushNotification` whenever the run stops on the user — clarify questio
 
 ## 8. After the merge: close
 
-- Run `/lean:close` on every ticket the pull request carried.
+- Close every ticket the pull request carried, by the procedure in `${CLAUDE_PLUGIN_ROOT}/skills/close/SKILL.md`.
 - A ticket with parked lines stays open: once the export lands, `/lean:run <ticket>` builds them.
 - Remove the run's worktrees: `git -C <checkout> worktree remove .claude/worktrees/<item>`.

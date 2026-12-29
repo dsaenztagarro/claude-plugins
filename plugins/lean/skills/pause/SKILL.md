@@ -1,7 +1,8 @@
 ---
 name: pause
-description: "Writes a \"Where I stopped\" note on the in-progress ticket, and secures any workflow runs in flight, so another session or machine can resume. Use when stopping for the day, switching projects or machines, or asked to pause, park or checkpoint work."
+description: "Writes a \"Where I stopped\" note on the in-progress ticket, and secures any workflow runs in flight, so another session or machine can resume."
 argument-hint: "[#N | <folder>#N | owner/repo#N | URL | PROJ-123]"
+disable-model-invocation: true
 ---
 
 # Pause work on a ticket

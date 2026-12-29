@@ -19,4 +19,6 @@ Every name it reads — the design repository, its checkout, the artefact and it
 | `curator` (agent) | deletes the application's copies of what the design ships, and uses what it ships instead |
 | `brief-closer` (agent) | verifies a brief's asks landed, then deletes or amends it |
 
+`/ds:repo`, `/ds:adopt` and `/ds:adopt-shared-release` start only when you type them. `/ds:handoff` and `/ds:figma` Claude also starts on its own: at a design gate or when a brief is asked for, and on a Figma link.
+
 [`lean`](../lean/README.md)'s `/lean:run` calls `/ds:handoff` at its design gate; nothing here calls back into the pipeline.

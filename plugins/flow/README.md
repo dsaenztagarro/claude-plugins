@@ -15,6 +15,7 @@ claude plugin install flow@dsaenz
 
 `flow` is the same delivery pipeline as [`lean`](../lean/README.md), conducted the other way: `lean` runs every stage from the session, where each one can be seen and steered, and `flow` hands the stretch from the plan to the last check to a workflow, so the order is code and the agents' reports stay out of the session's context.
 The two are installed side by side so the same kind of ticket can be built both ways and compared on what each run records.
+Neither starts from a phrase: every command of both runs only when you type it, so which pipeline builds a ticket is always your choice.
 
 It needs Node 22.18 or later, and each repository it builds needs a `flow.json` at its root: the steps that prove a change, and the subsystems they belong to. A session below no `.flow/runs` folder never runs Node.
 

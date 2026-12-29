@@ -2,8 +2,8 @@
 // It installs on a stranger's machine, so nothing it ships names a home
 // folder, a forge other than GitHub, a tracker's site or an owner; the same
 // holds for the text the plugins beside it ship, which have no tests of their
-// own. And one module owns the names of a run folder's files, so a renamed
-// file is renamed once.
+// own, and so does which of their skills the model is offered. And one module
+// owns the names of a run folder's files, so a renamed file is renamed once.
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
@@ -34,6 +34,31 @@ test('nothing shipped names a home folder, another forge, a tracker site or an o
     return FORBIDDEN.filter(([pattern]) => pattern.test(text)).map(([, what]) => `${path.relative(plugins, file)}: ${what}`);
   });
   expect(found).toEqual([]);
+});
+
+// A skill starts when a person types its command. The model is offered only the four it has to reach on its own,
+// so a request in plain words never leaves it choosing between two plugins' skills for the same job.
+const OFFERED = ['ds:figma', 'ds:handoff', 'lean:git-push', 'lean:template-feedback'];
+
+const shipped = fs.readdirSync(plugins).filter((name) => fs.existsSync(path.join(plugins, name, 'skills')));
+const skillsOf = (name: string) => fs.readdirSync(path.join(plugins, name, 'skills')).filter((skill) => fs.existsSync(path.join(plugins, name, 'skills', skill, 'SKILL.md')));
+const frontmatter = (name: string, skill: string) => fs.readFileSync(path.join(plugins, name, 'skills', skill, 'SKILL.md'), 'utf-8').split('\n---\n')[0]!;
+
+test('only four skills are offered to the model, and a typed one does not say when to use it', () => {
+  const all = shipped.flatMap((name) => skillsOf(name).map((skill) => ({ id: `${name}:${skill}`, head: frontmatter(name, skill) })));
+  expect(all.length).toBeGreaterThan(OFFERED.length);
+  const typed = all.filter(({ head }) => /^disable-model-invocation: true$/m.test(head));
+  expect(all.filter((skill) => !typed.includes(skill)).map(({ id }) => id).sort()).toEqual(OFFERED);
+  expect(typed.filter(({ head }) => /\bUse (?:when|right|before|for)\b/.test(head)).map(({ id }) => id)).toEqual([]);
+});
+
+// A typed skill cannot be called by another, so a step that is another skill's names that skill's file to read.
+test('every skill file a plugin\'s text names is one the plugin ships', () => {
+  const named = shipped.flatMap((name) => files(path.join(plugins, name))
+    .filter((file) => file.endsWith('.md') && /\/(skills|agents|references)\//.test(file))
+    .flatMap((file) => [...fs.readFileSync(file, 'utf-8').matchAll(/skills\/([\w-]+)\/SKILL\.md/g)].map((m) => ({ name, skill: m[1]!, file: path.relative(plugins, file) }))));
+  expect([...new Set(named.map(({ name, skill }) => `${name}:${skill}`))]).toEqual(expect.arrayContaining(['lean:close', 'lean:review', 'lean:plan', 'flow:build', 'ds:adopt']));
+  expect(named.filter(({ name, skill }) => !skillsOf(name).includes(skill)).map(({ file, skill }) => `${file}: ${skill}`)).toEqual([]);
 });
 
 // The writers read facts in order to write facts: the gate the round before, ingest the answers it has not taken.

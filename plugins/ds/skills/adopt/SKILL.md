@@ -1,7 +1,8 @@
 ---
 name: adopt
-description: "Read a design project's new export into the product: vendor its one generated artefact, report what moved, and hand reconciliation to the curator agent. Use when the design project published an export, or when asked to read in, vendor or adopt a design."
+description: "Read a design project's new export into the product: vendor its one generated artefact, report what moved, and hand reconciliation to the curator agent."
 argument-hint: "[optional path to the design checkout]"
+disable-model-invocation: true
 ---
 
 # Adopting a design

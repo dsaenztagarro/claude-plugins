@@ -1,6 +1,7 @@
 ---
 name: resume
-description: "Picks a project back up from the pause note on its ticket, checks it against git and the tracker, and briefs the next action. Use when starting a session, when asked what's next or where we are, or before starting a ticket. Read-only unless confirmed."
+description: "Picks a project back up from the pause note on its ticket, checks it against git and the tracker, and briefs the next action. Read-only unless confirmed."
+disable-model-invocation: true
 ---
 
 # Resume work from the tracker
@@ -14,7 +15,7 @@ You change nothing without confirmation.
 - Look for open tickets carrying a pause note: `gh search issues --repo {owner}/{repo} --state open "Where I stopped" in:body --json number,title,updatedAt`. In a workspace of checkouts (`${CLAUDE_PLUGIN_ROOT}/references/tracker.md`), run it for the repository of each checkout. Read each one's section between `<!-- where-i-stopped:start -->` and `<!-- where-i-stopped:end -->`.
 - If there is more than one, the most recently paused leads; list the others in one line each.
 - **Jira:** the same search through the Atlassian MCP server or `acli`.
-- **With no note,** say so in one line and go straight to step 3, scoped to the epic the current branch or recent commits reference. If there is none, run `/lean:roadmap`'s status and take its next epic; if the project has no roadmap issue, ask.
+- **With no note,** say so in one line and go straight to step 3, scoped to the epic the current branch or recent commits reference. If there is none, derive the status as `${CLAUDE_PLUGIN_ROOT}/skills/roadmap/SKILL.md` §1 says and take its next epic; if the project has no roadmap issue, ask.
 
 ## 2. Check the note against reality
 

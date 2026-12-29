@@ -62,6 +62,20 @@ A name is judged on what it says. Whether a community marketplace ships a plugin
 A name is short, since every call types it, and kebab-case; `claude plugin validate` rejects a third party's `claude-` or `anthropic-` prefix.
 The design plugin is `ds`, after the `<project>-ds` design repository it works on, not `design`: Anthropic's knowledge-work marketplace ships a `design` plugin with its own `design-handoff` skill, and a marketplace plugin outranks a synced one of the same name, so one would hide the other.
 
+### A skill runs when a person types it
+
+Every skill is a command: it starts when a person types `/<plugin>:<skill>`, and the model is not offered it.
+Two pipelines installed side by side answer the same request, so a skill the model may start from a phrase leaves it choosing between two plugins' skills for one job; a typed command leaves that choice with the person.
+
+Four skills are offered to the model, each because it exists to be reached without anyone naming it: `lean`'s push skill, before every push; its template feedback, when a reusable improvement surfaces during other work; `ds`'s handoff, which the design gate looks for among the available skills; and its Figma reader, on a Figma link.
+None of the four has a counterpart in another plugin.
+
+A typed skill cannot be called by another skill, nor preloaded by an agent.
+Where a step of one skill is another's, the text names that skill's file and the session reads it and carries the procedure out; a mention that tells the person what to type next stays a command.
+A typed skill's description is read by a person choosing from the menu, so it says what the skill does and never when to use it.
+
+Accepted: a request in plain words, "where are we" or "pause here", starts nothing until its command is typed.
+
 ### A plugin can ship Workflow scripts; `lean` ships none, and `flow` is the pipeline that does
 
 A plugin's `workflows/` directory is discovered like its skills, and a script is invoked by its `meta.name` under the plugin's namespace, so a paused run is relaunched by name on any machine with the plugin.
@@ -100,8 +114,6 @@ Why the tracker: it is where a compaction, a dead session and another machine al
 **The skills are measured by an eval suite, run with Anthropic's own command.** `claude plugin eval` starts a fresh session with the plugin loaded, in a prepared situation, and grades the decision it takes; the suite is the plugin's `evals/` folder, one case per decision a hook would otherwise hold, and its README names the pages that document the mechanism.
 Why the standard command and nothing of our own around it: the format, the isolation and the baseline without the plugin are Anthropic's to keep working. Its limits are accepted: a run's sandbox refuses writes into a workspace's `.git`, so no case covers a build or a push, and stand-ins exist only for MCP servers, so the suite's one device is a `gh` on the run's `PATH` that answers from fixtures. An eval measures what sessions do; it refuses nothing.
 
-**The commands that push start only when a person types them:** a run and a release are never started from a phrase.
-
 ### The pipeline uses what Claude Code already ships
 
 A stage reaches for a built-in before writing its own: `/security-review` feeds the security reviewer, the LSP tool gives the writing and checking agents diagnostics and references where a code-intelligence plugin is installed, the Monitor tool waits for CI instead of a polling loop, and a push notification tells the user when a run stops on them.
@@ -123,6 +135,7 @@ A workflow stage that a later stage, or the calling session, already covers is r
 - **Hooks, a findings ledger and an item resolver as scripts in `lean`.** They made it a second enforced pipeline beside `flow`, needed Node and a minimum Claude Code version on every machine, and started a process on every tool call below a run; the rules are the skills' text and the findings a comment on the ticket.
 - **`direct`, `solo`, `easy` or `my` as the name of the skills-only pipeline.** `direct` and `solo` each need a sentence to explain, `easy` is a judgement, and `my` names the owner, which the marketplace already does.
 - **Keeping `relay` as the name of the workflow-conducted pipeline.** It named a run's legs, which a run no longer has; `flow` names what conducts a run, in the word the plugin's own records already use for a run's order.
+- **Leaving the model to start a skill from a phrase, with the two pipelines told apart by their descriptions.** A description is a hint the model weighs, not a rule, and two plugins that do one job describe it in the same words.
 - **Reviewing a single ticket's pull request after its check.** Both readers hold the same diff on the same head to the same lines, each with a rules agent and a verifier behind it.
 
 ## Left open

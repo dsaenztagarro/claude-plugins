@@ -35,7 +35,7 @@ If this project has no user interface, or its interface takes all its colours fr
 **A design project is named for the codebase it draws for** — `<project>-ds` beside `<project>` — so the name says which checkout its export syncs into.
 A design system shared by several projects is named for its brand or the package that ships it, never for its platform: a `web-ds` points at no repository, and stops being true the day a second web system exists.
 
-**Every design repository has one layout**, whether it holds a product's design or a shared design system: [`layout.md`](layout.md) states it folder by folder. Read it before adding a folder to one; create one with the `ds:repo` skill.
+**Every design repository has one layout**, whether it holds a product's design or a shared design system: [`layout.md`](layout.md) states it folder by folder. Read it before adding a folder to one; a person creates one by typing `/ds:repo`.
 
 The design repository and the design project share a name. Say *repository* or *project*: the difference decides whether an edit survives.
 
@@ -125,7 +125,7 @@ The copy does not follow the shared system: a request that lands there reaches t
 
 - **`bin/ds-status`** in the product's design repository compares `pages/ds/<id>/` with the shared system's `system/`, and names every token and component the copy lacks, and every token whose value moved. It sees names and values, not a component whose files changed under the same name.
 - **A stand-in has landed** once both list its component and every class its rules name is defined in the copy.
-- **The landing, in order** — skipping the second step is how a landed component goes on reading as missing. The `ds:adopt-shared-release` skill runs it, from the release's pin bump in the application to the stand-in's deletion:
+- **The landing, in order** — skipping the second step is how a landed component goes on reading as missing. `${CLAUDE_PLUGIN_ROOT}/skills/adopt-shared-release/SKILL.md` runs it, from the release's pin bump in the application to the stand-in's deletion; read that file to carry it out, since `/ds:adopt-shared-release` is a command only a person types:
   1. the request lands in the shared system's project, and its repository syncs the export;
   2. the product's project refreshes its copy, and its repository syncs that export;
   3. `bin/ds-status` reports the copy current, and both manifests list the component;
@@ -169,6 +169,8 @@ The copy does not follow the shared system: a request that lands there reaches t
 ```
 
 **The last step is the one that gets skipped**, because nothing fails when it is.
+
+`/ds:adopt` is a command only a person types. When the loop reaches the vendor step in a session nobody typed it in, read `${CLAUDE_PLUGIN_ROOT}/skills/adopt/SKILL.md` and carry its procedure out.
 
 ## 7. Writing a brief
 

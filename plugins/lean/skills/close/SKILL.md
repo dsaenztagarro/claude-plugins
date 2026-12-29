@@ -1,7 +1,8 @@
 ---
 name: close
-description: "Closes a finished ticket with evidence: each done-when line against a named test or real command output, live checks handed to the user. Use when a merged PR did not close its ticket, or when asked to mark a ticket done or close it."
+description: "Closes a finished ticket with evidence: each done-when line against a named test or real command output, live checks handed to the user."
 argument-hint: "<#N | <folder>#N | owner/repo#N | URL | PROJ-123>..."
+disable-model-invocation: true
 ---
 
 # Close a ticket with evidence

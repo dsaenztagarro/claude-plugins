@@ -13,6 +13,7 @@ claude plugin marketplace add dsaenztagarro/claude-plugins
 | [`flow`](plugins/flow/README.md) | the same pipeline conducted by a workflow: a signed-off ticket to a pull request as one flow, with a person's checkpoint where it waits | `claude plugin install flow@dsaenz` |
 
 Each plugin's README lists its skills and agents.
+A skill is a command you type: Claude starts none from a phrase, except the four that exist to be reached during other work, which the READMEs name.
 A plugin is installed once per machine, never copied into a project: every project on the machine reads the same copy, and `claude plugin update` moves them all.
 
 The project template these plugins read from, `AGENTS.md` and its routing table, the bounded decision records and the testing rule, is [agent-sdlc](https://github.com/dsaenztagarro/agent-sdlc).

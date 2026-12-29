@@ -14,7 +14,7 @@ When the run starts, say what it costs: one clarifier and one design gate for th
 ## 0. Preflight
 
 - The epic's repositories are those of every child, and the session's folder holds them all.
-- **The epic has an implementation plan** in its description, giving the order of its tickets and the batches they ship in. With none, propose the order — dependencies first, each ticket after those whose code it needs — and publish it with `/lean:plan` once the user confirms it.
+- **The epic has an implementation plan** in its description, giving the order of its tickets and the batches they ship in. With none, propose the order — dependencies first, each ticket after those whose code it needs — and publish it once the user confirms it, by the procedure in `skills/plan/SKILL.md` of this plugin's folder.
 - The run builds the plan's next batch: its open tickets whose entry criteria are closed, in the plan's order.
 
 ## 1. Resume
@@ -46,7 +46,7 @@ Each gets a fresh builder and a fresh checker, and the builder's brief names the
 
 ## 5. Review
 
-Invoke `/lean:review <PR>` on the batch's pull request: it reads what no per-ticket checker saw, the tickets together.
+Review the batch's pull request by the procedure in `skills/review/SKILL.md` of this plugin's folder: it reads what no per-ticket checker saw, the tickets together.
 This session conducted the build, so that skill's rule for a session that wrote the change applies: its review runs in a fresh agent, and this session keeps the walk, the triage and the fix rounds.
 
 ## 6. The acceptance walk
@@ -60,4 +60,4 @@ Per ticket and done-when line: done, blocked or parked; the review's rounds and 
 ## 8. After the merge
 
 A batch left in the plan is the next run: report `/lean:run <epic>` as the next step.
-When every child is closed, the epic closes through `/lean:roadmap`, which owns closing epics with evidence.
+When every child is closed, report `/lean:roadmap housekeep` as the next step: it owns closing epics with evidence.
