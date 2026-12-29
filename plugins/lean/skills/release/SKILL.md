@@ -1,6 +1,6 @@
 ---
 name: release
-description: "Cuts a release of merged work: the version from the Conventional Commit types since the last tag, a CHANGELOG entry, and an annotated tag. Started only by a person typing /lean:release, since it tags and pushes."
+description: "Cuts a release of merged work: the version from the Conventional Commit types since the last tag, a CHANGELOG entry, and an annotated tag."
 argument-hint: "[major|minor|patch]"
 disable-model-invocation: true
 ---

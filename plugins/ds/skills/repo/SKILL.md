@@ -1,6 +1,7 @@
 ---
 name: repo
-description: "Create a design repository, a product's design or a shared design system, from one skeleton, or bring an existing one to it. Use when a project first needs a design repository, or an existing one should take the current skeleton."
+description: "Create a design repository, a product's design or a shared design system, from one skeleton, or bring an existing one to it."
+disable-model-invocation: true
 ---
 
 # Creating a design repository

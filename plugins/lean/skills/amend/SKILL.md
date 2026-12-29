@@ -1,6 +1,7 @@
 ---
 name: amend
-description: "Moves new requirements that surface on near-ready work into the ticket or epic that owns them, so a clean session builds them. Use when reviewing an almost-ready PR turns up more scope, or when asked to extend a ticket or prepare work for a fresh session."
+description: "Moves new requirements that surface on near-ready work into the ticket or epic that owns them, so a clean session builds them."
+disable-model-invocation: true
 ---
 
 # Amend the tracker with new scope
@@ -23,7 +24,7 @@ For each one, check the current ticket's done-when:
 - **A ticket whose scope the requirement extends, and that has not started:** amend that ticket.
 - **No such ticket:** add the requirement as a row to the epic's plan. Create a sub-issue only when the user schedules it as its own change, and then one sub-issue for all the rows that ship together. Scope that needs an epic of its own is placed on the roadmap by `/lean:roadmap`.
 - **A ticket the new requirements contradict** (a brief, a decision-record ticket, a dependency): amend only the lines that are wrong. Say where each correction came from.
-- **Notes that cross tickets** go into the epic's plan section through `/lean:plan`, never as comments on each ticket.
+- **Notes that cross tickets** go into the epic's plan section by the procedure in `${CLAUDE_PLUGIN_ROOT}/skills/plan/SKILL.md`, never as comments on each ticket.
 
 **Confirm first.**
 Invoking this skill authorises amending the current ticket and its epic.
@@ -63,7 +64,7 @@ Where a design export or another input will decide a surface, say which one wins
   gh api -X POST repos/{o}/{r}/issues/EPIC/sub_issues -F sub_issue_id=ID
   ```
 
-- **The epic's order and dependency lines** are amended inside its implementation-plan section, as `/lean:plan` does it.
+- **The epic's order and dependency lines** are amended inside its implementation-plan section, as `${CLAUDE_PLUGIN_ROOT}/skills/plan/SKILL.md` §3 does it.
 - **Jira:** follow the same steps through the Atlassian MCP server or `acli`.
 
 ## 5. Close the current scope

@@ -1,7 +1,8 @@
 ---
 name: design
-description: "Settle a ticket's design with the developer and write it on the ticket as a signed-off `## Design` section — the decisions, the repositories, the acceptance lines — that /flow:build builds from. For a bug, find the cause and the test that fails on it first. Changes no code. Use when asked to design, investigate or prepare a ticket for /flow:build."
+description: "Settle a ticket's design with the developer and write it on the ticket as a signed-off `## Design` section — the decisions, the repositories, the acceptance lines — that /flow:build builds from. For a bug, find the cause and the test that fails on it first. Changes no code."
 argument-hint: "[#N | <folder>#N | owner/repo#N | URL | PROJ-123]"
+disable-model-invocation: true
 ---
 
 # Design a ticket, and have it signed off

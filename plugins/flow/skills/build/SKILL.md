@@ -1,7 +1,8 @@
 ---
 name: build
-description: "Build a ticket whose design is signed off to one pull request per repository, with flow's build-nodes workflow running the plan, the implementation, the gate, the checks and the fix rounds as one flow, and stopping at a person's checkpoint after the plan and after the findings. Never merges. Use when asked to build or run a ticket with flow, or for /flow:build <ticket>."
+description: "Build a ticket whose design is signed off to one pull request per repository, with flow's build-nodes workflow running the plan, the implementation, the gate, the checks and the fix rounds as one flow, and stopping at a person's checkpoint after the plan and after the findings. Never merges."
 argument-hint: "[#N | <folder>#N | owner/repo#N | URL | PROJ-123] [--straight] [--rounds N]"
+disable-model-invocation: true
 ---
 
 # Build a signed-off ticket to a pull request
